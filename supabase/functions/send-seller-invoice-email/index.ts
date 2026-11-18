@@ -1,3 +1,5 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.8";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -22,9 +24,38 @@ function escapeHtml(value: unknown) {
     .replace(/'/g, "&#39;");
 }
 
+async function requireInvoiceSeller(req: Request) {
+  const supabaseUrl = String(Deno.env.get("SUPABASE_URL") || "").trim();
+  const anonKey = String(Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
+  const serviceRoleKey = String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
+  const authHeader = req.headers.get("Authorization") || "";
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) return { ok: false as const, response: jsonResponse(500, { error: "Supabase environment variables missing" }) };
+  if (!authHeader) return { ok: false as const, response: jsonResponse(401, { error: "Missing authorization" }) };
+  const authClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
+  const { data: authData, error: authError } = await authClient.auth.getUser();
+  const callerUserId = String(authData?.user?.id || "").trim();
+  if (authError || !callerUserId) return { ok: false as const, response: jsonResponse(401, { error: "Invalid authorization" }) };
+  const adminClient = createClient(supabaseUrl, serviceRoleKey);
+  const { data: profile, error: profileError } = await adminClient.from("profiles")
+    .select("id, role, email, contact_email, billing_email, accountant_email, is_active")
+    .eq("id", callerUserId).maybeSingle();
+  if (profileError || !profile) return { ok: false as const, response: jsonResponse(404, { error: profileError?.message || "Profile not found" }) };
+  return { ok: true as const, adminClient, callerUserId, profile };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse(405, { error: "Method not allowed" });
+  }
+
+  const authContext = await requireInvoiceSeller(req);
+  if (!authContext.ok) return authContext.response;
+  if (authContext.profile?.is_active === false || !["member", "owner", "processor"].includes(String(authContext.profile?.role || ""))) {
+    return jsonResponse(403, { error: "Invoice email is not available for this account" });
   }
 
   try {
@@ -52,10 +83,50 @@ Deno.serve(async (req) => {
       fileName,
       pdfBase64,
       emailMode,
+      offerIds,
     } = await req.json();
 
-    if (!invoiceEmail || !fileName || !pdfBase64) {
-      return jsonResponse(400, { error: "Missing invoiceEmail, fileName or pdfBase64" });
+    const normalizedOfferIds = Array.from(new Set(
+      (Array.isArray(offerIds) ? offerIds : []).map((value) => String(value || "").trim()).filter(Boolean),
+    ));
+    if (!invoiceEmail || !fileName || !pdfBase64 || normalizedOfferIds.length === 0) {
+      return jsonResponse(400, { error: "Missing invoiceEmail, fileName, pdfBase64 or offerIds" });
+    }
+
+    const normalizedInvoiceEmail = String(invoiceEmail).trim().toLowerCase();
+    const normalizedFileName = String(fileName).trim();
+    const normalizedPdfBase64 = String(pdfBase64).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedInvoiceEmail)) {
+      return jsonResponse(400, { error: "Invalid invoice email" });
+    }
+    if (!/^[^/\\\r\n]{1,160}\.pdf$/i.test(normalizedFileName)) {
+      return jsonResponse(400, { error: "Invalid invoice filename" });
+    }
+    if (normalizedPdfBase64.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(normalizedPdfBase64)) {
+      return jsonResponse(413, { error: "Invoice attachment is too large or invalid" });
+    }
+
+    const { data: ownedOffers, error: ownedOffersError } = await authContext.adminClient
+      .from("buyer_offers")
+      .select("id, seller_user_id, buyer_email, buyer_billing_email")
+      .in("id", normalizedOfferIds);
+    const callerIsActiveOwner = authContext.profile?.role === "owner" && authContext.profile?.is_active !== false;
+    const callerOwnsEveryOffer = (ownedOffers || []).every((offer) => String(offer.seller_user_id || "") === authContext.callerUserId);
+    if (ownedOffersError || (ownedOffers || []).length !== normalizedOfferIds.length || (!callerOwnsEveryOffer && !callerIsActiveOwner)) {
+      return jsonResponse(403, { error: "Invoice offers do not belong to the signed-in seller" });
+    }
+
+    const allowedBuyerEmails = new Set((ownedOffers || []).flatMap((offer) => [offer.buyer_billing_email, offer.buyer_email])
+      .map((value) => String(value || "").trim().toLowerCase()).filter(Boolean));
+    const allowedCopyEmails = new Set([
+      authContext.profile?.email,
+      authContext.profile?.contact_email,
+      authContext.profile?.billing_email,
+      authContext.profile?.accountant_email,
+    ].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean));
+    const isCopy = emailMode === "copy";
+    if (!(isCopy ? allowedCopyEmails : allowedBuyerEmails).has(normalizedInvoiceEmail)) {
+      return jsonResponse(403, { error: "Invoice recipient is not linked to this invoice" });
     }
 
     const safeInvoiceNumber = escapeHtml(invoiceNumber || "Lasku");
@@ -67,7 +138,6 @@ Deno.serve(async (req) => {
     const safeTotalAmount = escapeHtml(totalAmount || "");
     const safeDueDate = escapeHtml(dueDate || "");
     const isReminder = documentKind === "reminder";
-    const isCopy = emailMode === "copy";
     const documentLabel = isReminder ? "Maksumuistutus" : "Lasku";
     const subjectDocumentLabel = isReminder ? "MAKSUMUISTUTUS" : documentLabel;
     const introText = isCopy
@@ -115,14 +185,14 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         from: fromEmail,
-        to: [invoiceEmail],
+        to: [normalizedInvoiceEmail],
         subject: `${subjectDocumentLabel}${invoiceNumber ? ` ${invoiceNumber}` : ""}${isCopy ? " - kopio" : ""} - ${sellerName || "Suoraan Kalastajalta"}`,
         text,
         html,
         attachments: [
           {
-            filename: String(fileName),
-            content: String(pdfBase64),
+            filename: normalizedFileName,
+            content: normalizedPdfBase64,
           },
         ],
       }),
@@ -138,3 +208,4 @@ Deno.serve(async (req) => {
     return jsonResponse(500, { error: String(error instanceof Error ? error.message : error) });
   }
 });
+import { requireAuthenticatedProfileContext } from "../_shared/buyerAuth.ts";

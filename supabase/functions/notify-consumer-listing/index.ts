@@ -61,7 +61,10 @@ Deno.serve(async (request) => {
     const publicBaseUrl = safe(Deno.env.get("PUBLIC_APP_URL")) || "https://suoraan-kalastajalta.vercel.app";
     const listingUrl = `${publicBaseUrl.replace(/\/$/, "")}/kuluttaja/era/${encodeURIComponent(listing.id)}`;
     const notificationSettingsUrl = `${publicBaseUrl.replace(/\/$/, "")}/kuluttaja#kalaerailmoitukset`;
-    const title = `${safe(listing.species) || "Tuore kala"}a myynnissä`;
+    // Kalalajien partitiivit vaihtelevat (esim. ahven → ahventa, kuha → kuhaa),
+    // joten lajinnimeen ei voi lisätä päätettä mekaanisesti. Muoto pidetään
+    // kaikille lajeille oikeana ilman taivutuskirjastoa.
+    const title = `Kalaerä myynnissä: ${safe(listing.species) || "Tuore kala"}`;
     const pickupLabel = listing.pickup_start
       ? new Date(listing.pickup_start).toLocaleString("fi-FI", { timeZone: "Europe/Helsinki", dateStyle: "short", timeStyle: "short" })
       : "Noutoaika sovitaan";

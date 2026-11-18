@@ -276,8 +276,6 @@ function NutritionBlock({ rows }) {
 
 export default function ProcessedLabel4x3({ label }) {
   if (!label) return null;
-  const batchText = `Erätunnus: ${label.batchId || "-"}`;
-  const batchFontSize = `${Math.min(8, (8 * 27) / Math.max(batchText.length, 1)).toFixed(2)}pt`;
 
   return (
     <div style={styles.root} data-label-root="true">
@@ -293,12 +291,6 @@ export default function ProcessedLabel4x3({ label }) {
       <div style={styles.content}>
         <div style={styles.left}>
           <div style={styles.productName}>{label.productName || "Jalostettu kalatuote"}</div>
-          {label.batchId ? (
-            <div style={styles.batchBox}>
-              <div data-label-single-line="true" style={{ ...styles.batchLine, fontSize: batchFontSize }}>{batchText}</div>
-            </div>
-          ) : null}
-
           <div style={styles.infoGrid}>
             <LabelLine label="Raaka-aine" value={label.speciesSummary} />
             <LabelLine label="Laji" value={label.speciesNameFi} />
@@ -326,7 +318,7 @@ export default function ProcessedLabel4x3({ label }) {
 
         <div style={styles.qrColumn}>
           <div style={styles.qrFrame}>
-            {label.qrImageUrl ? <img src={label.qrImageUrl} alt={`QR ${label.batchId || ""}`} style={styles.qrImage} /> : null}
+            {label.qrImageUrl ? <img src={label.qrImageUrl} alt="QR-koodi erälle" style={styles.qrImage} /> : null}
           </div>
         </div>
       </div>

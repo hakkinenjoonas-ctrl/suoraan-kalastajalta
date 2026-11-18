@@ -1,3 +1,5 @@
+import { isOfferExpired } from "./offerExpiry.js";
+
 function safeString(value) {
   return String(value || "").trim();
 }
@@ -13,6 +15,9 @@ function statusOf(offer) {
 
 export function buildBuyerOfferActionUpdate(action, offer, payload = {}) {
   const status = statusOf(offer);
+  if (["viewed", "counter", "reserve"].includes(action) && isOfferExpired(offer)) {
+    throw new Error("Tarjous on vanhentunut (voimassa 48 tuntia). Pyydä kalastajalta uusi tarjous.");
+  }
 
   if (action === "viewed") {
     if (!["sent", "viewed"].includes(status)) {

@@ -8,6 +8,9 @@ import {
   isBuyerOfferReserved,
 } from "../lib/offerLogic.js";
 import { FISH_VAT_RATE } from "../lib/pricing.js";
+import { parseMixedCounterOfferMessage } from "../lib/mixedCounterOffer.js";
+import ShipmentDateForm from "./ShipmentDateForm.jsx";
+import { formatFinnishDate, formatFinnishDateList } from "../lib/dateFormat.js";
 
 function isCrayfishOfferSummary(summary) {
   const text = String(summary || "").toLowerCase();
@@ -62,27 +65,28 @@ function OfferHeadlineBlock({
   );
 }
 
-function BatchIdLine({ batchId, styles, strongLabel = true }) {
-  if (!batchId) return null;
+function WholesaleSectionHeading({ children }) {
   return (
-    <div
+    <h2
       style={{
-        ...styles.muted,
-        fontSize: 12,
-        lineHeight: 1.35,
-        overflowWrap: "anywhere",
-        wordBreak: "break-word",
+        margin: 0,
+        color: "#0f172a",
+        fontSize: "clamp(26px, 7vw, 32px)",
+        lineHeight: 1.12,
+        letterSpacing: "-0.025em",
       }}
     >
-      {strongLabel ? <strong>Erätunnus:</strong> : "Erätunnus:"}{" "}
-      <span>{batchId}</span>
-    </div>
+      {children}
+    </h2>
   );
 }
 
 function CounterOfferHighlight({ offer, netPriceLabel, grossPriceLabel }) {
   if (offer?.counter_price_per_kg === "" || offer?.counter_price_per_kg == null) return null;
 
+  const speciesCount = String(offer?.species_summary || "").split("\n").filter((line) => line.trim()).length;
+  const mixed = speciesCount > 1;
+  const { prices } = mixed ? parseMixedCounterOfferMessage(offer?.buyer_message) : { prices: [] };
   const vatLabel = (FISH_VAT_RATE * 100).toLocaleString("fi-FI", {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -112,12 +116,25 @@ function CounterOfferHighlight({ offer, netPriceLabel, grossPriceLabel }) {
       >
         {isAccepted ? "Hyväksytty kauppahinta" : "Ostajan vastatarjous"}
       </div>
+      {mixed ? (
+        <div style={{ display: "grid", gap: 10 }}>
+          {prices.map((row, index) => (
+            <div key={`${index}-${row.species}`} style={{ padding: "10px 12px", background: "#fff", borderRadius: 10 }}>
+              <div style={{ fontSize: 19, fontWeight: 900, color: "#0f172a" }}>{row.species}</div>
+              <div style={{ fontSize: 19, fontWeight: 850, color: "#0f172a" }}>ALV 0 %: {row.price.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € / {row.unit}</div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#334155" }}>Sis. ALV {vatLabel} %: {(row.price * (1 + FISH_VAT_RATE)).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € / {row.unit}</div>
+            </div>
+          ))}
+          {prices.length !== speciesCount ? <div style={{ color: "#92400e", fontWeight: 700 }}>Kaikkia lajikohtaisia vastatarjoushintoja ei voitu näyttää. Tarkista ostajan viesti ennen hyväksymistä.</div> : null}
+        </div>
+      ) : <>
       <div style={{ fontSize: 24, fontWeight: 900, lineHeight: 1.15, color: "#0f172a", marginBottom: 6 }}>
         Vastatarjous ALV 0 %: {netPriceLabel(offer.counter_price_per_kg)}
       </div>
       <div style={{ fontSize: 20, fontWeight: 800, lineHeight: 1.2, color: "#334155" }}>
         {`Vastatarjous sis. ALV ${vatLabel} %:`} {grossPriceLabel(offer.counter_price_per_kg)}
       </div>
+      </>}
     </div>
   );
 }
@@ -126,18 +143,71 @@ export function WholesaleOffersOverviewSection({
   actionRequiredCount,
   openEntriesCount,
   acceptedCount,
-  archivedCount,
+  onOpenEntries,
+  onOpenResponses,
+  onOpenAccepted,
   styles,
 }) {
+  const cards = [
+    {
+      title: "Myynnissä olevat erät",
+      count: openEntriesCount,
+      description: "Ostajille lähetetyt erät, joista ei ole vielä sovittua kauppaa.",
+      color: "#1d4ed8",
+      background: "#eff6ff",
+      borderColor: "#93c5fd",
+      onClick: onOpenEntries,
+    },
+    {
+      title: "Saapuneet tarjoukset",
+      count: actionRequiredCount,
+      description: "Varaukset ja vastatarjoukset, joihin pitää reagoida.",
+      color: "#c2410c",
+      background: "#fff7ed",
+      borderColor: "#fdba74",
+      onClick: onOpenResponses,
+    },
+    {
+      title: "Hyväksytyt kaupat",
+      count: acceptedCount,
+      description: "Sovitut kaupat, jotka etenevät toimitukseen ja laskutukseen.",
+      color: "#166534",
+      background: "#f0fdf4",
+      borderColor: "#86efac",
+      onClick: onOpenAccepted,
+    },
+  ];
+
   return (
     <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-      <strong>Tilannekuva</strong>
-      <div style={styles.muted}>Tärkeimmät asiat näkyvät ensin, jotta tiedät heti mihin pitää reagoida.</div>
-      <div style={styles.entryBadges}>
-        <span style={{ ...styles.badge, background: "#eff6ff", borderColor: "#93c5fd", color: "#1d4ed8" }}>{actionRequiredCount} vaatii toimenpiteitä</span>
-        <span style={styles.badge}>{openEntriesCount} avoinna</span>
-        <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>{acceptedCount} hyväksyttyä</span>
-        <span style={{ ...styles.badge, background: "#f8fafc", borderColor: "#cbd5e1", color: "#475569" }}>{archivedCount} arkistossa</span>
+      <WholesaleSectionHeading>Tukkumyynnin tilanne</WholesaleSectionHeading>
+      <div style={styles.muted}>Valitse kortti nähdäksesi erät ja kaupat tarkemmin.</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
+        {cards.map((card) => (
+          <button
+            key={card.title}
+            type="button"
+            onClick={card.onClick}
+            style={{
+              ...styles.button,
+              minHeight: 128,
+              padding: "16px",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              textAlign: "left",
+              background: card.background,
+              borderColor: card.borderColor,
+              color: card.color,
+              boxShadow: "0 7px 18px rgba(15, 23, 42, 0.06)",
+            }}
+          >
+            <span style={{ fontSize: 14, fontWeight: 850 }}>{card.title}</span>
+            <span style={{ fontSize: 34, fontWeight: 950, lineHeight: 1 }}>{card.count}</span>
+            <span style={{ color: "#475569", fontSize: 12, fontWeight: 650, lineHeight: 1.3 }}>{card.description}</span>
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -164,20 +234,18 @@ export function LinkedBuyerOfferCard({
         <span style={{ ...styles.badge, background: "#dbeafe", borderColor: "#93c5fd", color: "#1d4ed8" }}>{buyerStatusLabel(linkedBuyerOffer.status)}</span>
       </div>
       <div style={styles.muted}><strong>Erä:</strong> {formatSpeciesSummaryText(linkedBuyerOffer.species_summary, { hideTraceability: true }) || "-"}</div>
-      {getOfferSummaryCatchDates(linkedBuyerOffer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {getOfferSummaryCatchDates(linkedBuyerOffer.species_summary).join(", ")}</div> : null}
+      {getOfferSummaryCatchDates(linkedBuyerOffer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(getOfferSummaryCatchDates(linkedBuyerOffer.species_summary))}</div> : null}
       {isMixedOffer(linkedBuyerOffer)
         ? getOfferSummaryBatchItems(linkedBuyerOffer.species_summary).map((item) => (
           <div key={`${linkedBuyerOffer.id}-${item.batchId || item.label}`} style={{ ...styles.entry, background: "#fff", padding: 12 }}>
             <div style={styles.muted}><strong>{item.label || "Erä"}</strong></div>
-            {item.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {item.catchDate}</div> : null}
-            <BatchIdLine batchId={item.batchId} styles={styles} />
-            {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt={`QR ${item.batchId}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+            {item.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDate(item.catchDate)}</div> : null}
+            {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
           </div>
         ))
         : (
           <>
-            {getOfferSummaryBatchItems(linkedBuyerOffer.species_summary)[0]?.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {getOfferSummaryBatchItems(linkedBuyerOffer.species_summary)[0].catchDate}</div> : null}
-            <BatchIdLine batchId={linkedBuyerOffer.batch_id} styles={styles} />
+            {getOfferSummaryBatchItems(linkedBuyerOffer.species_summary)[0]?.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDate(getOfferSummaryBatchItems(linkedBuyerOffer.species_summary)[0].catchDate)}</div> : null}
           </>
         )}
       <div style={styles.muted}><strong>Ostaja:</strong> {shouldRevealBuyerIdentity(linkedBuyerOffer.status) ? (linkedBuyerOffer.buyer_company_name || linkedBuyerOffer.buyer_email || "Ostaja") : buyerTypeLabel(linkedBuyerOffer.buyer_type)}</div>
@@ -199,7 +267,7 @@ export function OfferedEntriesSummarySection({
 }) {
   return (
     <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-      <strong>{title}</strong>
+      <WholesaleSectionHeading>{title}</WholesaleSectionHeading>
       <div style={styles.noticeInfo}>{infoText}</div>
       {offeredEntriesSummary.length === 0 ? (
         <div style={styles.muted}>{emptyText}</div>
@@ -285,6 +353,7 @@ export function BuyerResponsesSection({
   canManageBuyerOffer,
   onUpdateBuyerOfferStatus,
   onCreateDeliveryNote,
+  onSaveShipmentDate,
   styles,
   formatOfferDate,
   title = "Ostajien vastaukset ja varaukset",
@@ -294,7 +363,7 @@ export function BuyerResponsesSection({
 }) {
   return (
     <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-      <strong>{title}</strong>
+      <WholesaleSectionHeading>{title}</WholesaleSectionHeading>
       <div style={styles.noticeInfo}>{infoText}</div>
       {prioritizedBuyerResponses.length === 0 ? (
         <div style={styles.muted}>{emptyText}</div>
@@ -343,28 +412,26 @@ export function BuyerResponsesSection({
               <div>
                 <OfferHeadlineBlock
                   title={isMixedOffer(offer) ? "Monilajinen erä" : (formatSpeciesSummaryText(offer.species_summary, { hideCatchDate: true, hideTraceability: true }) || "Kalaerä")}
-                  date={getOfferSummaryCatchDates(offer.species_summary).join(", ") || "-"}
+                  date={formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary)) || "-"}
                   quantity={getOfferAmountDisplay(offer, offer.total_kilos)}
                   accent={isAccepted ? "#0f766e" : "#0f172a"}
                   background={isAccepted ? "#f0fdfa" : "#f8fafc"}
                 />
                 <div style={styles.muted}><strong>Erä:</strong> {formatSpeciesSummaryText(offer.species_summary, { hideTraceability: true }) || "-"}</div>
-                {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {getOfferSummaryCatchDates(offer.species_summary).join(", ")}</div> : null}
+                {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary))}</div> : null}
                 {isMixedOffer(offer)
                   ? getOfferSummaryBatchItems(offer.species_summary).map((item) => (
                     <div key={`${offer.id}-${item.batchId || item.label}`} style={{ ...styles.entry, background: "#fff", padding: 12, marginTop: 8, marginBottom: 8 }}>
                       <div style={styles.muted}><strong>{item.label || "Erä"}</strong></div>
-                      {item.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {item.catchDate}</div> : null}
-                      <BatchIdLine batchId={item.batchId} styles={styles} />
-                      {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt={`QR ${item.batchId}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                      {item.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDate(item.catchDate)}</div> : null}
+                      {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                     </div>
                   ))
                   : (
                     <>
-                      <BatchIdLine batchId={offer.batch_id} styles={styles} />
                     </>
                   )}
-                {!isMixedOffer(offer) && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt={`QR ${offer.batch_id}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                {!isMixedOffer(offer) && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                 <div style={styles.muted}><strong>Määrä:</strong> {getOfferAmountDisplay(offer, offer.total_kilos)}</div>
                 <CounterOfferHighlight
                   offer={offer}
@@ -372,7 +439,7 @@ export function BuyerResponsesSection({
                   grossPriceLabel={grossPriceLabel}
                 />
                 {offer.reserved_kilos !== "" && offer.reserved_kilos != null ? <div style={styles.muted}><strong>Varattu:</strong> {getOfferAmountDisplay(offer, offer.reserved_kilos)}</div> : null}
-                {offer.buyer_message ? <div style={styles.muted}><strong>Viesti:</strong> {offer.buyer_message}</div> : null}
+                {(isMixedOffer(offer) ? parseMixedCounterOfferMessage(offer.buyer_message).message : offer.buyer_message) ? <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}><strong>Viesti:</strong> {isMixedOffer(offer) ? parseMixedCounterOfferMessage(offer.buyer_message).message : offer.buyer_message}</div> : null}
                 {revealIdentity ? <div style={styles.muted}><strong>Ostaja:</strong> {offer.buyer_company_name || offer.buyer_contact_name || offer.buyer_email || "-"}</div> : null}
                 {revealIdentity && offer.buyer_business_id ? <div style={styles.muted}><strong>Y-tunnus:</strong> {offer.buyer_business_id}</div> : null}
                 {revealIdentity ? <div style={styles.muted}><strong>Yhteystiedot:</strong> {offer.buyer_contact_name || "-"} · {offer.buyer_email || "-"}{offer.buyer_phone ? ` · ${offer.buyer_phone}` : ""}</div> : null}
@@ -391,8 +458,9 @@ export function BuyerResponsesSection({
                 ) : null}
                 {isAccepted && canManageBuyerOffer(offer) && onCreateDeliveryNote ? (
                   <div style={{ ...styles.entry, background: "#eff6ff", padding: 12, marginTop: 12 }}>
+                    <ShipmentDateForm offer={offer} onSave={onSaveShipmentDate} styles={styles} />
                     <strong>Luo lähetyslista</strong>
-                    <div style={styles.small}>A4 sisältää täydet jäljitettävyystiedot. MUNBYN-koot sopivat lämpötulostimelle.</div>
+                    <div style={styles.small}>A4 sisältää täydet jäljitettävyystiedot. Lämpötarrakoot sopivat lämpötulostimelle.</div>
                     <div style={{ ...styles.row, marginTop: 8 }}>
                       <button
                         type="button"
@@ -401,8 +469,8 @@ export function BuyerResponsesSection({
                       >
                         A4
                       </button>
-                      <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(deliveryNoteOffer, null, "munbyn_4x3")}>MUNBYN 4×3</button>
-                      <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(deliveryNoteOffer, null, "munbyn_4x6")}>MUNBYN 4×6</button>
+                      <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(deliveryNoteOffer, null, "munbyn_4x3")}>Lämpötarra 4×3</button>
+                      <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(deliveryNoteOffer, null, "munbyn_4x6")}>Lämpötarra 4×6</button>
                     </div>
                   </div>
                 ) : null}
@@ -446,6 +514,7 @@ export function OfferedEntriesDetailsSection({
   onUpdateBuyerOfferStatus,
   onUpdateOfferStatus,
   updateFulfillmentStatus,
+  onSaveShipmentDate,
   onCreateDeliveryNote,
   canManageBuyerOffer,
   styles,
@@ -456,7 +525,7 @@ export function OfferedEntriesDetailsSection({
 }) {
   return (
     <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-      <strong>{title}</strong>
+      <WholesaleSectionHeading>{title}</WholesaleSectionHeading>
 
       {groupedBuyerOffers.length === 0 ? (
         <div style={styles.muted}>Ei vielä myyntiin merkittyjä eriä.</div>
@@ -470,7 +539,7 @@ export function OfferedEntriesDetailsSection({
                 <div>
                   <OfferHeadlineBlock
                     title={formatSpeciesForSale(entry.species)}
-                    date={entry.date || "-"}
+                    date={formatFinnishDate(entry.date, "-")}
                     quantity={entry.kilos !== "" && entry.kilos != null ? `${entry.kilos} kg` : "-"}
                   />
                   <div style={styles.entryBadges}>
@@ -482,10 +551,9 @@ export function OfferedEntriesDetailsSection({
                     {entry.offerToWholesalers ? <span style={styles.badge}>Tukkuihin</span> : null}
                     {entry.offerRestricted ? <span style={{ ...styles.badge, background: "#fef3c7", borderColor: "#f59e0b", color: "#92400e" }}>Vain valituille ostajille</span> : null}
                   </div>
-                  <div style={styles.muted}>{entry.date} · {entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
+                  <div style={styles.muted}>{formatFinnishDate(entry.date)} · {entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
                   {entry.landingPlace ? <div style={styles.muted}>Purkamispaikka: {entry.landingPlace}</div> : null}
-                  <BatchIdLine batchId={entry.batchId} styles={styles} strongLabel={false} />
-                  {entry.batchId ? <div style={styles.qrBlock}><img src={getBatchQrImageUrl(entry.batchId)} alt={`QR ${entry.batchId}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                  {entry.batchId ? <div style={styles.qrBlock}><img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                   <div style={styles.muted}>Pyydys: {formatCatchGearDisplay(entry)}</div>
                   {entry.gearCount ? <div style={styles.muted}>Pyydysten määrä: {entry.gearCount}</div> : null}
                   {entry.fishingDurationDays ? <div style={styles.muted}>Pyyntiaika: {entry.fishingDurationDays}</div> : null}
@@ -496,7 +564,7 @@ export function OfferedEntriesDetailsSection({
                         : `Erä on myyty. Ostaja: ${shouldRevealBuyerIdentity(reservation.status) ? (reservation.buyer_company_name || reservation.buyer_email || "ostaja") : buyerTypeLabel(reservation.buyer_type)}`}
                     </div>
                   ) : null}
-                  <div style={styles.muted}>Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"} · Kylmäkuljetus {entry.coldTransport ? "kyllä" : "ei"}</div>
+                  <div style={styles.muted}>Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"}</div>
                   {entry.commercialFishingId ? <div style={styles.muted}>Kaupallisen kalastajan tunnus: {entry.commercialFishingId}</div> : null}
                 </div>
               </div>
@@ -609,7 +677,7 @@ export function OfferedEntriesDetailsSection({
                             <div>
                               <OfferHeadlineBlock
                                 title={isMixedOffer(offer) ? "Monilajinen erä" : (formatSpeciesSummaryText(offer.species_summary, { hideCatchDate: true, hideTraceability: true }) || "Kalaerä")}
-                                date={getOfferSummaryCatchDates(offer.species_summary).join(", ") || "-"}
+                                date={formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary)) || "-"}
                                 quantity={getOfferAmountDisplay(offer, offer.total_kilos)}
                                 accent={isAccepted ? "#166534" : "#0f172a"}
                                 background={isAccepted ? "#f0fdf4" : "#f8fafc"}
@@ -617,22 +685,20 @@ export function OfferedEntriesDetailsSection({
                               <div style={styles.muted}>
                                 <strong>Erä:</strong> {formatSpeciesSummaryText(offer.species_summary, { hideCatchDate: !isMixedOffer(offer), hideTraceability: true }) || "-"}
                               </div>
-                              {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {getOfferSummaryCatchDates(offer.species_summary).join(", ")}</div> : null}
+                              {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary))}</div> : null}
                               {isMixedOffer(offer)
                                 ? getOfferSummaryBatchItems(offer.species_summary).map((item) => (
                                   <div key={`${offer.id}-${item.batchId || item.label}`} style={{ ...styles.entry, background: "#fff", padding: 12, marginTop: 8, marginBottom: 8 }}>
                                     <div style={styles.muted}><strong>{item.label || "Erä"}</strong></div>
-                                    {item.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {item.catchDate}</div> : null}
-                                    {showTraceability ? <BatchIdLine batchId={item.batchId} styles={styles} /> : null}
-                                    {showTraceability && item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt={`QR ${item.batchId}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                                    {item.catchDate ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDate(item.catchDate)}</div> : null}
+                                    {showTraceability && item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                                   </div>
                                 ))
                                 : (
                                   <>
-                                    {showTraceability ? <BatchIdLine batchId={offer.batch_id} styles={styles} /> : null}
                                   </>
                                 )}
-                              {!isMixedOffer(offer) && showTraceability && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt={`QR ${offer.batch_id}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                              {!isMixedOffer(offer) && showTraceability && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                               <div style={styles.muted}><strong>Määrä:</strong> {getOfferAmountDisplay(offer, offer.total_kilos)}</div>
                               <div style={styles.muted}><strong>Alue:</strong> {offer.area || "-"}{entry.municipality ? ` · ${entry.municipality}` : ""}{offer.spot ? ` / ${offer.spot}` : ""}</div>
                             </div>
@@ -655,13 +721,12 @@ export function OfferedEntriesDetailsSection({
                             <div style={styles.muted}>Alue: {entry.deliveryArea || "-"}</div>
                             <div style={styles.muted}>Kulu: {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"}</div>
                             <div style={styles.muted}>Aikaisin toimitus: {entry.earliestDeliveryDate || "-"}</div>
-                            <div style={styles.muted}>Kylmäkuljetus: {entry.coldTransport ? "kyllä" : "ei"}</div>
                           </div>
 
-                          {offer.buyer_message ? (
+                          {(isMixedOffer(offer) ? parseMixedCounterOfferMessage(offer.buyer_message).message : offer.buyer_message) ? (
                             <div style={{ ...styles.entry, background: "#fff", padding: 12, marginBottom: 10 }}>
                               <div style={styles.muted}><strong>Ostajan viesti</strong></div>
-                              <div>{offer.buyer_message}</div>
+                              <div style={{ whiteSpace: "pre-wrap" }}>{isMixedOffer(offer) ? parseMixedCounterOfferMessage(offer.buyer_message).message : offer.buyer_message}</div>
                             </div>
                           ) : null}
 
@@ -709,12 +774,13 @@ export function OfferedEntriesDetailsSection({
                             <div style={{ ...styles.stack, marginTop: 10 }}>
                               {isAccepted ? (
                                 <div style={{ ...styles.entry, background: "#eff6ff", padding: 12 }}>
+                                  <ShipmentDateForm offer={offer} onSave={onSaveShipmentDate} styles={styles} />
                                   <strong>Luo lähetyslista</strong>
-                                  <div style={styles.small}>Valitse tulostuskoko. A4 sisältää täydet jäljitettävyystiedot, MUNBYN-koot sopivat lämpötulostimelle.</div>
+                                  <div style={styles.small}>Valitse tulostuskoko. A4 sisältää täydet jäljitettävyystiedot, lämpötarrakoot sopivat lämpötulostimelle.</div>
                                   <div style={styles.row}>
                                     <button type="button" style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onCreateDeliveryNote(offer, entry, "a4")}>A4</button>
-                                    <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(offer, entry, "munbyn_4x3")}>MUNBYN 4×3</button>
-                                    <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(offer, entry, "munbyn_4x6")}>MUNBYN 4×6</button>
+                                    <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(offer, entry, "munbyn_4x3")}>Lämpötarra 4×3</button>
+                                    <button type="button" style={styles.button} onClick={() => onCreateDeliveryNote(offer, entry, "munbyn_4x6")}>Lämpötarra 4×6</button>
                                   </div>
                                 </div>
                               ) : null}

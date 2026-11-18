@@ -133,6 +133,31 @@ export function isInlandDualQuantitySpecies(label) {
   return normalized === "jokirapu" || normalized === "täplärapu" || normalized === "nahkiainen" || normalized === "lohi";
 }
 
+// Luke, Raputalouskatsaus 2009, table 7. The app uses the commercial
+// one-centimetre size classes behind the labels 10+, 11+ and 12+ cm.
+// Inland catch reporting is in whole kilograms, so the calculated value is
+// rounded to the nearest whole kg and is always editable by the fisher.
+const CRAYFISH_AVERAGE_WEIGHT_GRAMS = {
+  "täplärapu": { "10": 36.07, "11": 48.46, "12": 65.42 },
+  "jokirapu": { "10": 38.32, "11": 52.06, "12": 69.49 },
+};
+
+export function getCrayfishAverageWeightGrams(label) {
+  const normalized = String(label || "").toLocaleLowerCase("fi-FI");
+  const species = normalized.includes("täplärapu")
+    ? "täplärapu"
+    : normalized.includes("jokirapu") ? "jokirapu" : "";
+  const size = normalized.match(/\b(10|11|12)\s*\+\s*cm\b/i)?.[1] || "";
+  return CRAYFISH_AVERAGE_WEIGHT_GRAMS[species]?.[size] ?? null;
+}
+
+export function getEstimatedCrayfishKilos(label, count) {
+  const gramsPerPiece = getCrayfishAverageWeightGrams(label);
+  const pieces = Number(count);
+  if (!Number.isFinite(gramsPerPiece) || !Number.isInteger(pieces) || pieces <= 0) return null;
+  return Math.round((pieces * gramsPerPiece) / 1000);
+}
+
 export function getInlandGearValidationIssues(form = {}) {
   const issues = [];
   const meta = getInlandGearMeta(form.inlandGearCode || form.gear);

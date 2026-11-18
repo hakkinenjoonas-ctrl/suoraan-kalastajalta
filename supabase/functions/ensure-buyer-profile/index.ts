@@ -1,4 +1,4 @@
-import { requireAuthenticatedProfileContext } from "../_shared/buyerAuth.ts";
+import { requireAuthenticatedProfileContext, resolveBuyerRecord } from "../_shared/buyerAuth.ts";
 import { corsHeaders, jsonResponse, safeString } from "../_shared/http.ts";
 
 function optionalNumber(value: unknown) {
@@ -22,6 +22,22 @@ Deno.serve(async (req) => {
   }
 
   const body = await req.json().catch(() => ({}));
+  const { adminClient, callerUserId } = authContext;
+
+  // The native app can always load the current buyer's own company record
+  // through this authenticated route. This avoids relying on a broad client
+  // side buyers-table query, which can be delayed or restricted by RLS.
+  if (safeString(body?.action) === "load") {
+    try {
+      const buyer = await resolveBuyerRecord(adminClient, authContext.profile as Record<string, unknown>);
+      return jsonResponse(200, { ok: true, buyer });
+    } catch (error) {
+      return jsonResponse(500, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   const email = safeString(authContext.profile?.email).toLowerCase();
   const companyName = safeString(body.company_name);
   if (!email || !companyName) {
@@ -51,7 +67,6 @@ Deno.serve(async (req) => {
     is_active: true,
   };
 
-  const { adminClient, callerUserId } = authContext;
   const { data: existingBuyer, error: lookupError } = await adminClient
     .from("buyers")
     .select("id")

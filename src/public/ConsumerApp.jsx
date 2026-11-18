@@ -43,6 +43,7 @@ export default function ConsumerApp({ initialListingId = "" }) {
   const [authForm, setAuthForm] = useState({ email: "", password: "", name: "", acceptedTerms: false });
   const [authError, setAuthError] = useState("");
   const [reservationConfirmation, setReservationConfirmation] = useState(null);
+  const [handledCancellationLink, setHandledCancellationLink] = useState(false);
 
   const loadListings = useCallback(async () => {
     setLoading(true);
@@ -70,7 +71,8 @@ export default function ConsumerApp({ initialListingId = "" }) {
     }
     const { data, error: ordersError } = await supabase
       .from("consumer_orders")
-      .select("id, reservation_group_id, listing_id, variant_id, status, sale_unit_type, variant_label, unit_count, package_count, estimated_weight_kg, total_including_vat, created_at, consumer_listings(product_name, species, pickup_location, municipality, pickup_start, pickup_end, payment_methods, seller_name)")
+      .select("id, reservation_group_id, listing_id, variant_id, status, sale_unit_type, variant_label, unit_count, package_count, estimated_weight_kg, total_including_vat, created_at, consumer_listings(product_name, species, pickup_location, municipality, pickup_start, pickup_end, order_deadline, payment_methods, seller_name)")
+      .eq("consumer_user_id", activeSession.user.id)
       .order("created_at", { ascending: false });
     if (!ordersError) {
       setOrders((data || []).map((order) => ({ ...order, ...(order.consumer_listings || {}) })));
@@ -374,6 +376,42 @@ export default function ConsumerApp({ initialListingId = "" }) {
     return true;
   };
 
+  const cancelReservation = useCallback(async (reservationGroupId, cancellationToken = "") => {
+    if (!reservationGroupId || busy) return false;
+    const confirmed = window.confirm("Haluatko varmasti perua koko varauksen? Vapautuneet tuotteet palautuvat myyntiin.");
+    if (!confirmed) return false;
+    setBusy(true);
+    setError("");
+    const result = await invokeConsumerOrderAction(session?.access_token || "", {
+      action: "consumer_cancel_reservation",
+      reservationGroupId,
+      cancellationToken,
+    });
+    setBusy(false);
+    if (result.error) {
+      setError(result.error.message || "Varauksen peruminen epäonnistui.");
+      return false;
+    }
+    setMessage("Varaus on peruttu ja tuotteet palautettu myyntiin.");
+    await Promise.all([loadListings(), session ? loadOrders(session) : Promise.resolve()]);
+    return true;
+  }, [busy, loadListings, loadOrders, session]);
+
+  useEffect(() => {
+    if (handledCancellationLink || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const reservationGroupId = String(params.get("cancelReservation") || "").trim();
+    const cancellationToken = String(params.get("cancelToken") || "").trim();
+    if (!reservationGroupId || !cancellationToken) return;
+    setHandledCancellationLink(true);
+    void cancelReservation(reservationGroupId, cancellationToken).finally(() => {
+      params.delete("cancelReservation");
+      params.delete("cancelToken");
+      const nextSearch = params.toString();
+      window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`);
+    });
+  }, [cancelReservation, handledCancellationLink]);
+
   return (
     <>
       <ConsumerMarketplaceView
@@ -395,6 +433,7 @@ export default function ConsumerApp({ initialListingId = "" }) {
         onDeleteOwnAccount={deleteOwnAccount}
         onRefresh={loadListings}
         onReserve={reserve}
+        onCancelReservation={(groupId) => cancelReservation(groupId)}
         onSubscribe={subscribe}
         onUnsubscribe={unsubscribe}
       />

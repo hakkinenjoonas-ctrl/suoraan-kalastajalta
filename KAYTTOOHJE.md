@@ -75,14 +75,20 @@ Jos käytössäsi on useampi kaupallinen kalastusalus, kirjoita jokaisen aluksen
 3. Valitse kalastamisalue ja paikkakunta.
 4. Täytä purkamispaikka ja tarvittaessa tarkempi pyyntipaikka.
 5. Valitse käytetty kaupallinen kalastusalus, jos sitä kysytään.
-6. Lisää saaliin laji ja määrä. Voit lisätä samaan kirjaukseen useita lajeja painamalla **Lisää laji**.
-7. Täytä käytetty pyydys ja pyydystä koskevat lisätiedot.
+6. Lisää saaliin laji ja määrä. Painike **Lisää laji** lisää samaan kirjaukseen uuden lajirivin.
+7. Täytä käytetty pyydys ja pyydystä koskevat lisätiedot. Pyydysvalikko avautuu ensin kohtaan **Tallennetut pyydykset**, jos olet käyttänyt pyydystä aiemmin.
 8. Valitse myyntitapa ja täytä mahdolliset hinta-, pakkaus- ja toimitustiedot.
 9. Tarkista tiedot ja tallenna.
 
-Rapujen määrä ilmoitetaan kappaleina. Muille saaliille annetaan vähintään kilomäärä. Merialueella sovellus voi pyytää lisäksi viralliseen raportointiin tarvittavia alue- ja pyydystietoja.
+Rapujen määrä ilmoitetaan kappaleina. Muille saaliille annetaan vähintään kilomäärä. Voit tallentaa kalaerän rannassa myös alustavalla painolla ja tarkentaa kokonaispainon myöhemmin punnituksen jälkeen.
 
 Sovellus muistaa osan aiemmin käyttämistäsi saalis- ja pyydystiedoista, mikä nopeuttaa seuraavan saaliin kirjaamista. Tarkista silti tiedot jokaisella tallennuskerralla.
+
+### Saaliin kirjaaminen ilman verkkoyhteyttä
+
+Jos yhteys puuttuu, voit tallentaa saaliin turvallisesti tämän puhelimen lähetysjonoon ja tulostaa eräetiketit. Erä näkyy **Saaliit**-näkymässä tilassa **Odottaa synkronointia**. Kun yhteys palautuu, sovellus siirtää tiedot automaattisesti palveluun.
+
+Offline-tilassa ei voi lähettää tarjouksia, avata huutokauppaa tai julkaista kuluttajamyyntiä. Tee nämä vasta, kun erä on synkronoitu.
 
 ### Saaliin myyntitavan valitseminen
 
@@ -94,7 +100,9 @@ Saaliin tallennuksen yhteydessä voidaan käytettävissä olevista vaihtoehdoist
 
 Kun teet myyntiin tarkoitetun erän, täytä hinta, aikaisin toimituspäivä, pakkaustapa, toimitustapa, toimitusalue tai nouto-osoite sekä mahdollinen toimituskustannus.
 
-Kalastajalisenssi voi olla edellytys myyntiin tarjoamiselle, jäljitettävyystunnukselle, etiketeille ja viralliseen ilmoittamiseen liittyville toiminnoille.
+Kiinteähintaiseen yritystarjoukseen voi lisätä tuotteen kuvan tiedostoista tai ottaa uuden kuvan kameralla. Kuva näkyy ostajalle tarjouskortilla myös silloin, kun kauppa on hyväksytty. Huutokauppaan voi lisätä kuvan samalla tavoin.
+
+Kalastajalisenssi voi olla edellytys myyntiin tarjoamiselle, jäljitettävyystunnukselle, etiketeille ja saalisraporttiin liittyville toiminnoille.
 
 ### Tallennettujen saaliiden käsittely
 
@@ -105,11 +113,30 @@ Erän käytettävissä olevista toiminnoista riippuen voit esimerkiksi:
 - tarkastella erätietoja ja jäljitettävyystunnusta
 - avata tai jakaa erän julkiset tiedot QR-koodilla
 - tulostaa eräetiketin
+- muokata kalaerän tietoja, esimerkiksi tarkentunutta kokonaispainoa
 - tarjota erän ostajille
 - poistaa erän myynnistä
 - poistaa virheellisen saaliskirjauksen
 
-Tarkista aina ennen poistamista, ettei erään liity keskeneräistä kauppaa tai raportointitarvetta.
+Kun tallennat muokatun kalaerän, muutokset tallentuvat myös saaliskirjanpitoon. Myynnissä olevaa erää ei voi muokata ennen kuin se poistetaan myynnistä.
+
+Saalisraportissa lajin nimi on aina esimerkiksi **muikku**. Myyntimuoto, kuten *perattu muikku*, kuuluu myynti-ilmoitukseen, etikettiin ja laskulle — ei saalisraportin lajimerkintään.
+
+### Kuluttajamyynti
+
+Kuluttajamyynti tehdään tallennetusta kalaerästä. Avaa **Saaliit**, valitse erä ja paina **Myy suoraan kuluttajalle**.
+
+1. Valitse, myydäänkö koko erä vai vain osa siitä. Kalalle määrität pakkauskoot tai painoperusteisen myynnin; ravuille määrität kokoluokat ja kappalemäärät.
+2. Anna myynti-ilmoitukselle nimi, kuvaus, noutopaikan kunta ja tarkka noutopaikka.
+3. Määritä noutoaika, tilausten viimeinen ajankohta ja vähintään yksi maksutapa.
+4. Tarkista myyntiin varattu määrä ja julkaise ilmoitus.
+5. Jaa muodostunut julkinen linkki haluamillesi asiakkaille.
+
+Samaa kalaerää ei voi pitää samanaikaisesti yritysmyynnissä ja kuluttajamyynnissä. **Kuluttajamyynti**-välilehdellä näet julkaisut ja tilaukset, voit muokata julkaistua myyntiä, tulostaa asiakaskortit Bluetooth-tulostimelle sekä merkitä tilauksen noudetuksi tai perutuksi. Peruttu tilaus näkyy punaisena.
+
+### Kuluttajan tilaushistoria
+
+Kuluttaja avaa myyntilinkin, valitsee tuotteen ja tekee varauksen omilla yhteystiedoillaan. Kirjautunut kuluttaja näkee valikosta **Tilaushistoria** kaikki omat tilauksensa, niiden noutotiedot, summat ja tilat. Tilaus on sitova, ja maksu tehdään myyjän ilmoittamalla maksutavalla.
 
 ### Kiinteähintainen tarjous
 
@@ -122,6 +149,8 @@ Seuraa vastauksia **Tarjoukset**-näkymässä:
 3. Hyväksy tai hylkää vastatarjous.
 4. Kun kaupasta on sovittu, sovi toimituksen käytännöt ostajan kanssa.
 5. Seuraa toimituksen tilaa loppuun asti.
+
+Jos erässä on useita kalalajeja, tarkista ja hyväksy lajikohtaiset määrät ja hinnat erikseen. Sovellus näyttää ne riveittäin; erän mahdollista keskihintaa ei käytetä lajikohtaisen hinnan sijasta.
 
 ### Huutokaupan avaaminen
 
@@ -150,9 +179,11 @@ Kun kauppa on hyväksytty:
 6. Muodosta tai lähetä lasku.
 7. Kun maksu näkyy tililläsi, merkitse lasku maksetuksi.
 
-### Viranomaisilmoitukset
+Voit muodostaa hyväksytystä kaupasta myös **lähetyslistan**. Valitse A4-lähetyslista, kun tarvitset täydet jäljitettävyystiedot, tai valitse käytössä olevaan lämpötulostimeen sopiva lämpötarrakoko.
 
-Sovellus voi valmistella viralliseen saalisilmoitukseen tarvittavia tietoja, mutta raportin muodostaminen ei itsessään lähetä tietoja viranomaiselle. Tarkista tiedot ja tee varsinainen ilmoitus kulloinkin voimassa olevassa virallisessa palvelussa.
+### Saalisraportti
+
+**Saalisraportit**-näkymä kokoaa saaliskirjanpidosta raporttiin tarvittavat tiedot. Sisävesien saalisraportti voidaan muodostaa Exceliin tai lähettää omaan sähköpostiin, mutta sovellus ei lähetä ilmoitusta viranomaiselle. Tarkista tiedot ja tee tarvittava ilmoitus kulloinkin käytössä olevassa palvelussa. Raportissa painot pyöristetään täysiin kiloihin ohjeen mukaisesti, mutta sovelluksen kaupalliset tiedot säilyvät alkuperäisinä.
 
 ## 4. Ostajan käyttöohje
 
@@ -174,7 +205,7 @@ Jos pakollisia tietoja puuttuu, sovellus näyttää kehotuksen niiden täydentä
 **Tarjoukset** näyttää sinulle osoitetut kala- ja jaloste-erät.
 
 1. Avaa kiinnostava tarjous.
-2. Tarkista laji tai tuote, määrä, hinta, pyynti- tai tuotantopäivä, sijainti, toimitustapa ja lisätiedot.
+2. Tarkista laji tai tuote, määrä, hinta, pyynti- tai tuotantopäivä, sijainti, toimitustapa, mahdollinen tuotekuva ja lisätiedot.
 3. Valitse tarjouksessa käytettävissä oleva toiminto:
    - hyväksy tai varaa erä
    - tee vastatarjous
@@ -184,6 +215,8 @@ Jos pakollisia tietoja puuttuu, sovellus näyttää kehotuksen niiden täydentä
 Toimi nopeasti, koska erä voi olla tarjolla myös muille ostajille. Tarjouksen hyväksyminen tai huudon tekeminen voi olla sitova.
 
 Kun kauppa on hyväksytty, näet kaupantekoon tarvittavat myyjän tiedot. Sovi toimituksen yksityiskohdat myyjän kanssa.
+
+Monilajisessa erässä jokainen kalalaji, määrä ja sovittu hinta näkyy omalla rivillään. Tarkista lajikohtaiset hinnat ennen kuin hyväksyt tarjouksen tai vastatarjouksen.
 
 ### Huutokauppaan osallistuminen
 
@@ -213,6 +246,8 @@ Vastaanottokuittaus on tärkeä, sillä myyjä voi lähettää laskun vasta sen 
 - maksetuksi merkityt laskut
 - laskun numero, myyjä, summa ja tila
 - laskun avaamiseen tai tallentamiseen liittyvät toiminnot
+
+Laskurivit käyttävät puhelimessa koko käytettävän leveyden, jotta erät ja maksutiedot ovat helposti luettavissa.
 
 Jos laskun tiedoissa on virhe, ota yhteyttä myyjään ennen maksamista. Lasku näkyy maksettuna, kun myyjä on kuitannut maksun vastaanotetuksi.
 
@@ -261,7 +296,7 @@ Raportin voi toiminnosta riippuen viedä Excel-tiedostoksi, jakaa tai lähettä�
 
 ## 7. Etiketit, erätunnus ja QR-koodi
 
-Tallennetulle erälle voidaan muodostaa yksilöllinen erätunnus ja QR-koodi. QR-koodilla voidaan avata erän julkiset jäljitettävyystiedot ilman kirjautumista.
+Tallennetulle erälle voidaan muodostaa etiketti ja QR-koodi. Erätunnus ei näy etiketissä tai muissa asiakirjoissa tekstinä, vaan se sisältyy QR-koodiin. QR-koodilla voidaan avata erän julkiset jäljitettävyystiedot ilman kirjautumista.
 
 Ennen etiketin tulostamista:
 
@@ -270,32 +305,32 @@ Ennen etiketin tulostamista:
 3. Tarkista pyynti- tai tuotantopäivä.
 4. Tarkista alkuperä- ja käsittelytiedot.
 5. Tarkista säilytys- ja päiväystiedot.
-6. Valitse käytössä olevalle tulostimelle sopiva etikettikoko.
+6. Valitse käytössä olevalle tulostimelle sopiva etikettikoko: **4 × 3 (102 × 76 mm)** tai **4 × 6 (152 × 102 mm)**.
 
-Voit esikatsella etiketin, muodostaa PDF-tiedoston tai tulostaa sen.
+Voit esikatsella etiketin, muodostaa PDF-tiedoston tai tulostaa sen suoraan puhelimen jakamis- ja tulostusvalinnasta.
 
-### Etiketin tulostaminen Android-puhelimella
+### Etiketin tulostaminen Bluetooth-tulostimella
 
-Etikettien tulostamista varten puhelimeen täytyy asentaa [MUNBYN Print -sovellus Google Play -kaupasta](https://play.google.com/store/apps/details?id=com.syz.mprint&hl=fi&pli=1).
+Yhdistä Bluetooth-etikettitulostin ensin puhelimen Bluetooth-asetuksissa. Käytä tulostimen omaa sovellusta tai puhelimen tarjoamaa tulostus- ja jakamisvalintaa.
 
 Valmistele tulostin ennen ensimmäistä tulostuskertaa:
 
-1. Avaa **MUNBYN Print** -sovellus.
-2. Valitse ja yhdistä oikea etikettitulostin.
-3. Hyväksy mahdolliset käyttöehdot ja sovelluksen pyytämät käyttöoikeudet.
+1. Käynnistä Bluetooth-tulostin ja varmista, että siinä on oikeankokoiset tarrat.
+2. Yhdistä tulostin puhelimeen Bluetoothilla.
+3. Avaa tarvittaessa tulostimen oma sovellus ja hyväksy sen pyytämät käyttöoikeudet.
 4. Varmista, että tulostin on yhdistetty ja valmis tulostamaan.
 
 Tulosta etiketti Suoraan Kalastajalta -sovelluksesta näin:
 
 1. Avaa tulostettavan erän etikettitoiminto.
-2. Valitse käytössä olevan etiketin koko, esimerkiksi **4x3**.
-3. Paina **Tulosta**.
-4. Valitse avautuvasta sovellusvalikosta **MUNBYN Print**.
-5. Valitse MUNBYN Print -sovelluksessa sama etikettikoko, esimerkiksi **4x3**.
+2. Valitse käytössä olevan etiketin koko, esimerkiksi **4 × 3 (102 × 76 mm)**.
+3. Paina **Tulosta** tai muodosta ensin PDF.
+4. Valitse avautuvasta jakamis- tai tulostusvalikosta Bluetooth-tulostimesi tai sen tulostussovellus.
+5. Valitse tulostusasetuksista sama etikettikoko.
 6. Valitse tai tarkista tulostettavien etikettien määrä.
-7. Tarkista esikatselu ja paina **Print**.
+7. Tarkista esikatselu ja vahvista tulostus.
 
-Jos MUNBYN Print ei näy sovellusvalikossa, tarkista, että sovellus on asennettu ja että sille on annettu tarvittavat käyttöoikeudet. Tarkista myös, että puhelimen Bluetooth on käytössä ja tulostin on yhdistetty.
+Jos tulostin ei näy valikossa, tarkista Bluetooth-yhteys, tulostimen virta ja tulostinsovelluksen käyttöoikeudet. Voit myös muodostaa PDF:n ja avata sen tulostimen omassa sovelluksessa.
 
 ## 8. Ilmoitukset
 

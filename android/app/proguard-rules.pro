@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Capacitor reads its plugin annotations through reflection at runtime.
+# R8 full mode otherwise removes the annotation interfaces, which can make
+# permission-enabled plugins (such as push notifications) crash in release
+# builds immediately after the user has signed in.
+-keep @interface com.getcapacitor.annotation.**
+-keep @interface com.getcapacitor.PluginMethod
+-keep @interface com.getcapacitor.NativePlugin
+-keepattributes RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations

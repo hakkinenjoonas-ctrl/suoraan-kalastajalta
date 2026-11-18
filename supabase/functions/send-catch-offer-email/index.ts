@@ -236,8 +236,13 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") {
+    return jsonResponse(405, { error: "Method not allowed" });
+  }
+
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const resendApiKey = Deno.env.get("RESEND_API_KEY");
     const fromEmail =
@@ -245,7 +250,7 @@ Deno.serve(async (req) => {
       Deno.env.get("FROM_EMAIL") ||
       Deno.env.get("RESEND_FROM_EMAIL") ||
       "Suoraan Kalastajalta <tarjoukset@mail.suoraankalastajalta.fi>";
-    if (!supabaseUrl || !serviceRoleKey) {
+    if (!supabaseUrl || !anonKey || !serviceRoleKey) {
       return jsonResponse(500, { error: "Missing Supabase service credentials" });
     }
     if (!resendApiKey) {
@@ -262,6 +267,38 @@ Deno.serve(async (req) => {
     const { entry, recipients } = await req.json();
     if (!entry || !Array.isArray(recipients) || recipients.length === 0) {
       return jsonResponse(400, { error: "Missing entry or recipients" });
+    }
+
+    const offerIds = Array.from(new Set(recipients.map((recipient: Record<string, unknown>) => safeString(recipient?.offer_id)).filter(Boolean)));
+    if (offerIds.length !== recipients.length) {
+      return jsonResponse(400, { error: "Every recipient must have a unique offer_id" });
+    }
+    const { data: storedOffers, error: storedOffersError } = await supabase
+      .from("buyer_offers")
+      .select("id, seller_user_id, buyer_email")
+      .in("id", offerIds);
+    if (storedOffersError || (storedOffers || []).length !== offerIds.length) {
+      return jsonResponse(403, { error: "Offer recipients could not be verified" });
+    }
+    const storedOfferById = new Map((storedOffers || []).map((offer) => [safeString(offer.id), offer]));
+    const recipientsMatchOffers = recipients.every((recipient: Record<string, unknown>) => {
+      const storedOffer = storedOfferById.get(safeString(recipient.offer_id));
+      return storedOffer && safeString(storedOffer.buyer_email).toLowerCase() === safeString(recipient.email).toLowerCase();
+    });
+    if (!recipientsMatchOffers) {
+      return jsonResponse(403, { error: "Recipient email is not linked to the offer" });
+    }
+
+    const authHeader = req.headers.get("Authorization") || "";
+    const isInternalCall = authHeader === `Bearer ${serviceRoleKey}`;
+    if (!isInternalCall) {
+      const authClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
+      const { data: authData, error: authError } = await authClient.auth.getUser();
+      const callerUserId = safeString(authData?.user?.id);
+      if (authError || !callerUserId) return jsonResponse(401, { error: "Invalid authorization" });
+      if ((storedOffers || []).some((offer) => safeString(offer.seller_user_id) !== callerUserId)) {
+        return jsonResponse(403, { error: "Offer does not belong to the signed-in seller" });
+      }
     }
 
     const rawSpeciesLabel = safeString(entry.species || "Kalaerä");
@@ -316,7 +353,6 @@ Deno.serve(async (req) => {
       buildFieldRow("Kalastamisalue", fishingArea),
       buildFieldRow("Pyydys", gear || "-"),
       !mixedOffer ? buildFieldRow("Hinta", priceWithVat) : "",
-      batchId && !mixedOffer ? buildFieldRow("Erätunnus", batchId) : "",
       buildFieldRow("Tarjoaja", sellerName),
       ...additionalNoteRows.map((item) => buildFieldRow(item.label, item.value)),
     ]

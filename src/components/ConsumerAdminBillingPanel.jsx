@@ -130,7 +130,7 @@ export default function ConsumerAdminBillingPanel({ billingFilter = "unbilled", 
               {group.reservations.map((reservation) => (
                 <div key={reservation.id} style={{ border: "1px solid #dbeafe", borderRadius: 14, padding: 12, display: "grid", gap: 7 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}><strong>{reservation.product_name || reservation.species || "Kalaerä"} · {reservation.lines.join(", ")}</strong><span style={badge}>{statusLabel[reservation.commission_status] || reservation.commission_status}</span></div>
-                  <div style={{ color: "#475569", fontSize: 13 }}>Erä {reservation.batch_id || "-"} · varaus {String(reservation.id).slice(0, 8).toUpperCase()} · {orderStatusLabel[reservation.order_status] || reservation.order_status}</div>
+                  <div style={{ color: "#475569", fontSize: 13 }}>Varaus {String(reservation.id).slice(0, 8).toUpperCase()} · {orderStatusLabel[reservation.order_status] || reservation.order_status}</div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><span style={badge}>{euro(reservation.netTradeValue)} veroton myynti</span><span style={{ ...badge, borderColor: "#86efac", background: "#ecfdf5" }}>{euro(reservation.commissionAmount)} provisio ({(Number(reservation.commission_rate || 0) * 100).toLocaleString("fi-FI")} %)</span></div>
                   <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
                     {reservation.commission_status !== "invoiced" ? <button type="button" style={button} disabled={busyId === reservation.id} onClick={() => updateStatus(reservation, "invoiced")}>Merkitse laskutetuksi</button> : null}

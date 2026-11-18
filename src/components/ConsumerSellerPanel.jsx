@@ -115,8 +115,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         // Kortti voidaan tulostaa myös ilman kuvaa, jos paikallinen logo ei lataudu.
       }
       const doc = buildConsumerCustomerCardsPdf(reservations, { logoDataUrl });
-      const safeBatchId = String(listing?.batch_id || "kalaera").replace(/[^a-zA-Z0-9åäöÅÄÖ_-]+/g, "-");
-      const fileName = `asiakaskortit-${safeBatchId}-${Date.now()}.pdf`;
+      const fileName = `asiakaskortit-${Date.now()}.pdf`;
       if (Capacitor.isNativePlatform()) {
         const base64Data = await blobToBase64(doc.output("blob"));
         const { uri } = await Filesystem.writeFile({ path: fileName, data: base64Data, directory: Directory.Cache, recursive: true });
@@ -252,6 +251,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     const reservationOrders = listingOrders.filter((candidate) => (candidate.reservation_group_id || candidate.id) === (order.reservation_group_id || order.id));
     const isFirstReservationLine = reservationOrders[0]?.id === order.id;
     const reservation = groupConsumerOrdersForCustomerCards(reservationOrders)[0];
+    const isCancelled = order.status === "cancelled";
     return (
       <div key={order.id} style={{ border: "1px solid #86cfa5", borderRadius: 14, padding: 14, background: "#fbfffc", display: "grid", gap: 11 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "start", flexWrap: "wrap" }}>
@@ -260,7 +260,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
             <strong style={{ display: "block", marginTop: 3, fontSize: 18 }}>{order.product_name || order.species || "Kalaerä"}</strong>
             <div style={{ marginTop: 4, fontSize: 17, fontWeight: 800 }}>{unitCount} × {unitLabel}</div>
           </div>
-          <span style={{ borderRadius: 999, padding: "6px 10px", background: "#dcfce7", color: "#166534", fontSize: 13, fontWeight: 800 }}>{statusLabel[order.status] || order.status}</span>
+          <span style={{ borderRadius: 999, padding: "6px 10px", background: isCancelled ? "#fee2e2" : "#dcfce7", color: isCancelled ? "#b91c1c" : "#166534", fontSize: 13, fontWeight: 800 }}>{statusLabel[order.status] || order.status}</span>
         </div>
         <div style={{ border: "1px solid #d3e8dc", borderRadius: 12, padding: 12, background: "#f0fdf4" }}>
           <div style={{ color: "#47705c", fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>Tilaaja</div>

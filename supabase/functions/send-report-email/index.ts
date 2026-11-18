@@ -1,3 +1,5 @@
+import { requireAuthenticatedProfileContext } from "../_shared/buyerAuth.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -25,6 +27,20 @@ function escapeHtml(value: unknown) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse(405, { error: "Method not allowed" });
+  }
+
+  const authContext = await requireAuthenticatedProfileContext(req);
+  if (!authContext.ok) {
+    return authContext.response;
+  }
+
+  const allowedRoles = new Set(["member", "buyer", "processor", "owner"]);
+  if (!allowedRoles.has(String(authContext.profile?.role || ""))) {
+    return jsonResponse(403, { error: "Report email is not available for this role" });
   }
 
   try {
@@ -55,19 +71,41 @@ Deno.serve(async (req) => {
       });
     }
 
+    const normalizedToEmail = String(toEmail).trim().toLowerCase();
+    const normalizedFileName = String(fileName).trim();
+    const normalizedFileBase64 = String(fileBase64).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedToEmail)) {
+      return jsonResponse(400, { error: "Invalid recipient email" });
+    }
+    const isExcelAttachment = /^[^/\\\r\n]{1,160}\.xlsx$/i.test(normalizedFileName);
+    const isPdfAttachment = /^[^/\\\r\n]{1,160}\.pdf$/i.test(normalizedFileName);
+    if (!isExcelAttachment && !isPdfAttachment) {
+      return jsonResponse(400, { error: "Invalid report filename" });
+    }
+    // Base64 is roughly 4/3 of the original file size. This allows normal
+    // reports while preventing an authenticated caller from relaying huge files.
+    if (normalizedFileBase64.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(normalizedFileBase64)) {
+      return jsonResponse(413, { error: "Report attachment is too large or invalid" });
+    }
+
     const safeReportLabel = escapeHtml(reportLabel);
     const safeDateRangeLabel = escapeHtml(dateRangeLabel || "kaikki");
-    const normalizedReportOwnerName = String(reportOwnerName || "").trim();
-    const normalizedReportOwnerCompany = String(reportOwnerCompany || "").trim();
+    const normalizedReportOwnerName = String(
+      authContext.profile?.display_name || reportOwnerName || "",
+    ).trim();
+    const normalizedReportOwnerCompany = String(
+      authContext.profile?.company_name || reportOwnerCompany || "",
+    ).trim();
     const safeReportOwnerName = escapeHtml(normalizedReportOwnerName);
     const safeReportOwnerCompany = escapeHtml(normalizedReportOwnerCompany);
     const subjectOwner = (normalizedReportOwnerName || normalizedReportOwnerCompany)
       .replace(/[\r\n]+/g, " ");
+    const attachmentDescription = isPdfAttachment ? "PDF-tiedostona" : "Excel-tiedostona";
 
     const text = [
       `Hei,`,
       "",
-      `${reportLabel} on liitetty tähän viestiin Excel-tiedostona.`,
+      `${reportLabel} on liitetty tähän viestiin ${attachmentDescription}.`,
       ...(normalizedReportOwnerName ? [`Kalastaja: ${normalizedReportOwnerName}`] : []),
       ...(normalizedReportOwnerCompany && normalizedReportOwnerCompany !== normalizedReportOwnerName
         ? [`Yritys: ${normalizedReportOwnerCompany}`]
@@ -81,7 +119,7 @@ Deno.serve(async (req) => {
     const html = `
       <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.6;">
         <h2 style="color: #1d4ed8; margin-bottom: 12px;">${safeReportLabel}</h2>
-        <p>Raportti on liitetty tähän viestiin Excel-tiedostona.</p>
+        <p>Raportti on liitetty tähän viestiin ${attachmentDescription}.</p>
         ${safeReportOwnerName ? `<p><strong>Kalastaja:</strong> ${safeReportOwnerName}</p>` : ""}
         ${safeReportOwnerCompany && safeReportOwnerCompany !== safeReportOwnerName ? `<p><strong>Yritys:</strong> ${safeReportOwnerCompany}</p>` : ""}
         <p><strong>Aikaväli:</strong> ${safeDateRangeLabel}</p>
@@ -97,14 +135,14 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         from: fromEmail,
-        to: [String(toEmail)],
+        to: [normalizedToEmail],
         subject: `${reportLabel}${subjectOwner ? ` – ${subjectOwner}` : ""} (${dateRangeLabel || "kaikki"})`,
         text,
         html,
         attachments: [
           {
-            filename: String(fileName),
-            content: String(fileBase64),
+            filename: normalizedFileName,
+            content: normalizedFileBase64,
           },
         ],
       }),

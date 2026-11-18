@@ -93,6 +93,7 @@ export function getBuyerOfferAcceptanceActionLabel(status) {
 }
 
 export function getBuyerOffersFilterForStatus(status) {
+  if (status === BUYER_OFFER_STATUS.EXPIRED) return "all";
   if (isBuyerOfferAccepted(status) || isBuyerOfferSold(status)) return "accepted";
   if (isBuyerOfferReserved(status)) return "reserved";
   if (isBuyerOfferCountered(status)) return "countered";
@@ -215,6 +216,12 @@ export function offersShareSameLot(left, right) {
 }
 
 export function buildPushEventHeadline(offer) {
+  if (getOfferSummaryLines(offer?.species_summary).length > 1) {
+    const totalKilos = Number(offer?.total_kilos || 0);
+    return Number.isFinite(totalKilos) && totalKilos > 0
+      ? `Monilajinen erä · yhteensä ${String(totalKilos).replace(".", ",")} kg`
+      : "Monilajinen erä";
+  }
   const speciesHeadline = getOfferSpeciesHeadline(offer?.species_summary, { hideTraceability: true }) || "Kalaerä";
   const quantityHeadline = getOfferQuantityHeadline(offer);
   return quantityHeadline ? `${speciesHeadline} ${quantityHeadline}` : speciesHeadline;
@@ -235,5 +242,6 @@ export function buyerStatusLabel(status) {
   if (status === BUYER_OFFER_STATUS.SOLD) return "MYYTY JO TOISELLE OSTAJALLE";
   if (status === BUYER_OFFER_STATUS.REJECTED) return "Hylätty";
   if (status === BUYER_OFFER_STATUS.CANCELLED) return "Peruttu";
+  if (status === BUYER_OFFER_STATUS.EXPIRED) return "Vanhentunut";
   return status || "-";
 }

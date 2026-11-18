@@ -106,7 +106,7 @@ export async function requireAuthenticatedProfileContext(req: Request) {
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
   const { data: profile, error: profileError } = await adminClient
     .from("profiles")
-    .select("id, role, buyer_id, email, contact_email, billing_email, display_name, company_name")
+    .select("id, role, buyer_id, email, contact_email, billing_email, accountant_email, display_name, company_name, is_active")
     .eq("id", callerUserId)
     .maybeSingle();
 

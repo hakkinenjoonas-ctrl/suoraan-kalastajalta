@@ -69,6 +69,15 @@ const styles = {
     whiteSpace: "nowrap",
     letterSpacing: "-0.025em",
   },
+  lotCode: {
+    marginTop: "0.6mm",
+    fontSize: "5.8pt",
+    lineHeight: 1,
+    fontWeight: 700,
+    color: palette.muted,
+    textAlign: "center",
+    whiteSpace: "nowrap",
+  },
   infoBlock: {
     marginTop: "1.6mm",
     display: "grid",
@@ -195,6 +204,11 @@ const styles = {
     lineHeight: 1,
     fontWeight: 900,
   },
+  handwrittenWeightUnit: {
+    fontSize: "16pt",
+    lineHeight: 1,
+    fontWeight: 900,
+  },
   crayfishQuantityLabel: {
     fontSize: "8pt",
     lineHeight: 1,
@@ -202,8 +216,8 @@ const styles = {
   },
   quantityWriteLine: {
     flex: 1,
-    minWidth: "8mm",
-    height: "4.2mm",
+    minWidth: "17mm",
+    height: "5.2mm",
     borderBottom: `0.5mm solid ${palette.text}`,
   },
   qrImage: {
@@ -252,18 +266,12 @@ export default function ThermalLabel4x3({ label }) {
     : String(printedQuantity || "").length <= 5
       ? "24pt"
       : "18pt";
-  const batchLength = `Erätunnus: ${label.batchId || "-"}`.length;
-  const batchFontSize = `${Math.min(10.8, (10.8 * 24) / Math.max(batchLength, 1)).toFixed(2)}pt`;
-
   return (
     <div style={label.eviraFacilityId ? { ...styles.root, ...styles.rootWithFacility } : styles.root} data-label-root="true">
       <div style={styles.left}>
         <div>
           <div style={styles.species}>{label.species || "-"}</div>
           {label.scientificName ? <div style={styles.scientific}>{label.scientificName}</div> : null}
-          <div style={styles.batchBox}>
-            <div data-label-single-line="true" style={{ ...styles.batchText, fontSize: batchFontSize, overflow: "hidden" }}>Erätunnus: {label.batchId || "-"}</div>
-          </div>
         </div>
 
         <div style={styles.infoBlock}>
@@ -273,9 +281,12 @@ export default function ThermalLabel4x3({ label }) {
           <InfoLine label="Ravun koko" value={label.crayfishSize} />
           <InfoLine value={label.productStateText} />
           <InfoLine label="Pyyntipäivä" value={label.catchDate} emphasis />
+          <InfoLine label="Pakastettu" value={label.freezeDate} emphasis />
+          <InfoLine label="Parasta ennen" value={label.bestBeforeDate} emphasis />
           <InfoLine label="Viimeinen käyttöpäivä" value={label.useByDate} emphasis />
           <InfoLine label="Kaupallisen kalastajan tunnus" value={label.commercialFishingId} />
           <InfoLine label="Säilytys" value={label.storageText} />
+          <InfoLine value={label.refreezeWarningText} />
         </div>
 
         <div style={styles.supplierBlock}>
@@ -299,7 +310,7 @@ export default function ThermalLabel4x3({ label }) {
 
         <div style={styles.qrBottomBlock}>
           <div style={styles.crayfishQuantity}>
-            <span style={styles.crayfishQuantityLabel}>{label.isCrayfish ? "Määrä:" : "Paino:"}</span>
+            {hasPrintedQuantity || label.isCrayfish ? <span style={styles.crayfishQuantityLabel}>{label.isCrayfish ? "Määrä:" : "Paino:"}</span> : null}
             {hasPrintedQuantity ? (
               <span style={styles.quantityValue}>
                 <strong style={{ fontSize: quantityFontSize }}>{printedQuantity}</strong>
@@ -308,12 +319,12 @@ export default function ThermalLabel4x3({ label }) {
             ) : (
               <>
                 <span style={styles.quantityWriteLine} />
-                <span style={styles.crayfishQuantityUnit}>{label.isCrayfish ? "kpl" : "kg"}</span>
+                <span style={label.isCrayfish ? styles.crayfishQuantityUnit : styles.handwrittenWeightUnit}>{label.isCrayfish ? "kpl" : "kg"}</span>
               </>
             )}
           </div>
           <div style={styles.qrFrame}>
-            {label.qrImageUrl ? <img src={label.qrImageUrl} alt={`QR ${label.batchId || ""}`} style={styles.qrImage} /> : null}
+            {label.qrImageUrl ? <img src={label.qrImageUrl} alt="QR-koodi erälle" style={styles.qrImage} /> : null}
           </div>
         </div>
       </div>

@@ -96,6 +96,19 @@ describe("offerLogic", () => {
       })).toBe("Kuha 300 kg");
     });
 
+    it("labels the total quantity of a mixed offer as belonging to the whole lot", () => {
+      expect(buildPushEventHeadline({
+        species_summary: "Ahven: 20 kg · Erätunnus A1\nHauki: 30 kg · Erätunnus H1",
+        total_kilos: 50,
+      })).toBe("Monilajinen erä · yhteensä 50 kg");
+    });
+
+    it("does not invent a total for a mixed offer when it is missing", () => {
+      expect(buildPushEventHeadline({
+        species_summary: "Ahven: 20 kg\nHauki: 30 kg",
+      })).toBe("Monilajinen erä");
+    });
+
     it("returns a default headline when species summary is missing", () => {
       expect(buildPushEventHeadline({})).toBe("Kalaerä");
     });

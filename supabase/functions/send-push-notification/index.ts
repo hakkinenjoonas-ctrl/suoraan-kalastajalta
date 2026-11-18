@@ -97,6 +97,68 @@ async function getGoogleAccessToken() {
   return safeString(payload.access_token);
 }
 
+async function createApplePushToken() {
+  const teamId = safeString(Deno.env.get("APNS_TEAM_ID"));
+  const keyId = safeString(Deno.env.get("APNS_KEY_ID"));
+  const privateKey = normalizePrivateKey(safeString(Deno.env.get("APNS_AUTH_KEY")));
+  if (!teamId || !keyId || !privateKey) return "";
+
+  const pem = privateKey
+    .replace("-----BEGIN PRIVATE KEY-----", "")
+    .replace("-----END PRIVATE KEY-----", "")
+    .replace(/\s+/g, "");
+  const binary = Uint8Array.from(atob(pem), (character) => character.charCodeAt(0));
+  const cryptoKey = await crypto.subtle.importKey(
+    "pkcs8",
+    binary.buffer,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"],
+  );
+  const header = base64UrlEncode(JSON.stringify({ alg: "ES256", kid: keyId }));
+  const payload = base64UrlEncode(JSON.stringify({ iss: teamId, iat: Math.floor(Date.now() / 1000) }));
+  const unsignedToken = `${header}.${payload}`;
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    cryptoKey,
+    new TextEncoder().encode(unsignedToken),
+  );
+  return `${unsignedToken}.${base64UrlEncode(new Uint8Array(signature))}`;
+}
+
+async function sendApplePush({ token, title, body, data }: { token: string; title: string; body: string; data: Record<string, unknown> }) {
+  const bundleId = safeString(Deno.env.get("APNS_BUNDLE_ID"));
+  const authorization = await createApplePushToken();
+  if (!bundleId || !authorization) {
+    return { ok: false, skipped: true, error: "missing_apns_credentials" };
+  }
+  const response = await fetch(`https://api.push.apple.com/3/device/${encodeURIComponent(token)}`, {
+    method: "POST",
+    headers: {
+      authorization: `bearer ${authorization}`,
+      "apns-topic": bundleId,
+      "apns-push-type": "alert",
+      "apns-priority": "10",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      aps: {
+        alert: { title, body },
+        sound: "default",
+      },
+      ...Object.fromEntries(Object.entries(data).map(([key, value]) => [key, safeString(value)])),
+    }),
+  });
+  const responseText = await response.text();
+  let error: unknown = responseText;
+  try {
+    error = responseText ? JSON.parse(responseText) : {};
+  } catch {
+    // Keep the raw APNs response for diagnostics.
+  }
+  return { ok: response.ok, status: response.status, error };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -154,8 +216,10 @@ Deno.serve(async (req) => {
     }
 
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
-    if (eventType === "auction_opened") {
-      const eventKey = safeString(data.batchId);
+    if (["auction_opened", "delivery_received"].includes(eventType)) {
+      const eventKey = eventType === "delivery_received"
+        ? safeString(data.offerId)
+        : safeString(data.batchId);
       const targetKey = targetBuyerId
         ? `buyer:${targetBuyerId}`
         : targetUserId
@@ -410,14 +474,44 @@ Deno.serve(async (req) => {
       return jsonResponse(200, { ok: true, skipped: true, reason: "no_tokens" });
     }
 
+    const iosTokenRows = tokenRows.filter((row) => safeString(row.platform).toLowerCase() === "ios");
+    const fcmTokenRows = tokenRows.filter((row) => safeString(row.platform).toLowerCase() !== "ios");
+    const results: Array<Record<string, unknown>> = [];
+
+    for (const row of iosTokenRows) {
+      const token = safeString(row.token);
+      const result = await sendApplePush({
+        token,
+        title,
+        body: messageBody,
+        data: { ...data, eventType, title, body: messageBody },
+      });
+      if (!result.ok && ["BadDeviceToken", "Unregistered"].includes(safeString((result.error as Record<string, unknown>)?.reason))) {
+        await adminClient.from("app_push_tokens").update({ is_active: false }).eq("id", row.id);
+      }
+      results.push({ platform: "ios", token, ...result });
+    }
+
+    if (fcmTokenRows.length === 0) {
+      return jsonResponse(200, {
+        ok: true,
+        callerAuthenticated: Boolean(callerUserId),
+        callerUserId: callerUserId || null,
+        attempted: tokens.length,
+        delivered: results.filter((item) => item.ok).length,
+        failed: results.filter((item) => !item.ok).length,
+        results,
+      });
+    }
+
     if (!projectId) {
       console.warn("send-push-notification:missing-fcm-project-id", {
         targetUserId: targetUserId || null,
         targetBuyerId: targetBuyerId || null,
         eventType,
-        tokenCount: tokens.length,
+        tokenCount: fcmTokenRows.length,
       });
-      return jsonResponse(200, { ok: true, skipped: true, reason: "missing_fcm_project_id", tokens: tokens.length });
+      return jsonResponse(200, { ok: true, skipped: true, reason: "missing_fcm_project_id", tokens: fcmTokenRows.length, results });
     }
 
     const accessToken = await getGoogleAccessToken();
@@ -426,15 +520,14 @@ Deno.serve(async (req) => {
         targetUserId: targetUserId || null,
         targetBuyerId: targetBuyerId || null,
         eventType,
-        tokenCount: tokens.length,
+        tokenCount: fcmTokenRows.length,
       });
-      return jsonResponse(200, { ok: true, skipped: true, reason: "missing_fcm_credentials", tokens: tokens.length });
+      return jsonResponse(200, { ok: true, skipped: true, reason: "missing_fcm_credentials", tokens: fcmTokenRows.length, results });
     }
 
     const endpoint = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
-    const results = [];
-
-    for (const token of tokens) {
+    for (const row of fcmTokenRows) {
+      const token = safeString(row.token);
       const response = await fetch(endpoint, {
         method: "POST",
         headers: {
@@ -484,9 +577,9 @@ Deno.serve(async (req) => {
             .update({ is_active: false })
             .eq("token", token);
         }
-        results.push({ ok: false, token, error: parsedBody });
+        results.push({ ok: false, platform: safeString(row.platform) || "android", token, error: parsedBody });
       } else {
-        results.push({ ok: true, token, data: parsedBody });
+        results.push({ ok: true, platform: safeString(row.platform) || "android", token, data: parsedBody });
       }
     }
 

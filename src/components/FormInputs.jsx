@@ -207,6 +207,10 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
 
   return (
     <div style={{ ...styles.stack, gap: 10 }}>
+      <div style={{ ...styles.noticeInfo, padding: "12px 14px" }}>
+        <strong>Minne voit toimittaa?</strong>
+        <div style={{ marginTop: 3 }}>Valitse ne kaupungit, joihin tämä kalaerä voidaan toimittaa. Ostajat näkevät vain oman toimituskaupunkinsa tarjoukset.</div>
+      </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <div style={{ minWidth: 220, flex: "1 1 260px" }}>
           <MunicipalitySelect value={selectedCity} onChange={(e) => setSelectedCity(e.target.value)} placeholder="Valitse kaupunki" />
@@ -243,15 +247,46 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
           </div>
         </div>
       ) : null}
-      <div style={{ ...styles.stack, gap: 6 }}>
-        <div style={styles.small}>{label}</div>
+      <div
+        style={{
+          ...styles.stack,
+          gap: 9,
+          padding: 14,
+          border: `1px solid ${selectedCities.length > 0 ? "#86efac" : "#bfdbfe"}`,
+          borderRadius: 16,
+          background: selectedCities.length > 0 ? "#f0fdf4" : "#f8fafc",
+        }}
+        aria-live="polite"
+      >
+        <div style={{ ...styles.rowBetween, gap: 8 }}>
+          <div>
+            <strong>{label} ({selectedCities.length})</strong>
+            <div style={{ ...styles.small, marginTop: 2 }}>
+              {selectedCities.length > 0
+                ? "Kalaerä näkyy ostajille näissä toimituskaupungeissa."
+                : "Valitse vähintään yksi kaupunki, jos toimitat erän itse."}
+            </div>
+          </div>
+          {selectedCities.length > 0 ? (
+            <button type="button" style={{ ...styles.button, padding: "8px 11px", fontSize: 13 }} onClick={() => onChange([])}>
+              Tyhjennä valinnat
+            </button>
+          ) : null}
+        </div>
         {selectedCities.length === 0 ? (
-          <div style={styles.noticeInfo}>Ei vielä valittuja kaupunkeja.</div>
+          <div style={{ ...styles.noticeInfo, background: "#fff", borderColor: "#bfdbfe" }}>Ei vielä valittuja toimituskaupunkeja.</div>
         ) : (
           <div style={styles.checkboxRow}>
             {selectedCities.map((city) => (
-              <button key={city} type="button" style={styles.checkboxCard} onClick={() => removeCity(city)}>
-                {city} x
+              <button
+                key={city}
+                type="button"
+                style={{ ...styles.checkboxCard, background: "#fff", borderColor: "#86efac", color: "#166534" }}
+                onClick={() => removeCity(city)}
+                aria-label={`Poista ${city} toimituskaupungeista`}
+                title="Poista toimituskaupunki"
+              >
+                ✓ {city} <span aria-hidden="true">×</span>
               </button>
             ))}
           </div>
@@ -262,13 +297,33 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
 }
 
 export function LandingPlaceInput({ value, onChange, options, placeholder = "Esim. Kyläniemen kalasatama" }) {
+  const savedPlaces = (options || []).filter(Boolean);
   return (
-    <>
-      <input style={styles.input} value={value} onChange={onChange} placeholder={placeholder} list="landing-place-options" />
-      <datalist id="landing-place-options">
-        {(options || []).map((option) => <option key={option} value={option} />)}
-      </datalist>
-    </>
+    <div style={{ display: "flex", gap: 6, minWidth: 0 }}>
+      <input
+        style={{ ...styles.input, flex: 1, minWidth: 0 }}
+        aria-label="Purkamispaikka"
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+      />
+      <select
+        aria-label="Valitse tallennettu purkamispaikka"
+        title={savedPlaces.length ? "Aiemmin tallennetut purkamispaikat" : "Paikka tulee listaan saaliin tallennuksen jälkeen"}
+        style={{ ...styles.input, flex: "0 0 44px", width: 44, minHeight: 44, padding: 0, textAlign: "center", fontSize: 18, appearance: "none", WebkitAppearance: "none", cursor: "pointer" }}
+        value=""
+        disabled={!savedPlaces.length}
+        onChange={(event) => {
+          if (event.target.value) onChange(event);
+        }}
+      >
+        <option value="" disabled>▾</option>
+        {savedPlaces.map((place) => <option key={place} value={place}>{place}</option>)}
+      </select>
+    </div>
   );
 }
 

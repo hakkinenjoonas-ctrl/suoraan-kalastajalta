@@ -16,6 +16,22 @@ function formatEdgeFunctionNetworkError(error) {
   return message || "Yhteys palvelimeen epäonnistui.";
 }
 
+function formatPublicFunctionError(error, fallback = "Erän tietoja ei voitu hakea. Yritä hetken kuluttua uudelleen.") {
+  if (typeof error === "string") {
+    const message = error.trim();
+    return message && message !== "[object Object]" ? message : fallback;
+  }
+
+  if (error && typeof error === "object") {
+    const message = error.message || error.error || error.details || error.hint;
+    if (typeof message === "string" && message.trim() && message.trim() !== "[object Object]") {
+      return message.trim();
+    }
+  }
+
+  return fallback;
+}
+
 export function getPublicBatchInfoUrl(batchId) {
   if (!batchId) return "";
   return `${SUPABASE_URL}/functions/v1/public-batch-info?batchId=${encodeURIComponent(batchId)}`;
@@ -29,17 +45,32 @@ export function getPublicConsumerSoldListingsUrl() {
   return `${SUPABASE_URL}/functions/v1/public-consumer-sold-listings`;
 }
 
-async function fetchPublicJson(url) {
+async function fetchPublicJson(url, { timeoutMs = 15_000 } = {}) {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller ? globalThis.setTimeout(() => controller.abort(), timeoutMs) : null;
+
   try {
-    const response = await fetch(url, { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } });
+    const response = await fetch(url, {
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      return { data: null, error: { message: data?.error || `HTTP ${response.status}`, status: response.status, context: data } };
+      return { data: null, error: { message: formatPublicFunctionError(data?.error, `Erän tietoja ei voitu hakea (HTTP ${response.status}).`), status: response.status, context: data } };
     }
     return { data, error: null };
   } catch (error) {
+    if (error?.name === "AbortError") {
+      return { data: null, error: { message: "Erän tietojen haku kesti liian kauan. Tarkista yhteys ja yritä uudelleen.", status: 0, context: error } };
+    }
     return { data: null, error: { message: formatEdgeFunctionNetworkError(error), status: 0, context: error } };
+  } finally {
+    if (timeoutId) globalThis.clearTimeout(timeoutId);
   }
+}
+
+export async function fetchPublicBatchInfo(batchId) {
+  return fetchPublicJson(getPublicBatchInfoUrl(batchId));
 }
 
 export async function fetchPublicConsumerListings() {

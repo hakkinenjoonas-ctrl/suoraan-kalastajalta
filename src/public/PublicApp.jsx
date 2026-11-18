@@ -10,6 +10,7 @@ export default function PublicApp({ batchView = null }) {
         loading={batchView.loading}
         error={batchView.error}
         onLeave={batchView.onLeave}
+        onRetry={batchView.onRetry}
       />
     );
   }

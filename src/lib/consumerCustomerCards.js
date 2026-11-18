@@ -143,7 +143,7 @@ export function buildConsumerCustomerCardsPdf(reservations = [], options = {}) {
     doc.line(6, 66, 95.5, 66);
     doc.setFontSize(6.5);
     if (reservation.pickupLocation) doc.text(doc.splitTextToSize(`Nouto: ${reservation.pickupLocation}`, 57), 6, 70.5);
-    const footerId = `${reservation.batchId ? `Erä ${reservation.batchId} · ` : ""}Varaus ${String(reservation.id).slice(0, 8).toUpperCase()}`;
+      const footerId = `Varaus ${String(reservation.id).slice(0, 8).toUpperCase()}`;
     fitFontSize(doc, footerId, 34, 6.5, 5);
     doc.text(footerId, 95.5, 70.5, { align: "right" });
   });

@@ -19,5 +19,22 @@ verify_jwt = false
 [functions.public-consumer-sold-listings]
 verify_jwt = false
 
+[functions.database-backup]
+# The scheduled cPanel job authenticates with its own long random token. It
+# cannot use a user JWT because it runs without an interactive user session.
+verify_jwt = false
+
 [functions.consumer-order-action]
+verify_jwt = false
+
+[functions.send-catch-offer-email]
+verify_jwt = true
+
+[functions.send-buyer-response-email]
+verify_jwt = true
+
+[functions.send-buyer-accepted-email]
+verify_jwt = true
+
+[functions.send-seller-invoice-email]
 verify_jwt = false

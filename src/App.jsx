@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ShipmentDateForm from "./components/ShipmentDateForm.jsx";
+import { getOfferDeadline, isOfferExpired, withOfferExpiry } from "../supabase/functions/_shared/offerExpiry.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
@@ -9,6 +11,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { Share } from "@capacitor/share";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
+import QRCode from "qrcode";
 import * as XLSX from "xlsx";
 import {
   createDeliveryNotePdf,
@@ -73,6 +76,18 @@ import {
   transportModeLabels,
 } from "./lib/constants.js";
 import { applyGrossPriceInput, createSpeciesRow, safeId, today } from "./lib/helpers.js";
+import { formatFinnishDate, formatFinnishDateList } from "./lib/dateFormat.js";
+import { calculateSavedCatchConsumerAllocation } from "./lib/savedCatchConsumerSale.js";
+import { getCatchLabelPublicLotCode } from "./lib/catchLabel.js";
+import { usePullToRefresh } from "./hooks/usePullToRefresh.js";
+import {
+  createOfflineCatchQueueItem,
+  enqueueOfflineCatch,
+  getOfflineCatchQueue,
+  isOfflineNow,
+  removeOfflineCatch,
+} from "./lib/offlineCatchQueue.js";
+import { getMixedAcceptedPrices, getInvoicePriceError } from "./lib/mixedCounterOffer.js";
 import { findLatestSpeciesNetMeshSize } from "./lib/speciesGearDefaults.js";
 import {
   getMissingBuyerPurchaseFields,
@@ -91,12 +106,15 @@ import {
   getOfficialCatchSaveBlocker,
 } from "./lib/catchValidationPolicy.js";
 import {
+  INLAND_GEAR_CATALOG,
   createInlandGearPreset,
   formatInlandGearPresetLabel,
   getInlandGearCode,
   getInlandGearMeta,
   getInlandGearTechnicalFields,
   getInlandGearValidationIssues,
+  getCrayfishAverageWeightGrams,
+  getEstimatedCrayfishKilos,
   isInlandDualQuantitySpecies,
   normalizeInlandGearPresets,
   saveInlandGearPreset,
@@ -149,7 +167,7 @@ import {
 import { tableExists } from "./services/database.js";
 import {
   fetchBuyerReport,
-  getPublicBatchInfoUrl,
+  fetchPublicBatchInfo,
   invokeAdminDeleteEntity,
   invokeDeleteOwnAccount,
   invokeBuyerOfferAction,
@@ -229,6 +247,7 @@ import helpGuideMarkdown from "../KAYTTOOHJE.md?raw";
 
 const AUCTION_IMAGE_BUCKET = "auction-images";
 const CONSUMER_LISTING_IMAGE_BUCKET = "consumer-listing-images";
+const FIXED_PRICE_OFFER_IMAGE_BUCKET = "fixed-price-offer-images";
 
 function getPublicAppBaseUrl() {
   const configuredUrl = typeof import.meta !== "undefined" ? import.meta.env?.VITE_PUBLIC_APP_URL : "";
@@ -251,7 +270,7 @@ function formatVisibleAuthErrorMessage(message) {
     return "";
   }
   if (text.toLowerCase().includes("invalid input syntax")) {
-    return "Tarjousten päivitys epäonnistui virheellisen ostajatunnuksen takia. Päivitä sivu ja yritä uudelleen.";
+    return "Tarjouksen tallennuksessa oli virheellinen tekninen tunnus. Päivitä sovellus ja yritä uudelleen. Jos virhe jatkuu, tarjous voidaan silti lähettää sähköpostiosoitteen perusteella korjauksen jälkeen.";
   }
   return text;
 }
@@ -376,14 +395,12 @@ function formatSpeciesOfferSummaryLine(row) {
   const grossPrice = parsedPrice == null ? null : calculateGrossPrice(parsedPrice);
   const price = parsedPrice == null ? "-" : `${parsedPrice.toLocaleString("fi-FI")} € / ${unit}`;
   const gross = grossPrice == null ? "-" : `${grossPrice.toLocaleString("fi-FI")} € / ${unit}`;
-  const batchId = String(row?.batch_id || "").trim();
   const catchDate = String(row?.catch_date || row?.date || "").trim();
   return [
     formatSpeciesSummaryLine(getSpeciesRowLabel(row), kilos, count),
     `Hinta ALV 0 % ${price}`,
     `Hinta sis. ALV ${formatVatPercent()} % ${gross}`,
     catchDate ? `Pyyntipäivämäärä ${catchDate}` : "",
-    batchId ? `Erätunnus ${batchId}` : "",
   ].filter(Boolean).join(" · ");
 }
 
@@ -452,7 +469,8 @@ function formatSpeciesSummaryText(value, options = {}) {
       const [speciesPart, ...rest] = cleanedLine.split(":");
       if (!speciesPart) return line;
       const formattedSpecies = formatSpeciesForSale(speciesPart.trim());
-      return rest.length > 0 ? `${formattedSpecies}:${rest.join(":")}` : formattedSpecies;
+      const formattedLine = rest.length > 0 ? `${formattedSpecies}:${rest.join(":")}` : formattedSpecies;
+      return formattedLine.replace(/(Pyyntipäivämäärä\s+)(\d{4}-\d{2}-\d{2})/gi, (_match, prefix, date) => `${prefix}${formatFinnishDate(date)}`);
     })
     .join("\n");
 }
@@ -518,7 +536,7 @@ function formatSourceBatchSummary(entry) {
   const species = formatSpeciesForSale(entry.species);
   const kilos = entry.kilos == null || entry.kilos === "" ? "" : `${Number(entry.kilos).toFixed(1)} kg`;
   const count = entry.count == null || entry.count === "" ? "" : `${Number(entry.count)} kpl`;
-  return [species, isCrayfishSpecies(entry.species) ? count : kilos, isCrayfishSpecies(entry.species) && kilos ? kilos : "", entry.batchId || ""].filter(Boolean).join(" · ");
+  return [species, isCrayfishSpecies(entry.species) ? count : kilos, isCrayfishSpecies(entry.species) && kilos ? kilos : ""].filter(Boolean).join(" · ");
 }
 
 function formatCatchEntryQuantity(entry) {
@@ -821,7 +839,7 @@ function isFisherPremiumProfile(profileLike) {
 }
 
 function buildFisherPremiumMessage(featureLabel) {
-  return `${featureLabel} kuuluu kalastajalisenssiin. Voit edelleen kirjata ja selata saaliita ilmaiseksi, mutta myynti, jäljitettävyystunnus, etikettien tulostus ja virallinen saalisilmoitus vaativat aktiivisen kalastajalisenssin.`;
+  return `${featureLabel} kuuluu kalastajalisenssiin. Voit edelleen kirjata ja selata saaliita ilmaiseksi, mutta myynti, jäljitettävyystunnus, etikettien tulostus ja saalisraportti vaativat aktiivisen kalastajalisenssin.`;
 }
 
 const WATER_TYPE_FRESH = "makea";
@@ -849,7 +867,10 @@ function getCatchHarvestSourceText(waterType) {
   return "Pyydetty: tieto puuttuu";
 }
 
-function getCatchProductStateText() {
+function getCatchProductStateText(productState, isCrayfish = false) {
+  if (productState === "frozen") return "Tuotteen tila: Pakastettu";
+  if (isCrayfish && productState === "cooked") return "Tuotteen tila: Keitetty ja jäähdytetty";
+  if (isCrayfish && productState === "live") return "Tuotteen tila: Elävä";
   return "Tuotteen tila: Tuore";
 }
 
@@ -875,7 +896,6 @@ function createCatchSaleDraft(entry = {}) {
     deliveryArea: entry?.deliveryArea || "",
     deliveryCost: entry?.deliveryCost == null ? "" : String(entry.deliveryCost),
     earliestDeliveryDate: entry?.earliestDeliveryDate || today(),
-    coldTransport: Boolean(entry?.coldTransport),
     saleKilos: entry?.businessSaleKilos > 0 ? String(entry.businessSaleKilos) : String(entry?.kilos || ""),
     availableKilos: Number(entry?.kilos || 0),
   };
@@ -944,10 +964,18 @@ const CATCH_LABEL_PRODUCT_FORMS = [
   "Jauhettu",
 ];
 
+function formatCatchLabelDate(value) {
+  return formatFinnishDate(value);
+}
+
 function buildCatchLabelData(entry, profileLike, boxNumber, totalBoxes, options = {}) {
   const originalSpecies = formatSpeciesForSale(entry?.species || "");
   const selectedProductForm = String(options?.productForm ?? getCatchLabelProductForm(entry?.species)).trim();
   const isCrayfish = isCrayfishSpecies(entry?.species);
+  const requestedProductState = String(options?.productState || "fresh").trim().toLowerCase();
+  const productState = isCrayfish && requestedProductState === "fresh" ? "live" : requestedProductState;
+  const isFrozen = productState === "frozen";
+  const isCookedCrayfish = isCrayfish && productState === "cooked";
   const species = formatSpeciesForCatchLabel(originalSpecies, selectedProductForm);
   const storedCrayfishSize = getCrayfishSizeLabel(entry?.species);
   const crayfishSize = isCrayfish
@@ -960,7 +988,6 @@ function buildCatchLabelData(entry, profileLike, boxNumber, totalBoxes, options 
     ? String(options.weightKg).trim()
     : "";
   const scientificName = getCatchLabelScientificName(entry?.species);
-  const catchArea = [entry?.area, entry?.municipality, entry?.spot].filter(Boolean).join(" / ");
   const waterType = String(
     options?.waterType ||
     entry?.waterType ||
@@ -968,6 +995,10 @@ function buildCatchLabelData(entry, profileLike, boxNumber, totalBoxes, options 
     profileLike?.waterType ||
     "",
   ).trim();
+  const catchAreaDetails = [entry?.area, entry?.municipality, entry?.spot].filter(Boolean).join(" / ");
+  const catchArea = waterType === WATER_TYPE_FRESH
+    ? (catchAreaDetails.toLowerCase().startsWith("suomi") ? catchAreaDetails : `Suomi${catchAreaDetails ? `, ${catchAreaDetails}` : ""}`)
+    : catchAreaDetails;
   const supplierNameParts = [
     String(profileLike?.company_name || profileLike?.companyName || "").trim(),
     String(entry?.ownerName || profileLike?.display_name || "").trim(),
@@ -995,9 +1026,10 @@ function buildCatchLabelData(entry, profileLike, boxNumber, totalBoxes, options 
     species,
     scientificName,
     batchId: String(entry?.batchId || "").trim(),
+    publicLotCode: getCatchLabelPublicLotCode(entry?.batchId, entry?.date),
     commercialFishingId: String(entry?.commercialFishingId || profileLike?.commercial_fishing_id || profileLike?.commercialFishingId || "").trim(),
-    catchDate: String(entry?.date || "").trim(),
-    packDate,
+    catchDate: formatCatchLabelDate(entry?.date),
+    packDate: formatCatchLabelDate(packDate),
     catchArea,
     gearType: String(entry?.gear || "").trim(),
     productForm: selectedProductForm,
@@ -1005,8 +1037,12 @@ function buildCatchLabelData(entry, profileLike, boxNumber, totalBoxes, options 
     waterTypeLabel: getCatchWaterTypeLabel(waterType),
     productionMethodText: buildCatchProductionMethodText(waterType, catchArea),
     harvestSourceText: getCatchHarvestSourceText(waterType),
-    productStateText: getCatchProductStateText(),
-    storageText: isCrayfish ? "8 °C tai viileämpi" : "0–2 °C",
+    productState,
+    productStateText: getCatchProductStateText(productState, isCrayfish),
+    storageText: isFrozen ? "-18 °C tai kylmemmässä" : isCookedCrayfish ? "0–3 °C" : isCrayfish ? "Enintään 8 °C, viileässä ja kosteassa" : "0–2 °C",
+    freezeDate: isFrozen ? formatCatchLabelDate(options?.freezeDate) : "",
+    bestBeforeDate: isFrozen ? formatCatchLabelDate(options?.bestBeforeDate) : "",
+    refreezeWarningText: isFrozen ? "Ei saa jäädyttää uudelleen sulatuksen jälkeen." : "",
     weightText,
     isCrayfish,
     crayfishSize,
@@ -1017,7 +1053,7 @@ function buildCatchLabelData(entry, profileLike, boxNumber, totalBoxes, options 
     supplierContact,
     eviraFacilityId,
     boxLabel,
-    useByDate: String(options?.useByDate || "").trim(),
+    useByDate: formatCatchLabelDate(options?.useByDate),
   };
 }
 
@@ -1026,6 +1062,17 @@ function getCatchLabelQrImageUrl(labelData) {
   return traceValue
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&format=png&qzone=1&data=${encodeURIComponent(traceValue)}&cache=${encodeURIComponent(labelData?.batchId || "")}`
     : "";
+}
+
+async function buildCatchLabelQrDataUrl(labelData) {
+  const traceValue = getBatchTraceValue(labelData?.batchId);
+  if (!traceValue) return "";
+  return QRCode.toDataURL(traceValue, {
+    errorCorrectionLevel: "M",
+    margin: 1,
+    width: 440,
+    color: { dark: "#0f172a", light: "#ffffff" },
+  });
 }
 
 function getProcessedLabelProductState(entry) {
@@ -1875,7 +1922,6 @@ function createInitialProcessedForm() {
     deliveryArea: storedCatchDefaults.deliveryArea || "",
     deliveryCost: "",
     earliestDeliveryDate: today(),
-    coldTransport: true,
     sourceEntryIds: [],
   };
 }
@@ -1894,16 +1940,19 @@ function isThermalCatchLabelFormat(printFormat) {
 }
 
 function isDirectPdfCatchLabelFormat(printFormat) {
-  return printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3_DIRECT_PDF;
+  // Thermal labels are drawn directly into the PDF. This keeps the printed
+  // result identical on browser, Android and iPhone instead of depending on
+  // each device's HTML/canvas renderer.
+  return isThermalCatchLabelFormat(printFormat);
 }
 
 function getThermalLabelSizeMm(printFormat) {
-  if (printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3 || isDirectPdfCatchLabelFormat(printFormat)) return THERMAL_LABEL_4X3_SIZE_MM;
+  if (printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3 || printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3_DIRECT_PDF) return THERMAL_LABEL_4X3_SIZE_MM;
   return THERMAL_LABEL_4X6_SIZE_MM;
 }
 
 function renderThermalLabelByFormat(printFormat, label) {
-  if (printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3 || isDirectPdfCatchLabelFormat(printFormat)) {
+  if (printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3 || printFormat === CATCH_LABEL_FORMAT_MUNBYN_4X3_DIRECT_PDF) {
     return <ThermalLabel4x3 label={label} />;
   }
   return <ThermalLabel4x6Portrait label={label} />;
@@ -1912,18 +1961,13 @@ function renderThermalLabelByFormat(printFormat, label) {
 const CATCH_LABEL_FORMATS = [
   {
     value: CATCH_LABEL_FORMAT_MUNBYN_4X3,
-    label: "MUNBYN 4x3",
-    description: "101.6 × 76.2 mm · 1 etiketti / sivu",
-  },
-  {
-    value: CATCH_LABEL_FORMAT_MUNBYN_4X3_DIRECT_PDF,
-    label: "MUNBYN 4x3 · suora PDF (testi)",
-    description: "101.6 × 76.2 mm · ilman HTML-kuvarenderöintiä",
+    label: "4×3 (102 × 76 mm)",
+    description: "Vaakasuora etiketti · suora PDF · 1 etiketti / sivu",
   },
   {
     value: CATCH_LABEL_FORMAT_MUNBYN_4X6,
-    label: "MUNBYN 4x6",
-    description: "102 × 152 mm · 1 etiketti / sivu",
+    label: "4×6 (152 × 102 mm)",
+    description: "Vaakasuora etiketti · suora PDF · 1 etiketti / sivu",
   },
   {
     value: CATCH_LABEL_FORMAT_APLI_1278,
@@ -1950,7 +1994,7 @@ function buildCatchLabelPrintHtml(entry, profileLike, labelCount, printFormat = 
       <html lang="fi">
         <head>
           <meta charset="utf-8" />
-          <title>Kalaetiketit ${String(entry?.batchId || "")}</title>
+          <title>Kalaetiketit</title>
           <style>
             @page { size: ${thermalSize.width}mm ${thermalSize.height}mm; margin: 0; }
             html, body { width: ${thermalSize.width}mm; height: ${thermalSize.height}mm; margin: 0; padding: 0; overflow: hidden; box-sizing: border-box; background: #fff; }
@@ -1976,18 +2020,20 @@ function buildCatchLabelPrintHtml(entry, profileLike, labelCount, printFormat = 
           <div class="label-main-top">
             <div class="species">${label.species || "-"}</div>
             ${label.scientificName ? `<div class="scientific">${label.scientificName}</div>` : ""}
-            <div class="batch" data-label-single-line="true" style="font-size:${Math.min(7.2, (7.2 * 27) / Math.max(`Erätunnus: ${label.batchId || "-"}`.length, 1)).toFixed(2)}pt">Erätunnus: ${label.batchId || "-"}</div>
           ${label.catchArea ? `<div class="line">Pyyntialue: ${label.catchArea}</div>` : ""}
           ${label.harvestSourceText ? `<div class="line">${label.harvestSourceText}</div>` : ""}
           ${label.gearType ? `<div class="line">Pyyntimenetelmä: ${label.gearType}</div>` : ""}
           ${label.crayfishSize ? `<div class="line">Ravun koko: ${label.crayfishSize}</div>` : ""}
           ${label.productStateText ? `<div class="line">${label.productStateText}</div>` : ""}
           ${label.catchDate ? `<div class="line catch-date">Pyyntipäivä: ${label.catchDate}</div>` : ""}
+          ${label.freezeDate ? `<div class="line catch-date">Pakastettu: ${label.freezeDate}</div>` : ""}
+          ${label.bestBeforeDate ? `<div class="line catch-date">Parasta ennen: ${label.bestBeforeDate}</div>` : ""}
           ${label.useByDate ? `<div class="line catch-date">Viimeinen käyttöpäivä: ${label.useByDate}</div>` : ""}
           ${label.commercialFishingId ? `<div class="line">Kaupallisen kalastajan tunnus: ${label.commercialFishingId}</div>` : ""}
           <div class="line">Säilytys: ${label.storageText}</div>
+          ${label.refreezeWarningText ? `<div class="line">${label.refreezeWarningText}</div>` : ""}
         </div>
-          <div class="weight-line"><span class="weight-label">${label.isCrayfish ? "Kpl:" : "Paino:"}</span>${(label.isCrayfish ? label.pieceCount : label.weightKg) ? `<span class="weight-value">${label.isCrayfish ? label.pieceCount : label.weightKg}</span>` : `<span class="weight-write"></span>`}<span class="weight-unit">${label.isCrayfish ? "kpl" : "kg"}</span></div>
+          <div class="weight-line">${(label.isCrayfish ? label.pieceCount : label.weightKg) || label.isCrayfish ? `<span class="weight-label">${label.isCrayfish ? "Kpl:" : "Paino:"}</span>` : ""}${(label.isCrayfish ? label.pieceCount : label.weightKg) ? `<span class="weight-value">${label.isCrayfish ? label.pieceCount : label.weightKg}</span>` : `<span class="weight-write ${label.isCrayfish ? "" : "weight-write-handwritten"}"></span>`}<span class="weight-unit ${!(label.isCrayfish ? label.pieceCount : label.weightKg) && !label.isCrayfish ? "weight-unit-handwritten" : ""}">${label.isCrayfish ? "kpl" : "kg"}</span></div>
           <div class="supplier-block">
             <div class="line">Toimittaja: ${label.supplier || "-"}</div>
             ${label.supplierAddress ? `<div class="line">${label.supplierAddress}</div>` : ""}
@@ -2012,7 +2058,7 @@ function buildCatchLabelPrintHtml(entry, profileLike, labelCount, printFormat = 
             </div>
           </div>
           <div class="label-qr">
-            <img src="${label.qrImageUrl}" alt="QR ${label.batchId}" />
+            <img src="${label.qrImageUrl}" alt="QR-koodi erälle" />
           </div>
         </div>
       </div>
@@ -2024,38 +2070,41 @@ function buildCatchLabelPrintHtml(entry, profileLike, labelCount, printFormat = 
     <html lang="fi">
       <head>
         <meta charset="utf-8" />
-        <title>Kalaetiketit ${String(entry?.batchId || "")}</title>
+        <title>Kalaetiketit</title>
         <style>
-          @page { size: A4 portrait; margin: 4mm 0 4mm 0; }
+          @page { size: A4 portrait; margin: 0; }
           * { box-sizing: border-box; }
           body { margin: 0; font-family: Inter, Arial, sans-serif; background: #fff; color: #111827; }
-          .sheet { width: 210mm; height: 289mm; margin: 0 auto; display: grid; grid-template-columns: 105mm 105mm; grid-template-rows: repeat(5, 56.4mm); gap: 0; align-content: start; }
+          .sheet { width: 210mm; height: 297mm; margin: 0 auto; padding-top: 6mm; display: grid; grid-template-columns: 105mm 105mm; grid-template-rows: repeat(5, 57mm); gap: 0; align-content: start; overflow: hidden; }
           .page-break { page-break-after: always; }
-          .label { width: 105mm; height: 56.4mm; padding: 1.8mm 2.6mm; }
-          .label-inner { width: 100%; height: 100%; padding: 1.8mm; display: grid; grid-template-columns: 1fr 27mm; gap: 1.8mm; overflow: hidden; }
-          .label-main { height: 100%; padding-left: 3mm; display: flex; flex-direction: column; min-width: 0; }
+          .label { width: 105mm; height: 57mm; padding: 1.2mm 2mm; overflow: hidden; }
+          .label-inner { width: 100%; height: 100%; padding: 1.2mm; display: grid; grid-template-columns: 1fr 25mm; gap: 1.4mm; overflow: hidden; }
+          .label-main { height: 100%; padding-left: 2mm; display: flex; flex-direction: column; min-width: 0; }
           .label-main-top { min-width: 0; }
-          .supplier-block { margin-top: auto; min-width: 0; }
-          .species { font-size: 12.6pt; font-weight: 800; line-height: 1.03; margin-bottom: 0.45mm; }
-          .scientific { font-size: 6.2pt; line-height: 1.12; color: #475569; margin-bottom: 0.7mm; }
+          .supplier-block { margin-top: auto; min-width: 0; padding-top: 0.25mm; }
+          .species { font-size: 11.5pt; font-weight: 800; line-height: 1.02; margin-bottom: 0.35mm; }
+          .scientific { font-size: 5.9pt; line-height: 1.08; color: #475569; margin-bottom: 0.5mm; }
           .batch { font-size: 7.2pt; font-weight: 800; background: #eff6ff; border: 0.22mm solid #93c5fd; border-radius: 1.2mm; padding: 0.7mm 0.9mm; margin-bottom: 0.7mm; white-space: nowrap; letter-spacing: -0.02em; overflow: hidden; }
-          .line { font-size: 6.25pt; line-height: 1.12; margin-bottom: 0.3mm; }
-          .catch-date { font-size: 7.4pt; line-height: 1.16; font-weight: 700; margin-bottom: 0.5mm; }
-          .weight-line { display: flex; align-items: flex-end; gap: 1.1mm; font-size: 6.5pt; margin: 1.25mm 0 0.35mm; min-height: 4.8mm; }
+          .line { font-size: 5.9pt; line-height: 1.06; margin-bottom: 0.2mm; }
+          .catch-date { font-size: 6.5pt; line-height: 1.08; font-weight: 700; margin-bottom: 0.3mm; }
+          .weight-line { display: flex; align-items: flex-end; justify-content: flex-start; gap: 0.9mm; font-size: 7.4pt; margin: 0.65mm 0 0.2mm; min-height: 4.2mm; }
           .weight-label { font-weight: 700; white-space: nowrap; }
-          .weight-write { flex: 1; min-width: 0; border-bottom: 0.45mm solid #0f172a; height: 3.1mm; }
-          .weight-value { flex: 1; min-width: 0; font-weight: 700; }
+          .weight-write { flex: 0 0 18mm; width: 18mm; border-bottom: 0.45mm solid #0f172a; height: 3.3mm; }
+          .weight-write-handwritten { flex-basis: 29mm; width: 29mm; height: 4.6mm; }
+          .weight-value { flex: 0 0 auto; font-weight: 700; white-space: nowrap; }
           .weight-unit { font-weight: 700; white-space: nowrap; }
-          .label-side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; min-width: 0; }
-          .label-brand-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 0.7mm; padding-top: 0.4mm; }
-          .label-brand { display: flex; flex-direction: column; align-items: center; width: 100%; padding-top: 0.6mm; }
+          .weight-unit-handwritten { font-size: 11pt; font-weight: 800; }
+          .label-side { display: flex; flex-direction: column; justify-content: space-between; align-items: stretch; min-width: 0; overflow: hidden; }
+          .label-brand-row { width: 100%; max-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 0.7mm; padding: 0.4mm 0.8mm 0; overflow: hidden; }
+          .label-brand { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; padding-top: 0.6mm; overflow: hidden; }
           .label-brand img { width: 11mm; max-height: 8.5mm; object-fit: contain; margin-bottom: 0.3mm; }
           .label-brand-text { font-size: 4.5pt; line-height: 1.02; font-weight: 700; text-align: center; color: #0f172a; }
           .label-oval { flex: 0 0 auto; width: 11mm; min-height: 8mm; border: 0.28mm solid #111827; border-radius: 999px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0.35mm 0.5mm; text-align: center; }
           .label-oval-top, .label-oval-bottom { font-size: 3.8pt; line-height: 1; font-weight: 800; }
           .label-oval-mid { font-size: 4.5pt; line-height: 1.02; font-weight: 800; white-space: nowrap; }
-          .label-qr { display: flex; align-items: flex-end; justify-content: flex-start; width: 100%; }
+          .label-qr { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; width: 100%; }
           .label-qr img { width: 18mm; height: 18mm; object-fit: contain; border: 0.22mm solid #cbd5e1; border-radius: 1.2mm; padding: 0.8mm; background: #fff; }
+          .lot-code { margin-top: 0.45mm; width: 18mm; font-size: 4.8pt; line-height: 1; font-weight: 700; color: #475569; text-align: center; white-space: nowrap; }
         </style>
       </head>
       <body>
@@ -2087,12 +2136,22 @@ function drawFacilityOvalMark(doc, establishmentNumber, x, y, width, height, mat
   doc.ellipse(cx, cy, matchThermalSvg ? width * 0.45 : width / 2, matchThermalSvg ? height * 0.4 : height / 2, "FD");
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(matchThermalSvg ? 4.65 : 5);
-  doc.text("FI", cx, matchThermalSvg ? y + (height * 28 / 90) : y + 2.8, { align: "center" });
-  doc.setFontSize(6);
-  doc.text(value, cx, matchThermalSvg ? y + (height * 50 / 90) : y + (height / 2) + 0.2, { align: "center" });
-  doc.setFontSize(matchThermalSvg ? 4.65 : 5);
-  doc.text("EC", cx, matchThermalSvg ? y + (height * 72 / 90) : y + height - 1.6, { align: "center" });
+  if (matchThermalSvg) {
+    doc.setFontSize(4.65);
+    doc.text("FI", cx, y + (height * 28 / 90), { align: "center" });
+    doc.setFontSize(6);
+    doc.text(value, cx, y + (height * 50 / 90), { align: "center" });
+    doc.setFontSize(4.65);
+    doc.text("EC", cx, y + (height * 72 / 90), { align: "center" });
+    return;
+  }
+
+  doc.setFontSize(4);
+  doc.text("FI", cx, y + (height * 0.27), { align: "center" });
+  doc.setFontSize(5);
+  doc.text(value, cx, y + (height * 0.56), { align: "center" });
+  doc.setFontSize(4);
+  doc.text("EC", cx, y + (height * 0.84), { align: "center" });
 }
 
 function FacilityOvalPreview({ value, width = 72, minHeight = 42, fontSize = 10 }) {
@@ -2104,22 +2163,27 @@ function FacilityOvalPreview({ value, width = 72, minHeight = 42, fontSize = 10 
       aria-label={`Laitostunnus ${text}`}
       style={{
         width,
+        height: minHeight,
         minHeight,
+        boxSizing: "border-box",
+        flex: "0 0 auto",
         border: "1.5px solid #111827",
         borderRadius: 999,
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "3px 6px",
+        gap: 1,
+        padding: "2px 3px",
+        overflow: "hidden",
         textAlign: "center",
         background: "#fff",
         color: "#111827",
       }}
     >
-      <div style={{ fontSize: fontSize - 2, lineHeight: 1, fontWeight: 800 }}>FI</div>
-      <div style={{ fontSize, lineHeight: 1.05, fontWeight: 800, wordBreak: "break-word" }}>{text}</div>
-      <div style={{ fontSize: fontSize - 2, lineHeight: 1, fontWeight: 800 }}>EC</div>
+      <div style={{ fontSize: Math.max(4, fontSize - 2), lineHeight: 1, fontWeight: 800, whiteSpace: "nowrap" }}>FI</div>
+      <div style={{ fontSize, lineHeight: 1, fontWeight: 800, whiteSpace: "nowrap" }}>{text}</div>
+      <div style={{ fontSize: Math.max(4, fontSize - 2), lineHeight: 1, fontWeight: 800, whiteSpace: "nowrap" }}>EC</div>
     </div>
   );
 }
@@ -2142,6 +2206,14 @@ function isNativeIosApp() {
   const maybeCapacitor = window.Capacitor;
   return typeof maybeCapacitor?.getPlatform === "function"
     && maybeCapacitor.getPlatform() === "ios";
+}
+
+function getNativePushPlatform() {
+  return isNativeIosApp() ? "ios" : "android";
+}
+
+function getNativePushDeviceLabel() {
+  return isNativeIosApp() ? "ios-app" : "android-app";
 }
 
 function isIosSafariWeb() {
@@ -2414,6 +2486,28 @@ function fetchImageDataUrlCached(url) {
   return request;
 }
 
+// jsPDF may flatten transparent PNG padding to white. Invoice headers use a
+// light blue background, so pre-compose the logo on that same color first.
+// This keeps the logo's intended white circle while removing a visible square.
+async function fetchInvoiceHeaderLogoDataUrl() {
+  const logoDataUrl = await fetchImageDataUrlCached(getAppLogoUrl());
+  if (typeof document === "undefined" || !logoDataUrl) return logoDataUrl;
+
+  const image = await loadImageElement(logoDataUrl);
+  const width = image.naturalWidth || image.width || 1;
+  const height = image.naturalHeight || image.height || 1;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return logoDataUrl;
+
+  context.fillStyle = "#eff6ff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  return canvas.toDataURL("image/png");
+}
+
 function loadImageDimensions(dataUrl) {
   return new Promise((resolve) => {
     if (typeof window === "undefined" || !dataUrl) {
@@ -2588,8 +2682,8 @@ async function renderProcessedLabelCanvas(label, printFormat) {
   }
 }
 
-function buildCatchLabelPdfFileName(entry) {
-  return `kalaetiketit-${String(entry?.batchId || "era").replace(/[^a-zA-Z0-9-_]+/g, "_")}.pdf`;
+function buildCatchLabelPdfFileName() {
+  return "kalaetiketit.pdf";
 }
 
 function buildUniqueCatchLabelNativeFileName(entry) {
@@ -2599,7 +2693,7 @@ function buildUniqueCatchLabelNativeFileName(entry) {
 
 function buildProcessedLabelPdfFileName(entry, printFormat) {
   const sizeLabel = printFormat === PROCESSED_LABEL_FORMAT_4X3 ? "4x3" : "4x6";
-  return `jaloste-etiketti-${sizeLabel}-${String(entry?.batchId || entry?.productName || "era").replace(/[^a-zA-Z0-9-_]+/g, "_")}.pdf`;
+  return `jaloste-etiketti-${sizeLabel}.pdf`;
 }
 
 function buildProcessedLabelPrintHtml(entry, profileLike, printFormat) {
@@ -2611,7 +2705,7 @@ function buildProcessedLabelPrintHtml(entry, profileLike, printFormat) {
     <html lang="fi">
       <head>
         <meta charset="utf-8" />
-        <title>Jaloste-etiketti ${String(entry?.batchId || "")}</title>
+        <title>Jaloste-etiketti</title>
         <style>
           @page { size: ${labelSize.width}mm ${labelSize.height}mm; margin: 0; }
           html, body { width: ${labelSize.width}mm; height: ${labelSize.height}mm; margin: 0; padding: 0; overflow: hidden; box-sizing: border-box; background: #fff; }
@@ -2640,15 +2734,18 @@ async function buildProcessedLabelPdf(entry, profileLike, printFormat) {
 function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDimensions, labelSize) {
   const pageWidth = Number(labelSize.width);
   const pageHeight = Number(labelSize.height);
-  const padding = 3.6;
+  const isWideLandscapeLabel = pageWidth >= 140;
+  const padding = isWideLandscapeLabel ? 4.2 : 3.6;
   const left = padding;
   const right = pageWidth - padding;
-  const columnGap = 2.4;
-  const rightColumnWidth = label.eviraFacilityId ? 36 : 30;
+  const columnGap = isWideLandscapeLabel ? 3 : 2.4;
+  const rightColumnWidth = isWideLandscapeLabel
+    ? (label.eviraFacilityId ? 44 : 38)
+    : (label.eviraFacilityId ? 36 : 30);
   const textWidth = pageWidth - (padding * 2) - columnGap - rightColumnWidth;
   const rightColumnX = left + textWidth + columnGap;
-  const qrFrameSize = 29;
-  const qrSize = 25;
+  const qrFrameSize = isWideLandscapeLabel ? 34 : 29;
+  const qrSize = isWideLandscapeLabel ? 29 : 25;
   const qrFrameX = rightColumnX + ((rightColumnWidth - qrFrameSize) / 2);
   const qrFrameY = pageHeight - padding - qrFrameSize;
   const qrX = qrFrameX + ((qrFrameSize - qrSize) / 2);
@@ -2661,64 +2758,56 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
 
   doc.setFont("helvetica", "bold");
   const speciesText = String(label.species || "-");
-  let speciesFontSize = 20;
+  let speciesFontSize = isWideLandscapeLabel ? 24 : 20;
   doc.setFontSize(speciesFontSize);
-  while (speciesFontSize > 10 && doc.getTextWidth(speciesText) > headerTextWidth) {
+  let speciesLines = doc.splitTextToSize(speciesText, headerTextWidth);
+  while (speciesFontSize > 8 && speciesLines.length > 2) {
     speciesFontSize -= 0.5;
     doc.setFontSize(speciesFontSize);
+    speciesLines = doc.splitTextToSize(speciesText, headerTextWidth);
   }
-  doc.text(speciesText, left, 9.5);
+  const speciesY = 9.5;
+  const speciesLineHeight = speciesFontSize * 0.3528 * 0.92;
+  doc.text(speciesLines, left, speciesY, { lineHeightFactor: 0.92 });
+  let headerContentBottomY = speciesY + ((speciesLines.length - 1) * speciesLineHeight);
 
   if (label.scientificName) {
     doc.setFont("helvetica", "italic");
-    doc.setFontSize(8.2);
+    doc.setFontSize(isWideLandscapeLabel ? 9.4 : 8.2);
     const scientificLines = doc.splitTextToSize(label.scientificName, headerTextWidth).slice(0, 2);
-    doc.text(scientificLines, left, 13.8);
+    const scientificY = headerContentBottomY + 4.3;
+    doc.text(scientificLines, left, scientificY, { lineHeightFactor: 1.05 });
+    headerContentBottomY = scientificY + ((scientificLines.length - 1) * (isWideLandscapeLabel ? 3.5 : 3));
   }
 
-  const facilityWidth = label.eviraFacilityId ? 18.75 : 0;
-  const facilityHeight = 11.25;
+  const facilityWidth = label.eviraFacilityId ? (isWideLandscapeLabel ? 22 : 18.75) : 0;
+  const facilityHeight = isWideLandscapeLabel ? 13.2 : 11.25;
   if (label.eviraFacilityId) {
     drawFacilityOvalMark(doc, label.eviraFacilityId, rightColumnX, 3.6, facilityWidth, facilityHeight, true);
   }
 
   if (logoDataUrl) {
     const logoAspectRatio = Number(logoDimensions?.width || 1) / Number(logoDimensions?.height || 1);
-    const logoMaxWidth = label.eviraFacilityId ? 13 : 22;
-    const logoMaxHeight = label.eviraFacilityId ? 11 : 14;
+    const logoMaxWidth = label.eviraFacilityId ? (isWideLandscapeLabel ? 16 : 13) : (isWideLandscapeLabel ? 28 : 22);
+    const logoMaxHeight = label.eviraFacilityId ? (isWideLandscapeLabel ? 13 : 11) : (isWideLandscapeLabel ? 17 : 14);
     const logoWidth = logoAspectRatio >= 1
       ? logoMaxWidth
       : Math.min(logoMaxWidth, logoMaxHeight * logoAspectRatio);
     const logoHeight = logoAspectRatio >= 1
       ? Math.min(logoMaxHeight, logoMaxWidth / logoAspectRatio)
       : logoMaxHeight;
-    const brandColumnX = label.eviraFacilityId ? rightColumnX + 19.55 : rightColumnX;
-    const brandColumnWidth = label.eviraFacilityId ? rightColumnWidth - 19.55 : rightColumnWidth;
+    const facilityColumnWidth = isWideLandscapeLabel ? 23 : 19.55;
+    const brandColumnX = label.eviraFacilityId ? rightColumnX + facilityColumnWidth : rightColumnX;
+    const brandColumnWidth = label.eviraFacilityId ? rightColumnWidth - facilityColumnWidth : rightColumnWidth;
     const logoX = brandColumnX + ((brandColumnWidth - logoWidth) / 2);
     const logoY = 3.6;
     doc.addImage(logoDataUrl, "PNG", logoX, logoY, logoWidth, logoHeight, undefined, "FAST");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(label.eviraFacilityId ? 6.5 : 9);
-    const brandLineHeight = label.eviraFacilityId ? 2.25 : 3;
+    doc.setFontSize(label.eviraFacilityId ? (isWideLandscapeLabel ? 7.2 : 6.5) : (isWideLandscapeLabel ? 10 : 9));
+    const brandLineHeight = label.eviraFacilityId ? (isWideLandscapeLabel ? 2.55 : 2.25) : (isWideLandscapeLabel ? 3.4 : 3);
     doc.text("Suoraan", brandColumnX + (brandColumnWidth / 2), logoY + logoHeight + brandLineHeight, { align: "center" });
     doc.text("Kalastajalta", brandColumnX + (brandColumnWidth / 2), logoY + logoHeight + (brandLineHeight * 2), { align: "center" });
   }
-
-  const batchTop = 15.5;
-  const batchHeight = 8.2;
-  doc.setFillColor(239, 246, 255);
-  doc.setDrawColor(147, 197, 253);
-  doc.setLineWidth(0.4);
-  doc.roundedRect(left, batchTop, textWidth, batchHeight, 2, 2, "FD");
-  const batchText = `Erätunnus: ${label.batchId || "-"}`;
-  doc.setFont("helvetica", "bold");
-  let batchFontSize = Math.min(10.8, (10.8 * 24) / Math.max(batchText.length, 1));
-  doc.setFontSize(batchFontSize);
-  while (batchFontSize > 5.4 && doc.getTextWidth(batchText) > textWidth - 3) {
-    batchFontSize -= 0.2;
-    doc.setFontSize(batchFontSize);
-  }
-  doc.text(batchText, left + 2.2, batchTop + 5.3);
 
   const detailSource = [
     label.catchArea ? `Pyyntialue: ${label.catchArea}` : "",
@@ -2727,15 +2816,18 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
     label.crayfishSize ? `Ravun koko: ${label.crayfishSize}` : "",
     label.productStateText || "",
     label.catchDate ? `Pyyntipäivä: ${label.catchDate}` : "",
+    label.freezeDate ? `Pakastettu: ${label.freezeDate}` : "",
+    label.bestBeforeDate ? `Parasta ennen: ${label.bestBeforeDate}` : "",
     label.useByDate ? `Viimeinen käyttöpäivä: ${label.useByDate}` : "",
     label.commercialFishingId ? `Kaupallisen kalastajan tunnus: ${label.commercialFishingId}` : "",
     `Säilytys: ${label.storageText || "-"}`,
+    label.refreezeWarningText || "",
   ].filter(Boolean);
-  const emphasizedPrefixes = ["Pyyntipäivä:", "Viimeinen käyttöpäivä:"];
-  const detailTop = batchTop + batchHeight + 3.3;
-  const detailBottom = 61;
-  let detailFontSize = 7.5;
-  let detailLineHeight = 3.2;
+  const emphasizedPrefixes = ["Pyyntipäivä:", "Pakastettu:", "Parasta ennen:", "Viimeinen käyttöpäivä:"];
+  const detailTop = headerContentBottomY + (label.scientificName ? 4.2 : 4.5);
+  const detailBottom = isWideLandscapeLabel ? pageHeight - 20 : 61;
+  let detailFontSize = isWideLandscapeLabel ? 8.4 : 7.5;
+  let detailLineHeight = isWideLandscapeLabel ? 3.65 : 3.2;
   let wrappedDetails = [];
   const wrapDetails = () => detailSource.map((text) => ({
     text,
@@ -2765,14 +2857,14 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
     label.supplierAddress || "",
     label.supplierContact || "",
   ].filter(Boolean).flatMap((line) => doc.splitTextToSize(line, textWidth));
-  const supplierLineHeight = 2.55;
+  const supplierLineHeight = isWideLandscapeLabel ? 3 : 2.55;
   const supplierTop = pageHeight - padding - ((supplierLines.length - 1) * supplierLineHeight) - 0.4;
   const supplierBorderY = supplierTop - 3;
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.35);
   doc.line(left, supplierBorderY, left + textWidth, supplierBorderY);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
+  doc.setFontSize(isWideLandscapeLabel ? 7.2 : 6.5);
   supplierLines.forEach((line, index) => {
     const lineY = supplierTop + (index * supplierLineHeight);
     if (lineY <= pageHeight - padding + 0.2) doc.text(line, left, lineY);
@@ -2781,20 +2873,22 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
   const quantityLabel = label.isCrayfish ? "Kpl" : "Paino";
   const quantityUnit = label.isCrayfish ? "kpl" : "kg";
   const printedQuantity = label.isCrayfish ? label.pieceCount : label.weightKg;
-  const quantityHeight = 9;
+  const quantityHeight = isWideLandscapeLabel ? 10.5 : 9;
   const quantityY = qrFrameY - 0.7 - quantityHeight;
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.4);
   doc.roundedRect(qrFrameX, quantityY, qrFrameSize, quantityHeight, 1.8, 1.8, "S");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
+  doc.setFontSize(isWideLandscapeLabel ? 9 : 8);
   const quantityLabelText = `${quantityLabel}:`;
   const quantityLabelWidth = doc.getTextWidth(quantityLabelText);
   if (printedQuantity) {
     const quantityText = String(printedQuantity);
-    let quantityFontSize = quantityText.length <= 3 ? 26 : quantityText.length <= 5 ? 22 : 17;
-    const quantityUnitFontSize = 9;
-    const innerWidth = qrFrameSize - 2.4;
+    let quantityFontSize = isWideLandscapeLabel
+      ? (quantityText.length <= 3 ? 30 : quantityText.length <= 5 ? 25 : 19)
+      : (quantityText.length <= 3 ? 26 : quantityText.length <= 5 ? 22 : 17);
+    const quantityUnitFontSize = isWideLandscapeLabel ? 10 : 9;
+    const innerWidth = qrFrameSize - (isWideLandscapeLabel ? 2.8 : 2.4);
     const labelGap = 1.2;
     const unitGap = 0.6;
     doc.setFontSize(quantityUnitFontSize);
@@ -2809,8 +2903,8 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
       rowWidth = quantityLabelWidth + labelGap + quantityTextWidth + unitGap + quantityUnitWidth;
     }
     let rowX = qrFrameX + ((qrFrameSize - rowWidth) / 2);
-    const baselineY = quantityY + 6.7;
-    doc.setFontSize(8);
+    const baselineY = quantityY + (isWideLandscapeLabel ? 7.7 : 6.7);
+    doc.setFontSize(isWideLandscapeLabel ? 9 : 8);
     doc.text(quantityLabelText, rowX, baselineY);
     rowX += quantityLabelWidth + labelGap;
     doc.setFontSize(quantityFontSize);
@@ -2819,12 +2913,17 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
     doc.setFontSize(quantityUnitFontSize);
     doc.text(quantityUnit, rowX, baselineY);
   } else {
-    const baselineY = quantityY + 6.2;
-    doc.setFontSize(8);
-    doc.text(quantityLabelText, qrFrameX + 1.2, baselineY);
+    const isHandwrittenWeight = !label.isCrayfish;
+    const baselineY = quantityY + (isWideLandscapeLabel ? 7.4 : 6.5);
+    const lineStartX = qrFrameX + (isHandwrittenWeight ? 1.7 : quantityLabelWidth + 2.4);
+    const unitFontSize = isHandwrittenWeight ? (isWideLandscapeLabel ? 16 : 14) : (isWideLandscapeLabel ? 11 : 10);
+    if (!isHandwrittenWeight) {
+      doc.setFontSize(isWideLandscapeLabel ? 9 : 8);
+      doc.text(quantityLabelText, qrFrameX + 1.2, baselineY);
+    }
     doc.setLineWidth(0.45);
-    doc.line(qrFrameX + quantityLabelWidth + 2.4, baselineY - 0.2, qrFrameX + qrFrameSize - 7, baselineY - 0.2);
-    doc.setFontSize(10);
+    doc.line(lineStartX, baselineY - 0.2, qrFrameX + qrFrameSize - (isHandwrittenWeight ? 9.5 : 7), baselineY - 0.2);
+    doc.setFontSize(unitFontSize);
     doc.text(quantityUnit, qrFrameX + qrFrameSize - 1.2, baselineY, { align: "right" });
   }
 
@@ -2840,7 +2939,7 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
   const count = Math.max(1, Number(labelCount || 1));
   const labels = Array.from({ length: count }, (_, index) => buildCatchLabelData(entry, profileLike, index + 1, count, options));
   const [qrDataUrls, logoDataUrl] = await Promise.all([
-    Promise.all(labels.map((label) => fetchImageDataUrlCached(getCatchLabelQrImageUrl(label)))),
+    Promise.all(labels.map((label) => buildCatchLabelQrDataUrl(label))),
     fetchImageDataUrlCached(getAppLogoUrl()).catch(() => ""),
   ]);
   const logoDimensions = await loadImageDimensions(logoDataUrl);
@@ -2899,10 +2998,10 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
   const logoMaxWidth = 14.4;
   const logoMaxHeight = 12;
   const qrSize = 18;
-  const labelPaddingX = 6.2;
-  const labelPaddingY = 2.4;
-  const qrRightInset = 5;
-  const qrColumnWidth = 27;
+  const labelPaddingX = 4.4;
+  const labelPaddingY = 1.8;
+  const qrRightInset = 3.5;
+  const qrColumnWidth = 25;
   const contentWidth = labelWidth - (labelPaddingX * 2) - qrColumnWidth - 2.4;
 
   const drawLabel = (label, qrDataUrl, x, y) => {
@@ -2935,8 +3034,11 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
       label.crayfishSize ? `Ravun koko: ${label.crayfishSize}` : "",
       label.productStateText || "",
       label.catchDate ? `Pyyntipäivä: ${label.catchDate}` : "",
+      label.freezeDate ? `Pakastettu: ${label.freezeDate}` : "",
+      label.bestBeforeDate ? `Parasta ennen: ${label.bestBeforeDate}` : "",
       label.useByDate ? `Viimeinen käyttöpäivä: ${label.useByDate}` : "",
       label.commercialFishingId ? `Kaupallisen kalastajan tunnus: ${label.commercialFishingId}` : "",
+      label.refreezeWarningText || "",
     ].filter(Boolean);
     const supplierSourceLines = [
       `Toimittaja: ${label.supplier || "-"}`,
@@ -2952,7 +3054,7 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
       doc.setFontSize(7 * scale);
       const scientific = label.scientificName ? doc.splitTextToSize(label.scientificName, textWidth) : [];
       const details = detailLines.map((line) => {
-        const emphasized = line.startsWith("Pyyntipäivä:") || line.startsWith("Viimeinen käyttöpäivä:");
+        const emphasized = line.startsWith("Pyyntipäivä:") || line.startsWith("Pakastettu:") || line.startsWith("Parasta ennen:") || line.startsWith("Viimeinen käyttöpäivä:");
         doc.setFont("helvetica", emphasized ? "bold" : "normal");
         doc.setFontSize((emphasized ? 7.6 : 6.4) * scale);
         return { emphasized, lines: doc.splitTextToSize(line, textWidth) };
@@ -2964,7 +3066,6 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
       const supplier = supplierSourceLines.flatMap((line) => doc.splitTextToSize(line, textWidth));
       const requiredHeight = (species.length * 4.8 * scale)
         + (scientific.length * 3 * scale)
-        + 6.1
         + details.reduce((total, item) => total + (item.lines.length * (item.emphasized ? 3.2 : 2.8) * scale), 0)
         + 1.6
         + (storage.length * 2.8 * scale)
@@ -3007,20 +3108,7 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
       doc.setTextColor(17, 24, 39);
     }
 
-    currentY += 0.5;
-    doc.setFillColor(239, 246, 255);
-    doc.setDrawColor(147, 197, 253);
-    doc.roundedRect(left, currentY - 2.6, textWidth, 6.2, 1.1, 1.1, "FD");
-    doc.setFont("helvetica", "bold");
-    const batchText = `Erätunnus: ${label.batchId || "-"}`;
-    let batchFontSize = 7.6;
-    doc.setFontSize(batchFontSize);
-    while (batchFontSize > 1 && doc.getTextWidth(batchText) > textWidth - 2.4) {
-      batchFontSize -= 0.2;
-      doc.setFontSize(batchFontSize);
-    }
-    doc.text(batchText, left + 1.2, currentY + 1.6);
-    currentY += 5.6;
+    currentY += 0.8;
 
     doc.setFont("helvetica", "normal");
     scaledLayout.details.forEach((item) => {
@@ -3039,21 +3127,32 @@ async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = 
     const wrappedSupplierLines = scaledLayout.supplier;
     const supplierLineHeight = 2.6 * contentScale;
     const supplierBlockHeight = wrappedSupplierLines.length * supplierLineHeight;
-    const supplierStartY = Math.max(currentY + 3.4, qrY + qrSize - supplierBlockHeight);
-    const weightY = supplierStartY - 2.8;
+    const latestSupplierStartY = y + labelHeight - labelPaddingY - supplierBlockHeight;
+    const supplierStartY = Math.min(
+      Math.max(currentY + 3.4, qrY + qrSize - supplierBlockHeight),
+      latestSupplierStartY,
+    );
+    const weightY = supplierStartY - 3;
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.8 * contentScale);
+    doc.setFontSize(8.1 * contentScale);
     const quantityLabel = label.isCrayfish ? "Kpl:" : "Paino:";
     const quantityUnit = label.isCrayfish ? "kpl" : "kg";
-    doc.text(quantityLabel, left, weightY);
-    const printedQuantity = label.isCrayfish ? label.pieceCount : label.weightKg;
+    const printedQuantity = String(label.isCrayfish ? label.pieceCount || "" : label.weightKg || "");
+    const isHandwrittenWeight = !label.isCrayfish && !printedQuantity;
+    if (!isHandwrittenWeight) doc.text(quantityLabel, left, weightY);
+    const quantityStartX = isHandwrittenWeight ? left : left + doc.getTextWidth(quantityLabel) + 1.5;
+    let quantityUnitX;
     if (printedQuantity) {
-      doc.text(printedQuantity, left + 12.2, weightY);
+      doc.text(printedQuantity, quantityStartX, weightY);
+      quantityUnitX = quantityStartX + doc.getTextWidth(printedQuantity) + 1.2;
     } else {
+      const quantityLineEndX = Math.min(quantityStartX + (isHandwrittenWeight ? 27 : 18), qrX - doc.getTextWidth(quantityUnit) - 5.4);
       doc.setLineWidth(0.45);
-      doc.line(left + 12.2, weightY + 0.15, qrX - 4.2, weightY + 0.15);
+      doc.line(quantityStartX, weightY + 0.15, quantityLineEndX, weightY + 0.15);
+      quantityUnitX = quantityLineEndX + 1.2;
     }
-    doc.text(quantityUnit, qrX - 3.6, weightY);
+    if (isHandwrittenWeight) doc.setFontSize(12 * contentScale);
+    doc.text(quantityUnit, quantityUnitX, weightY);
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.4 * contentScale);
@@ -3129,6 +3228,41 @@ async function consumeIncomingPasswordRecoveryUrl(urlString, handlers = {}) {
 function getCatchFormDefaultsStorageKey(profileLike) {
   const profileKey = String(profileLike?.id || profileLike?.email || "").trim().toLowerCase();
   return profileKey ? `${CATCH_FORM_DEFAULTS_KEY}:${profileKey}` : CATCH_FORM_DEFAULTS_KEY;
+}
+
+const CONSUMER_PICKUP_DEFAULTS_STORAGE_KEY = "consumer_pickup_defaults_v1";
+
+function getConsumerPickupDefaultsStorageKey(profileLike) {
+  const profileKey = String(profileLike?.id || profileLike?.email || "").trim().toLowerCase();
+  return profileKey ? `${CONSUMER_PICKUP_DEFAULTS_STORAGE_KEY}:${profileKey}` : CONSUMER_PICKUP_DEFAULTS_STORAGE_KEY;
+}
+
+function getStoredConsumerPickupDefaults(profileLike = null) {
+  if (typeof window === "undefined") return { municipality: "", location: "" };
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(getConsumerPickupDefaultsStorageKey(profileLike)) || "{}");
+    return {
+      municipality: String(parsed?.municipality || "").trim(),
+      location: String(parsed?.location || "").trim(),
+    };
+  } catch {
+    return { municipality: "", location: "" };
+  }
+}
+
+function saveConsumerPickupDefaults(profileLike, pickup = {}) {
+  const next = {
+    municipality: String(pickup?.municipality || "").trim(),
+    location: String(pickup?.location || "").trim(),
+  };
+  if (typeof window !== "undefined" && (next.municipality || next.location)) {
+    try {
+      window.localStorage.setItem(getConsumerPickupDefaultsStorageKey(profileLike), JSON.stringify(next));
+    } catch {
+      // A storage error must not affect an already published consumer listing.
+    }
+  }
+  return next;
 }
 
 const INLAND_GEAR_PRESET_OPTION_PREFIX = "inland-preset:";
@@ -3422,13 +3556,16 @@ function HelpMarkdown({ source }) {
 }
 
 function getRoleHelpGuideMarkdown(role) {
+  // Yleiset osiot ovat roolikohtaisen toiminto-ohjeen lisäksi aina näkyvissä.
+  // Näin esimerkiksi Bluetooth-tulostus-, ilmoitus- ja ongelmatilanneohjeet
+  // eivät katoa i-painikkeen roolisuodatuksessa.
   const allowedSectionNumbers = role === "buyer"
-    ? new Set([1, 2, 4, 6])
+    ? new Set([1, 2, 4, 6, 8, 9, 10])
     : role === "processor"
-      ? new Set([1, 2, 5, 6])
+      ? new Set([1, 2, 5, 6, 7, 8, 9, 10])
       : role === "owner"
-        ? new Set([1, 2, 6])
-        : new Set([1, 2, 3, 6]);
+        ? new Set([1, 2, 6, 8, 9, 10])
+        : new Set([1, 2, 3, 6, 7, 8, 9, 10]);
   const lines = String(helpGuideMarkdown || "").split("\n");
   const sections = [];
   let currentSection = null;
@@ -3612,7 +3749,7 @@ function getRoleOnboardingGuideContent(role) {
     steps: [
       "Täytä ensin Omat tiedot: yrityksen tiedot, kaupallisen kalastajan tunnus ja käytössä olevat kaupallisen kalastusaluksen tunnukset.",
       "Siirry Lisää saalis -välilehdelle, täytä saalistiedot ja tallenna erä saaliskirjanpitoon.",
-      "Kalastajalisenssi avaa myyntiin tarjoamisen, jäljitettävyystunnuksen, etikettien tulostuksen ja virallisen saalisilmoituksen.",
+      "Kalastajalisenssi avaa myyntiin tarjoamisen, jäljitettävyystunnuksen, etikettien tulostuksen ja saalisraportin.",
       "Kuluttajatilaukset ja niiden toiminnot löytyvät Kuluttajamyynti-välilehdeltä. Yritysostajille tarjotut erät löytyvät Tukkumyynti-välilehdeltä.",
       "Kun ostaja on merkinnyt toimituksen vastaanotetuksi, muodosta lasku Laskutus-välilehdellä.",
     ],
@@ -3679,19 +3816,13 @@ function buildAreaHistory(currentValue, previousValues = []) {
 }
 
 function sanitizeLandingPlaceHistory(values = []) {
-  const uniqueValues = Array.from(new Set(
-    values
-      .map((item) => String(item || "").trim())
-      .filter(Boolean)
-  ));
-
-  return uniqueValues.filter((value) => {
-    const normalizedValue = value.toLowerCase();
-    return !uniqueValues.some((candidate) => {
-      const normalizedCandidate = String(candidate || "").trim().toLowerCase();
-      return normalizedCandidate.length > normalizedValue.length && normalizedCandidate.startsWith(normalizedValue);
-    });
-  }).slice(0, 20);
+  const seen = new Set();
+  return values.map((item) => String(item || "").trim()).filter((value) => {
+    const key = value.toLocaleLowerCase("fi-FI");
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function buildLandingPlaceHistory(currentLandingPlace, previousLandingPlaces = []) {
@@ -3824,6 +3955,59 @@ function formatBatchQuantity(value) {
   return quantity.toFixed(3).replace(/\.?0+$/, "").replace(/[^0-9]/g, "");
 }
 
+function mapOfflineCatchQueueItemToEntry(item) {
+  const entry = item?.payload || {};
+  return {
+    ...extractCatchLogisticsDetailsFromNotes(entry.notes),
+    ...extractCatchGearDetailsFromNotes(entry.notes),
+    id: `offline:${item.id}`,
+    offlineQueueId: item.id,
+    pendingOfflineSync: true,
+    batchId: entry.batch_id || "",
+    date: entry.date || "",
+    createdAt: item.createdAt || "",
+    area: entry.area || "",
+    municipality: entry.municipality || "",
+    originCity: entry.origin_city || entry.municipality || "",
+    spot: entry.spot || "",
+    species: entry.species || "",
+    waterType: entry.water_type || "",
+    inlandGearCode: entry.inland_gear_code || getInlandGearCode(entry.gear),
+    managementFishing: Boolean(entry.management_fishing),
+    fishingWithoutVessel: Boolean(entry.fishing_without_vessel),
+    effortOnly: Boolean(entry.effort_only),
+    gearCount: entry.gear_count || "",
+    fishingDurationDays: entry.fishing_effort || "",
+    fishingSecondaryValue: entry.fishing_secondary_value || "",
+    netMeshSize: entry.gear_mesh_size || "",
+    netHeight: entry.gear_height || "",
+    gearLength: entry.gear_length || "",
+    gearWidth: entry.gear_width || "",
+    otherGearName: entry.other_gear_name || "",
+    kilos: Number(entry.kilos || 0),
+    count: Number(entry.count || 0),
+    gear: entry.gear || "",
+    notes: entry.notes || "",
+    landingPlace: extractCatchLogisticsDetailsFromNotes(entry.notes).landingPlace || "",
+    deliveryMethod: entry.delivery_method || "Nouto",
+    deliveryPossible: Boolean(entry.delivery_possible),
+    deliveryDestinations: Array.isArray(entry.delivery_destinations) ? entry.delivery_destinations : [],
+    deliveryArea: entry.delivery_area || "",
+    deliveryCost: entry.delivery_cost == null ? "" : Number(entry.delivery_cost),
+    earliestDeliveryDate: entry.earliest_delivery_date || "",
+    businessSaleKilos: Number(entry.business_sale_kilos || 0),
+    ownerName: entry.owner_name || "",
+    commercialFishingId: entry.commercial_fishing_id || "",
+    commercialFishingVesselId: entry.commercial_fishing_vessel_id || "",
+    pricePerKg: entry.price_per_kg == null ? "" : Number(entry.price_per_kg),
+    ownerUserId: entry.owner_user_id || "",
+    offerToShops: false,
+    offerToRestaurants: false,
+    offerToWholesalers: false,
+    offerRestricted: false,
+  };
+}
+
 function getBatchSequenceNumber(batchId) {
   const match = String(batchId || "").match(/-(\d+)$/);
   if (!match) return 0;
@@ -3842,7 +4026,22 @@ function generateDraftCatchBatchId({ date, ownerUserId, rowIndex = 0 }) {
   return `FREE-${batchDate}-${ownerPart}${rowIndex + 1}-${randomPart}`;
 }
 
-async function generateBatchId({ sourceIdentifier, date, speciesLabels, quantity, supabaseClient, ownerUserId, insertSeparatorAfterSource = false }) {
+function generateOfflineCatchBatchId({ sourceIdentifier, date, speciesLabels, quantity, rowIndex = 0, insertSeparatorAfterSource = false }) {
+  const batchSourceIdentifier = formatBatchSourceIdentifier(sourceIdentifier) || "LOCAL";
+  const batchDate = formatBatchDate(date) || new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const speciesCode = getSpeciesFaoCode(speciesLabels);
+  const quantityCode = formatBatchQuantity(quantity);
+  const randomPart = typeof globalThis.crypto?.randomUUID === "function"
+    ? globalThis.crypto.randomUUID().replace(/[^a-z0-9]/gi, "").toUpperCase().slice(0, 10)
+    : `${Date.now()}${Math.random()}`.replace(/[^0-9]/g, "").slice(-10);
+
+  // The random suffix avoids collisions between two devices without a network.
+  // The ID is preserved during synchronisation, so a printed label never has
+  // to be replaced after the connection returns.
+  return `${batchSourceIdentifier}${insertSeparatorAfterSource ? "-" : ""}${batchDate}${speciesCode}${quantityCode}-OFF${rowIndex + 1}-${randomPart}`;
+}
+
+async function generateBatchId({ sourceIdentifier, date, speciesLabels, quantity, supabaseClient, ownerUserId, insertSeparatorAfterSource = false, sequenceOffset = 0 }) {
   const batchSourceIdentifier = formatBatchSourceIdentifier(sourceIdentifier);
   if (!batchSourceIdentifier) {
     throw new Error("Aseta kaupallisen kalastusaluksen tunnus tai kaupallisen kalastajan tunnus kohdassa Omat tiedot ennen eräkoodin luontia.");
@@ -3851,7 +4050,8 @@ async function generateBatchId({ sourceIdentifier, date, speciesLabels, quantity
   const batchDate = formatBatchDate(date);
   const speciesCode = getSpeciesFaoCode(speciesLabels);
   const quantityCode = formatBatchQuantity(quantity);
-  const prefix = `${batchSourceIdentifier}${insertSeparatorAfterSource ? "-" : ""}${batchDate}${speciesCode}${quantityCode}`;
+  const dailyPrefix = `${batchSourceIdentifier}${insertSeparatorAfterSource ? "-" : ""}${batchDate}`;
+  const prefix = `${dailyPrefix}${speciesCode}${quantityCode}`;
 
   if (!ownerUserId) {
     throw new Error("Käyttäjän tunniste puuttuu eräkoodin luontia varten.");
@@ -3871,11 +4071,16 @@ async function generateBatchId({ sourceIdentifier, date, speciesLabels, quantity
   if (catchResult.error) throw catchResult.error;
   if (processedResult.error && processedResult.error.code !== "PGRST116") throw processedResult.error;
 
+  // The sequence starts from one for each source and catch/production date.
+  // The date is part of the batch ID, so the full ID remains unique while the
+  // visible running number stays short and practical for fishers.
   const highestSequence = [...(catchResult.data || []), ...(processedResult.data || [])].reduce((maxValue, row) => {
-    return Math.max(maxValue, getBatchSequenceNumber(row?.batch_id));
+    const existingBatchId = String(row?.batch_id || "");
+    if (!existingBatchId.startsWith(`${dailyPrefix}`)) return maxValue;
+    return Math.max(maxValue, getBatchSequenceNumber(existingBatchId));
   }, 0);
 
-  const sequence = String(highestSequence + 1);
+  const sequence = String(highestSequence + 1 + Number(sequenceOffset || 0)).padStart(3, "0");
   return `${prefix}-${sequence}`;
 }
 
@@ -4361,6 +4566,15 @@ function appendCatchDetailsToNotes(notes, source) {
   return [baseNotes, "Pyydyksen ja saaliin lisätiedot:", ...detailLines].filter(Boolean).join("\n");
 }
 
+function stripGeneratedCatchDetailsFromNotes(notes) {
+  return String(notes || "")
+    .split("\n")
+    .filter((line) => !/^(Pyydyksen ja saaliin lisätiedot:|Pyydyksen lisätiedot:|Purkamispaikka:|Pyydysten määrä:|Pyyntiaika:|Verkon korkeus:|Verkon solmuväli:|Rysän korkeus:)/i.test(line.trim()))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function describeOfferEmailError(error) {
   if (!error) return "Tarjoussähköpostin lähetys epäonnistui";
   if (typeof error === "string") return error;
@@ -4654,7 +4868,7 @@ function buildOfficialCatchWorkbook(entries = [], reportDateLabel = "kaikki", fi
   ] : [];
 
   const instructionsRows = [
-    ["Virallinen saalisilmoitusraportti (sisävesikalastus)"],
+    ["Saalisraportti (sisävesikalastus)"],
     ["Valittu aikaväli", reportDateLabel],
     ...(reportSpotLabel ? [["Tarkempi pyyntipaikka", reportSpotLabel]] : []),
     [],
@@ -4765,13 +4979,218 @@ function buildOfficialCatchWorkbook(entries = [], reportDateLabel = "kaikki", fi
   ];
 }
 
+function formatOfficialPaperDate(value) {
+  const normalized = String(value || "").trim().slice(0, 10);
+  const match = normalized.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : normalized || "-";
+}
+
+function buildOfficialInlandCatchPdf(entries = [], reportDateLabel = "kaikki", fisherProfile = null, reportSpotLabel = "") {
+  const sortedEntries = [...entries].sort((left, right) => {
+    const dateDiff = String(left?.date || "").localeCompare(String(right?.date || ""));
+    return dateDiff !== 0 ? dateDiff : String(left?.createdAt || "").localeCompare(String(right?.createdAt || ""));
+  });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const margin = 12;
+  const lineColor = [148, 163, 184];
+  const darkBlue = [15, 23, 42];
+  const primaryBlue = [29, 78, 216];
+
+  const drawFooter = () => {
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    doc.setDrawColor(...lineColor);
+    doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text("Suoraan Kalastajalta · sisävesien kaupallisen kalastuksen paperinen saalisilmoitus", margin, pageHeight - 7);
+    doc.text(`Sivu ${doc.getNumberOfPages()}`, pageWidth - margin, pageHeight - 7, { align: "right" });
+  };
+
+  const drawTitle = (title, subtitle = "") => {
+    const pageWidth = doc.internal.pageSize.getWidth();
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.setTextColor(...darkBlue);
+    doc.text(title, margin, 17);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(51, 65, 85);
+    if (subtitle) doc.text(subtitle, margin, 23);
+    doc.setDrawColor(...primaryBlue);
+    doc.setLineWidth(0.8);
+    doc.line(margin, 27, pageWidth - margin, 27);
+    return 34;
+  };
+
+  const drawTable = (headers, rows, widths, startY, { fontSize = 8, headerFontSize = 7.5 } = {}) => {
+    let y = startY;
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const drawHeader = () => {
+      const headerHeight = 8;
+      let x = margin;
+      doc.setFillColor(...darkBlue);
+      doc.rect(margin, y, pageWidth - (margin * 2), headerHeight, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(headerFontSize);
+      doc.setTextColor(255, 255, 255);
+      headers.forEach((header, index) => {
+        doc.text(doc.splitTextToSize(String(header), Math.max(5, widths[index] - 2)), x + 1, y + 3, { baseline: "top" });
+        x += widths[index];
+      });
+      y += headerHeight;
+    };
+    const addContinuationPage = () => {
+      drawFooter();
+      doc.addPage("a4", doc.internal.pageSize.getWidth() > doc.internal.pageSize.getHeight() ? "landscape" : "portrait");
+      y = drawTitle("SISÄVESIEN KAUPALLISEN KALASTUKSEN SAALISILMOITUS", "Jatkosivu");
+      drawHeader();
+    };
+
+    drawHeader();
+    rows.forEach((row) => {
+      const wrapped = row.map((cell, index) => doc.splitTextToSize(String(cell ?? "-"), Math.max(5, widths[index] - 2)));
+      const rowHeight = Math.max(7, ...wrapped.map((lines) => lines.length * (fontSize * 0.44) + 3));
+      if (y + rowHeight > pageHeight - 16) addContinuationPage();
+      let x = margin;
+      doc.setDrawColor(...lineColor);
+      doc.setFillColor(255, 255, 255);
+      doc.rect(margin, y, pageWidth - (margin * 2), rowHeight, "S");
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(fontSize);
+      doc.setTextColor(...darkBlue);
+      wrapped.forEach((lines, index) => {
+        doc.text(lines, x + 1, y + 2.4, { baseline: "top" });
+        x += widths[index];
+      });
+      y += rowHeight;
+    });
+    return y;
+  };
+
+  const areaLabels = [];
+  const landingLabels = [];
+  const areaNumberMap = new Map();
+  const landingNumberMap = new Map();
+  const gearRowsByKey = new Map();
+  sortedEntries.forEach((entry) => {
+    const areaLabel = getOfficialCatchAreaLabel(entry);
+    const landingLabel = getOfficialLandingPlaceLabel(entry);
+    if (areaLabel && !areaNumberMap.has(areaLabel)) {
+      areaLabels.push(areaLabel);
+      areaNumberMap.set(areaLabel, String(areaLabels.length));
+    }
+    if (landingLabel && !landingNumberMap.has(landingLabel)) {
+      landingLabels.push(landingLabel);
+      landingNumberMap.set(landingLabel, String(landingLabels.length));
+    }
+    const gearInfo = getOfficialGearCodeInfo(entry);
+    const gearKey = [gearInfo.code, entry?.netMeshSize || entry?.gear_mesh_size || "", entry?.netHeight || entry?.gear_height || "", entry?.gearLength || entry?.gear_length || "", entry?.gearWidth || entry?.gear_width || ""].join("|");
+    if (!gearRowsByKey.has(gearKey)) {
+      gearRowsByKey.set(gearKey, [
+        gearInfo.code || "-",
+        gearInfo.label || String(entry?.gear || "-").trim(),
+        String(entry?.netMeshSize || entry?.gear_mesh_size || "-"),
+        String(entry?.netHeight || entry?.gear_height || "-"),
+        String(entry?.gearLength || entry?.gear_length || "-"),
+        String(entry?.gearWidth || entry?.gear_width || "-"),
+      ]);
+    }
+  });
+
+  let y = drawTitle(
+    "KAUPALLINEN SISÄVESIKALASTUS",
+    `Paperinen saalisilmoitus · valittu aikaväli: ${reportDateLabel}`,
+  );
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(...darkBlue);
+  doc.text("Kalastajan perustiedot", margin, y);
+  y += 4;
+  const fisherRows = [
+    ["Nimi / yritys", String(fisherProfile?.company_name || fisherProfile?.display_name || "-")],
+    ["Kaupallisen kalastajan tunnus", String(fisherProfile?.commercial_fishing_id || "-")],
+    ["Y-tunnus", String(fisherProfile?.business_id || "-")],
+    ["Osoite", [fisherProfile?.address, fisherProfile?.postcode, fisherProfile?.city].filter(Boolean).join(", ") || "-"],
+    ["Sähköposti", String(fisherProfile?.contact_email || fisherProfile?.email || "-")],
+    ["Puhelin", String(fisherProfile?.phone || "-")],
+  ];
+  y = drawTable(["Tieto", "Arvo"], fisherRows, [52, 134], y, { fontSize: 8.5 });
+  y += 8;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.text("Kalastamisalueet", margin, y);
+  y += 4;
+  y = drawTable(["Nro", "Järvi, joki tai vesialue / sijaintikunta"], areaLabels.map((label, index) => [String(index + 1), label]), [16, 170], y);
+  y += 8;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.text("Käytetyt pyydykset", margin, y);
+  y += 4;
+  y = drawTable(["Koodi", "Pyydys", "Solmuväli mm", "Korkeus m", "Pituus m", "Leveys m"], [...gearRowsByKey.values()], [15, 69, 26, 25, 25, 26], y, { fontSize: 7.5 });
+  y += 8;
+  if (y > 250) {
+    drawFooter();
+    doc.addPage();
+    y = drawTitle("KAUPALLINEN SISÄVESIKALASTUS", "Purkamispaikat");
+  }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.text("Purkamispaikat", margin, y);
+  y += 4;
+  drawTable(["Nro", "Purkamispaikka / sijaintikunta"], landingLabels.map((label, index) => [String(index + 1), label]), [16, 170], y);
+  drawFooter();
+
+  doc.addPage("a4", "landscape");
+  y = drawTitle(
+    "SISÄVESIEN KAUPALLISEN KALASTUKSEN SAALIS- JA PYYNTITIEDOT",
+    `Valittu aikaväli: ${reportDateLabel}${reportSpotLabel ? ` · Tarkempi pyyntipaikka: ${reportSpotLabel}` : ""}`,
+  );
+  const catchRows = sortedEntries.map((entry) => {
+    const areaLabel = getOfficialCatchAreaLabel(entry);
+    const landingLabel = getOfficialLandingPlaceLabel(entry);
+    const gearInfo = getOfficialGearCodeInfo(entry);
+    const isEffortOnly = Boolean(entry?.effortOnly || entry?.effort_only);
+    const species = isEffortOnly ? "Ei saalista" : formatSpeciesForLabelTitle(entry?.species || "-");
+    return [
+      formatOfficialPaperDate(entry?.date),
+      areaNumberMap.get(areaLabel) || "-",
+      String(entry?.commercialFishingVesselId || "Kalastus ilman alusta"),
+      landingNumberMap.get(landingLabel) || "-",
+      gearInfo.code || "-",
+      String(entry?.gearCount || entry?.gear_count || "-"),
+      String(entry?.fishingDurationDays || entry?.fishing_effort || "-"),
+      species,
+      isEffortOnly ? "-" : String(toWholeKilo(entry?.kilos)),
+      !isEffortOnly && isInlandDualQuantitySpecies(entry?.species) ? String(entry?.count || "-") : "-",
+    ];
+  });
+  if (catchRows.length === 0) {
+    catchRows.push(["-", "-", "-", "-", "-", "-", "-", "Ei ilmoitettavia saalistietoja", "-", "-"]);
+  }
+  drawTable(
+    ["Pyynti-päivä", "Alue nro", "Alus / ilman alusta", "Purk. nro", "Pyydys-koodi", "Pyydysten määrä", "Pyyntiaika / pv", "Laji", "kg", "kpl"],
+    catchRows,
+    [22, 17, 35, 17, 20, 24, 27, 50, 14, 14],
+    y,
+    { fontSize: 7.5, headerFontSize: 7 },
+  );
+  drawFooter();
+  return doc;
+}
+
 function runLocalTests() {
   const tests = [
     { name: "Kuha on kalalistassa", pass: fishSpecies.includes("Kuha") },
     { name: "Nuotta on pyydyslistassa", pass: gearTypes.includes("Nuotta") },
     { name: "Merrat on pyydyslistassa", pass: gearTypes.includes("Merrat") },
     { name: "Paritrooli on pyydyslistassa", pass: gearTypes.includes("Paritrooli") },
-    { name: "Muu on vesialuelistassa", pass: defaultAreas.includes("Muu") },
+    {
+      name: "Muut sisävesi- ja merialueet ovat vesialuelistassa",
+      pass: defaultAreas.includes("Muu järvi") && defaultAreas.includes("Merialue (muu)"),
+    },
     { name: "Refresh token -virhe tunnistuu", pass: isMissingRefreshTokenError(new Error("Invalid Refresh Token: Refresh Token Not Found")) },
   ];
   const failed = tests.filter((test) => !test.pass);
@@ -4828,17 +5247,24 @@ function FirstUseGuideCard({ profile, guideState, onDismissNow, onHideForever, v
   );
 }
 
-function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayfishSize, setCrayfishSize, pieceCount, setPieceCount, weightKg, setWeightKg, productForm, setProductForm, useByDate, setUseByDate, printFormat, setPrintFormat, waterType, setWaterType, onClose, onGeneratePdf, onPrint, viewportWidth }) {
+function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayfishSize, setCrayfishSize, pieceCount, setPieceCount, weightKg, setWeightKg, productForm, setProductForm, productState, setProductState, freezeDate, setFreezeDate, bestBeforeDate, setBestBeforeDate, useByDate, setUseByDate, printFormat, setPrintFormat, waterType, setWaterType, onClose, onGeneratePdf, onPrint, viewportWidth }) {
   if (!entry) return null;
 
   const previewLabel = {
-    ...buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, useByDate }),
-    qrImageUrl: getCatchLabelQrImageUrl(buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, useByDate })),
+    ...buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, productState, freezeDate, bestBeforeDate, useByDate }),
+    qrImageUrl: getCatchLabelQrImageUrl(buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, productState, freezeDate, bestBeforeDate, useByDate })),
     logoUrl: getAppLogoUrl(),
   };
+  const isCrayfish = isCrayfishSpecies(entry.species);
+  const effectiveProductState = isCrayfish && productState === "fresh" ? "live" : productState;
+  const isFrozen = effectiveProductState === "frozen";
+  const frozenDatesMissing = isFrozen && (!freezeDate || !bestBeforeDate);
   const isMobile = viewportWidth < 768;
   const isIosMobileApp = isMobile && isNativeIosApp();
   const isThermalFormat = isThermalCatchLabelFormat(printFormat);
+  const isApliFormat = printFormat === CATCH_LABEL_FORMAT_APLI_1278;
+  const previewInfoStyle = { fontSize: isApliFormat ? 8 : 12, lineHeight: isApliFormat ? 1.06 : 1.12 };
+  const previewDateStyle = { fontSize: isApliFormat ? 9 : 14, lineHeight: isApliFormat ? 1.08 : 1.16, fontWeight: 700 };
   const thermalPreviewBaseWidth = getThermalLabelSizeMm(printFormat).width > getThermalLabelSizeMm(printFormat).height ? 420 : 386;
   const previewBaseWidth = isThermalFormat ? thermalPreviewBaseWidth : 420;
   const previewBaseHeight = isThermalFormat
@@ -4857,8 +5283,11 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
     pieceCount: isCrayfishSpecies(entry.species) ? String(pieceCount || "").trim() : "",
     weightKg: !isCrayfishSpecies(entry.species) ? String(weightKg || "").trim() : "",
     productForm: isCrayfishSpecies(entry.species) ? "" : String(productForm || "").trim(),
-    useByDate: String(useByDate || "").trim(),
-  }), [crayfishSize, entry, labelCount, pieceCount, printFormat, productForm, useByDate, waterType, weightKg]);
+    productState: String(effectiveProductState || "fresh").trim(),
+    freezeDate: isFrozen ? String(freezeDate || "").trim() : "",
+    bestBeforeDate: isFrozen ? String(bestBeforeDate || "").trim() : "",
+    useByDate: isFrozen ? "" : String(useByDate || "").trim(),
+  }), [bestBeforeDate, crayfishSize, effectiveProductState, entry, freezeDate, isFrozen, labelCount, pieceCount, printFormat, productForm, useByDate, waterType, weightKg]);
 
   useEffect(() => {
     void fetchImageDataUrlCached(getCatchLabelQrImageUrl(previewLabel)).catch(() => {});
@@ -4888,7 +5317,6 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
         <div style={styles.rowBetween}>
           <div>
             <strong style={{ fontSize: 22 }}>Tulosta etiketit</strong>
-            <div style={styles.muted}>Erätunnus: {entry.batchId}</div>
           </div>
           <button style={styles.button} onClick={onClose}>Sulje</button>
         </div>
@@ -4910,12 +5338,17 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
               </div>
             ) : null}
             <div style={styles.field}>
-              <label>Pyyntipäivämäärä</label>
-              <input style={styles.input} value={entry.date || "-"} disabled />
+              <label>Tuotteen tila</label>
+              <select style={styles.input} value={effectiveProductState} onChange={(e) => setProductState(e.target.value)}>
+                {isCrayfish ? <option value="live">Elävä</option> : <option value="fresh">Tuore</option>}
+                {isCrayfish ? <option value="cooked">Keitetty ja jäähdytetty</option> : null}
+                <option value="frozen">Pakastettu</option>
+              </select>
+              <div style={styles.small}>{isCrayfish ? "Keitetyt ja jäähdytetyt ravut säilytetään 0–3 °C:ssa. Elävät ravut pidetään enintään 8 °C:ssa, viileässä ja kosteassa." : "Tuotemuoto ja tuotteen tila valitaan erikseen, joten esimerkiksi filee voidaan merkitä tuoreeksi tai pakastetuksi."}</div>
             </div>
             <div style={styles.field}>
-              <label>Erätunnus</label>
-              <input style={styles.input} value={entry.batchId || "-"} disabled />
+              <label>Pyyntipäivämäärä</label>
+              <input style={styles.input} value={entry.date || "-"} disabled />
             </div>
             {isThermalFormat ? (
               <div style={styles.field}>
@@ -4946,7 +5379,7 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
                 }}
               />
             </div>
-            {isCrayfishSpecies(entry.species) ? (
+            {isCrayfish ? (
               <>
                 <div style={styles.field}>
                   <label>Ravun koko</label>
@@ -4991,11 +5424,25 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
                 <div style={styles.small}>Jos jätät kentän tyhjäksi, etikettiin tulostuu painokohta ja viiva käsin kirjoittamista varten.</div>
               </div>
             )}
-            <div style={styles.field}>
-              <label>Viimeinen käyttöpäivä (valinnainen)</label>
-              <input style={{ ...styles.input, ...styles.dateInput }} type="date" value={useByDate} onChange={(e) => setUseByDate(e.target.value)} />
-              <div style={styles.small}>Jos jätät kentän tyhjäksi, viimeistä käyttöpäivää ei tulosteta etikettiin.</div>
-            </div>
+            {isFrozen ? (
+              <>
+                <div style={styles.field}>
+                  <label>Pakastuspäivä</label>
+                  <input style={{ ...styles.input, ...styles.dateInput }} type="date" value={freezeDate} onChange={(e) => setFreezeDate(e.target.value)} required />
+                  <div style={styles.small}>Pakastuspäivä on ilmoitettava pakastetulle jalostamattomalle kalastustuotteelle.</div>
+                </div>
+                <div style={styles.field}>
+                  <label>Parasta ennen</label>
+                  <input style={{ ...styles.input, ...styles.dateInput }} type="date" value={bestBeforeDate} onChange={(e) => setBestBeforeDate(e.target.value)} required />
+                </div>
+              </>
+            ) : (
+              <div style={styles.field}>
+                <label>Viimeinen käyttöpäivä (valinnainen)</label>
+                <input style={{ ...styles.input, ...styles.dateInput }} type="date" value={useByDate} onChange={(e) => setUseByDate(e.target.value)} />
+                <div style={styles.small}>Jos jätät kentän tyhjäksi, viimeistä käyttöpäivää ei tulosteta etikettiin.</div>
+              </div>
+            )}
             <div style={styles.field}>
               <label>Tulostuspohja</label>
               <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: 10 }}>
@@ -5031,9 +5478,10 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
               {isDirectPdfCatchLabelFormat(printFormat) ? " Näytön esikatselu on suuntaa antava; varsinainen testiasettelu näkyy avattavassa PDF:ssä." : ""}
             </div>
             <div style={{ ...styles.row, flexWrap: "wrap" }}>
-              <button type="button" style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onGeneratePdf(emitPrintSelection())}>Luo PDF</button>
-              <button type="button" style={styles.button} onClick={() => onPrint(emitPrintSelection())}>Tulosta</button>
+              <button type="button" style={{ ...styles.button, ...styles.primaryButton }} disabled={frozenDatesMissing} onClick={() => onGeneratePdf(emitPrintSelection())}>Luo PDF</button>
+              <button type="button" style={styles.button} disabled={frozenDatesMissing} onClick={() => onPrint(emitPrintSelection())}>Tulosta</button>
             </div>
+            {frozenDatesMissing ? <div role="alert" style={{ ...styles.noticeError, marginTop: 0 }}>Täytä pakastuspäivä ja parasta ennen -päivä ennen pakaste-etiketin tulostamista.</div> : null}
           </div>
 
           <div style={{ ...styles.card, background: "#f8fbff", padding: isMobile ? 10 : 18, minWidth: 0 }}>
@@ -5051,14 +5499,17 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
               <div style={{
                 width: previewBaseWidth,
                 minWidth: previewBaseWidth,
+                height: previewBaseHeight,
+                boxSizing: "border-box",
                 aspectRatio: isThermalFormat
                   ? `${getThermalLabelSizeMm(printFormat).width} / ${getThermalLabelSizeMm(printFormat).height}`
                   : "105 / 57",
                 background: "#fff",
-                padding: isThermalFormat ? 0 : 14,
+                padding: isThermalFormat ? 0 : isApliFormat ? 8 : 14,
                 display: "grid",
-                gridTemplateColumns: isThermalFormat ? "1fr" : "1fr 96px",
-                gap: isThermalFormat ? 14 : 12,
+                gridTemplateColumns: isThermalFormat ? "1fr" : isApliFormat ? "minmax(0, 1fr) 100px" : "minmax(0, 1fr) 96px",
+                gap: isThermalFormat ? 14 : isApliFormat ? 6 : 12,
+                overflow: "hidden",
                 transform: `scale(${previewScale})`,
                 transformOrigin: "top center",
               }}>
@@ -5066,51 +5517,55 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
                   renderThermalLabelByFormat(printFormat, previewLabel)
                 ) : (
                   <>
-                    <div style={{ display: "flex", flexDirection: "column", paddingLeft: 12, minWidth: 0 }}>
+                    <div style={{ display: "flex", flexDirection: "column", paddingLeft: isApliFormat ? 8 : 12, minWidth: 0 }}>
                       <div>
-                        <div style={{ fontSize: 26, fontWeight: 800, lineHeight: 1.03 }}>{previewLabel.species}</div>
-                        {previewLabel.scientificName ? <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>{previewLabel.scientificName}</div> : null}
-                        <div style={{ marginTop: 8, fontSize: Math.min(14, (14 * 27) / Math.max(`Erätunnus: ${previewLabel.batchId}`.length, 1)), fontWeight: 800, padding: "6px 8px", background: "#eff6ff", border: "1px solid #93c5fd", borderRadius: 8, whiteSpace: "nowrap", letterSpacing: "-0.02em", overflow: "hidden" }}>Erätunnus: {previewLabel.batchId}</div>
-                        {previewLabel.catchArea ? <div style={{ marginTop: 8, fontSize: 12, lineHeight: 1.12 }}>Pyyntialue: {previewLabel.catchArea}</div> : null}
-                        {previewLabel.harvestSourceText ? <div style={{ fontSize: 12, lineHeight: 1.12 }}>{previewLabel.harvestSourceText}</div> : null}
-                        {previewLabel.gearType ? <div style={{ fontSize: 12, lineHeight: 1.12 }}>Pyyntimenetelmä: {previewLabel.gearType}</div> : null}
-                        {previewLabel.crayfishSize ? <div style={{ fontSize: 12, lineHeight: 1.12 }}>Ravun koko: {previewLabel.crayfishSize}</div> : null}
-                        {previewLabel.productStateText ? <div style={{ fontSize: 12, lineHeight: 1.12 }}>{previewLabel.productStateText}</div> : null}
-                        {previewLabel.catchDate ? <div style={{ fontSize: 14, lineHeight: 1.16, fontWeight: 700 }}>Pyyntipäivä: {previewLabel.catchDate}</div> : null}
-                        {previewLabel.useByDate ? <div style={{ fontSize: 14, lineHeight: 1.16, fontWeight: 700 }}>Viimeinen käyttöpäivä: {previewLabel.useByDate}</div> : null}
-                        {previewLabel.commercialFishingId ? <div style={{ fontSize: 12, lineHeight: 1.12 }}>Kaupallisen kalastajan tunnus: {previewLabel.commercialFishingId}</div> : null}
-                        <div style={{ fontSize: 12, lineHeight: 1.12 }}>Säilytys: {previewLabel.storageText}</div>
+                        <div style={{ fontSize: isApliFormat ? 19 : 26, fontWeight: 800, lineHeight: isApliFormat ? 1.02 : 1.03 }}>{previewLabel.species}</div>
+                        {previewLabel.scientificName ? <div style={{ fontSize: isApliFormat ? 9 : 12, lineHeight: 1.08, color: "#475569", marginTop: isApliFormat ? 2 : 4 }}>{previewLabel.scientificName}</div> : null}
+                        {previewLabel.catchArea ? <div style={{ ...previewInfoStyle, marginTop: isApliFormat ? 4 : 8 }}>Pyyntialue: {previewLabel.catchArea}</div> : null}
+                        {previewLabel.harvestSourceText ? <div style={previewInfoStyle}>{previewLabel.harvestSourceText}</div> : null}
+                        {previewLabel.gearType ? <div style={previewInfoStyle}>Pyyntimenetelmä: {previewLabel.gearType}</div> : null}
+                        {previewLabel.crayfishSize ? <div style={previewInfoStyle}>Ravun koko: {previewLabel.crayfishSize}</div> : null}
+                        {previewLabel.productStateText ? <div style={previewInfoStyle}>{previewLabel.productStateText}</div> : null}
+                        {previewLabel.catchDate ? <div style={previewDateStyle}>Pyyntipäivä: {previewLabel.catchDate}</div> : null}
+                        {previewLabel.freezeDate ? <div style={previewDateStyle}>Pakastettu: {previewLabel.freezeDate}</div> : null}
+                        {previewLabel.bestBeforeDate ? <div style={previewDateStyle}>Parasta ennen: {previewLabel.bestBeforeDate}</div> : null}
+                        {previewLabel.useByDate ? <div style={previewDateStyle}>Viimeinen käyttöpäivä: {previewLabel.useByDate}</div> : null}
+                        {previewLabel.commercialFishingId ? <div style={previewInfoStyle}>Kaupallisen kalastajan tunnus: {previewLabel.commercialFishingId}</div> : null}
+                        <div style={previewInfoStyle}>Säilytys: {previewLabel.storageText}</div>
+                        {previewLabel.refreezeWarningText ? <div style={previewInfoStyle}>{previewLabel.refreezeWarningText}</div> : null}
                       </div>
-                      <div style={{ display: "flex", alignItems: "flex-end", gap: 6, marginTop: 12, minHeight: 24 }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>{previewLabel.isCrayfish ? "Kpl:" : "Paino:"}</span>
+                      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "flex-start", gap: isApliFormat ? 4 : 6, marginTop: isApliFormat ? 6 : 12, minHeight: isApliFormat ? 18 : 24 }}>
+                        {(previewLabel.isCrayfish ? previewLabel.pieceCount : previewLabel.weightKg) || previewLabel.isCrayfish ? <span style={{ fontSize: isApliFormat ? 11 : 12, fontWeight: 700, whiteSpace: "nowrap" }}>{previewLabel.isCrayfish ? "Kpl:" : "Paino:"}</span> : null}
                         {(previewLabel.isCrayfish ? previewLabel.pieceCount : previewLabel.weightKg) ? (
-                          <span style={{ flex: 1, fontSize: 12, fontWeight: 700 }}>{previewLabel.isCrayfish ? previewLabel.pieceCount : previewLabel.weightKg}</span>
+                          <span style={{ flex: "0 0 auto", fontSize: isApliFormat ? 11 : 12, fontWeight: 700, whiteSpace: "nowrap" }}>{previewLabel.isCrayfish ? previewLabel.pieceCount : previewLabel.weightKg}</span>
                         ) : (
-                          <span style={{ flex: 1, borderBottom: "2px solid #0f172a", height: 18 }} />
+                          <span style={{ flex: previewLabel.isCrayfish ? (isApliFormat ? "0 0 72px" : 1) : (isApliFormat ? "0 0 110px" : 1), width: isApliFormat ? (previewLabel.isCrayfish ? 72 : 110) : undefined, borderBottom: "2px solid #0f172a", height: isApliFormat ? 15 : 20 }} />
                         )}
-                        <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>{previewLabel.isCrayfish ? "kpl" : "kg"}</span>
+                        <span style={{ fontSize: !previewLabel.weightKg && !previewLabel.isCrayfish ? (isApliFormat ? 16 : 18) : (isApliFormat ? 11 : 12), fontWeight: 700, whiteSpace: "nowrap" }}>{previewLabel.isCrayfish ? "kpl" : "kg"}</span>
                       </div>
-                      <div style={{ marginTop: "auto", fontSize: 12, lineHeight: 1.12 }}>
+                      <div style={{ marginTop: "auto", fontSize: isApliFormat ? 8 : 12, lineHeight: isApliFormat ? 1.06 : 1.12 }}>
                         <div>Toimittaja: {previewLabel.supplier}</div>
                         {previewLabel.supplierAddress ? <div>{previewLabel.supplierAddress}</div> : null}
                         {previewLabel.supplierContact ? <div>{previewLabel.supplierContact}</div> : null}
                       </div>
                     </div>
-                    <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", alignItems: "flex-start" }}>
-                      <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, paddingTop: 4 }}>
+                    <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", alignItems: "stretch", minWidth: 0, overflow: "hidden" }}>
+                      <div style={{ width: "100%", maxWidth: "100%", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "space-between", gap: isApliFormat ? 3 : 4, padding: isApliFormat ? "2px 3px 0" : "4px 0 0", overflow: "hidden" }}>
                         {previewLabel.eviraFacilityId ? (
-                          <FacilityOvalPreview value={previewLabel.eviraFacilityId} width={40} minHeight={30} fontSize={7} />
+                          <FacilityOvalPreview value={previewLabel.eviraFacilityId} width={isApliFormat ? 40 : 40} minHeight={isApliFormat ? 32 : 30} fontSize={isApliFormat ? 7 : 7} />
                         ) : null}
-                        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center" }}>
-                          <img src={previewLabel.logoUrl} alt="Suoraan Kalastajalta" style={{ width: previewLabel.eviraFacilityId ? 38 : 48, height: previewLabel.eviraFacilityId ? 38 : 48, objectFit: "contain", marginBottom: 0 }} />
-                          <div style={{ fontSize: previewLabel.eviraFacilityId ? 8 : 10, lineHeight: 1.05, fontWeight: 700, textAlign: "center", color: "#0f172a" }}>
+                        <div style={{ flex: "1 1 0", minWidth: 0, maxWidth: "100%", display: "flex", flexDirection: "column", alignItems: "center", overflow: "hidden" }}>
+                          <img src={previewLabel.logoUrl} alt="Suoraan Kalastajalta" style={{ display: "block", width: isApliFormat ? (previewLabel.eviraFacilityId ? 38 : 48) : (previewLabel.eviraFacilityId ? 38 : 48), height: isApliFormat ? (previewLabel.eviraFacilityId ? 28 : 34) : (previewLabel.eviraFacilityId ? 38 : 48), maxWidth: "100%", objectFit: "contain", marginBottom: 0 }} />
+                          <div style={{ maxWidth: "100%", fontSize: isApliFormat ? (previewLabel.eviraFacilityId ? 7 : 9) : (previewLabel.eviraFacilityId ? 8 : 10), lineHeight: 1.05, fontWeight: 700, textAlign: "center", color: "#0f172a", whiteSpace: "nowrap" }}>
                             <div>Suoraan</div>
                             <div>Kalastajalta</div>
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "flex-start", width: "100%" }}>
-                        <img src={previewLabel.qrImageUrl} alt={`QR ${previewLabel.batchId}`} style={{ width: 82, height: 82, objectFit: "contain", border: "1px solid #cbd5e1", borderRadius: 8, padding: 4, background: "#fff" }} />
+                      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "center", width: "100%", minWidth: 0 }}>
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+                          <img src={previewLabel.qrImageUrl} alt="QR-koodi erälle" style={{ width: isApliFormat ? 68 : 82, height: isApliFormat ? 68 : 82, objectFit: "contain", border: "1px solid #cbd5e1", borderRadius: 8, padding: 4, background: "#fff" }} />
+                        </div>
                       </div>
                     </div>
                   </>
@@ -5172,6 +5627,7 @@ function WholesaleOffersView({
   onUpdateBuyerOfferStatus,
   onRemoveEntryFromSale,
   updateFulfillmentStatus,
+  onSaveShipmentDate,
   onCreateDeliveryNote,
   requestedOfferId,
   buyerTypeLabel,
@@ -5259,6 +5715,12 @@ function WholesaleOffersView({
     if (!target) return;
     target.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  const jumpToWholesaleSection = (sectionId) => {
+    if (typeof document === "undefined") return;
+    const target = document.getElementById(sectionId);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const offeredEntriesSummary = buildOpenOfferedEntriesSummary(groupedBuyerOffers, formatSpeciesForSale);
   const openOfferedEntriesSummary = offeredEntriesSummary.filter((item) => item.reservationStatus === "");
   const openBuyerOfferStatuses = BUYER_OFFER_OPEN_RESPONSE_STATUSES;
@@ -5300,7 +5762,9 @@ function WholesaleOffersView({
         actionRequiredCount={actionRequiredResponses.length}
         openEntriesCount={openOfferedEntriesSummary.length}
         acceptedCount={acceptedBuyerResponses.length}
-        archivedCount={archivedBuyerResponses.length}
+        onOpenEntries={() => jumpToWholesaleSection("wholesale-open-entries")}
+        onOpenResponses={() => jumpToWholesaleSection("wholesale-buyer-responses")}
+        onOpenAccepted={() => jumpToWholesaleSection("wholesale-accepted-trades")}
         styles={styles}
       />
 
@@ -5317,63 +5781,70 @@ function WholesaleOffersView({
         styles={styles}
       />
 
-      <OfferedEntriesSummarySection
-        offeredEntriesSummary={openOfferedEntriesSummary}
-        jumpToEntryOffer={jumpToEntryOffer}
-        onRemoveEntryFromSale={onRemoveEntryFromSale}
-        buyerStatusBadgeStyle={buyerStatusBadgeStyle}
-        styles={styles}
-        title="Avoimet tarjoukset"
-        infoText="Tässä näkyvät erät, jotka on lähetetty ostajille ja jotka vielä odottavat vastausta. Selaa alaspäin niin näet toimenpiteitä vaativat kalaerät sekä hyväksytyt kaupat."
-        emptyText="Ei tällä hetkellä avoimia, vastausta odottavia eriä."
-      />
+      <div id="wholesale-open-entries">
+        <OfferedEntriesSummarySection
+          offeredEntriesSummary={openOfferedEntriesSummary}
+          jumpToEntryOffer={jumpToEntryOffer}
+          onRemoveEntryFromSale={onRemoveEntryFromSale}
+          buyerStatusBadgeStyle={buyerStatusBadgeStyle}
+          styles={styles}
+          title="Myynnissä olevat erät"
+          infoText="Tässä näkyvät ostajille lähetetyt erät, joista ei ole vielä sovittua kauppaa."
+          emptyText="Ei tällä hetkellä myynnissä olevia eriä."
+        />
+      </div>
 
-      <BuyerResponsesSection
-        prioritizedBuyerResponses={actionRequiredResponses}
-        requestedOfferId={requestedOfferId}
-        buyers={buyers}
-        buyerStatusLabel={buyerStatusLabel}
-        buyerStatusBadgeStyle={buyerStatusBadgeStyle}
-        shouldRevealBuyerIdentity={shouldRevealBuyerIdentity}
-        buyerTypeLabel={buyerTypeLabel}
-        formatSpeciesSummaryText={formatSpeciesSummaryText}
-        getOfferSummaryCatchDates={getOfferSummaryCatchDates}
-        isMixedOffer={isMixedOffer}
-        getOfferSummaryBatchItems={getOfferSummaryBatchItems}
-        getBatchQrImageUrl={getBatchQrImageUrl}
-        euro={euro}
-        canManageBuyerOffer={canManageBuyerOffer}
-        onUpdateBuyerOfferStatus={onUpdateBuyerOfferStatus}
-        styles={styles}
-        formatOfferDate={formatOfferDate}
-        title="Vaatii toimenpiteitä"
-        infoText="Tässä näkyvät varaukset ja vastatarjoukset, joihin sinun kannattaa reagoida nyt."
-        emptyText="Ei tällä hetkellä toimenpiteitä vaativia tarjouksia."
-      />
+      <div id="wholesale-buyer-responses">
+        <BuyerResponsesSection
+          prioritizedBuyerResponses={actionRequiredResponses}
+          requestedOfferId={requestedOfferId}
+          buyers={buyers}
+          buyerStatusLabel={buyerStatusLabel}
+          buyerStatusBadgeStyle={buyerStatusBadgeStyle}
+          shouldRevealBuyerIdentity={shouldRevealBuyerIdentity}
+          buyerTypeLabel={buyerTypeLabel}
+          formatSpeciesSummaryText={formatSpeciesSummaryText}
+          getOfferSummaryCatchDates={getOfferSummaryCatchDates}
+          isMixedOffer={isMixedOffer}
+          getOfferSummaryBatchItems={getOfferSummaryBatchItems}
+          getBatchQrImageUrl={getBatchQrImageUrl}
+          euro={euro}
+          canManageBuyerOffer={canManageBuyerOffer}
+          onUpdateBuyerOfferStatus={onUpdateBuyerOfferStatus}
+          styles={styles}
+          formatOfferDate={formatOfferDate}
+          title="Saapuneet tarjoukset"
+          infoText="Tässä näkyvät varaukset ja vastatarjoukset, joihin sinun kannattaa reagoida nyt."
+          emptyText="Ei tällä hetkellä saapuneita tarjouksia."
+        />
+      </div>
 
-      <BuyerResponsesSection
-        prioritizedBuyerResponses={acceptedBuyerResponses}
-        requestedOfferId={requestedOfferId}
-        buyers={buyers}
-        buyerStatusLabel={buyerStatusLabel}
-        buyerStatusBadgeStyle={buyerStatusBadgeStyle}
-        shouldRevealBuyerIdentity={shouldRevealBuyerIdentity}
-        buyerTypeLabel={buyerTypeLabel}
-        formatSpeciesSummaryText={formatSpeciesSummaryText}
-        getOfferSummaryCatchDates={getOfferSummaryCatchDates}
-        isMixedOffer={isMixedOffer}
-        getOfferSummaryBatchItems={getOfferSummaryBatchItems}
-        getBatchQrImageUrl={getBatchQrImageUrl}
-        euro={euro}
-        canManageBuyerOffer={canManageBuyerOffer}
-        onUpdateBuyerOfferStatus={onUpdateBuyerOfferStatus}
-        onCreateDeliveryNote={onCreateDeliveryNote}
-        styles={styles}
-        formatOfferDate={formatOfferDate}
-        title="Hyväksytyt kaupat"
-        infoText="Tässä näkyvät hyväksytyt kaupat, jotka etenevät toimitukseen ja myöhemmin laskutukseen."
-        emptyText="Ei vielä hyväksyttyjä kauppoja."
-      />
+      <div id="wholesale-accepted-trades">
+        <BuyerResponsesSection
+          prioritizedBuyerResponses={acceptedBuyerResponses}
+          requestedOfferId={requestedOfferId}
+          buyers={buyers}
+          buyerStatusLabel={buyerStatusLabel}
+          buyerStatusBadgeStyle={buyerStatusBadgeStyle}
+          shouldRevealBuyerIdentity={shouldRevealBuyerIdentity}
+          buyerTypeLabel={buyerTypeLabel}
+          formatSpeciesSummaryText={formatSpeciesSummaryText}
+          getOfferSummaryCatchDates={getOfferSummaryCatchDates}
+          isMixedOffer={isMixedOffer}
+          getOfferSummaryBatchItems={getOfferSummaryBatchItems}
+          getBatchQrImageUrl={getBatchQrImageUrl}
+          euro={euro}
+          canManageBuyerOffer={canManageBuyerOffer}
+          onUpdateBuyerOfferStatus={onUpdateBuyerOfferStatus}
+          onCreateDeliveryNote={onCreateDeliveryNote}
+          onSaveShipmentDate={onSaveShipmentDate}
+          styles={styles}
+          formatOfferDate={formatOfferDate}
+          title="Hyväksytyt kaupat"
+          infoText="Tässä näkyvät hyväksytyt kaupat, jotka etenevät toimitukseen ja myöhemmin laskutukseen."
+          emptyText="Ei vielä hyväksyttyjä kauppoja."
+        />
+      </div>
 
       <BuyerResponsesSection
         prioritizedBuyerResponses={archivedBuyerResponses}
@@ -5421,6 +5892,7 @@ function WholesaleOffersView({
         onUpdateBuyerOfferStatus={onUpdateBuyerOfferStatus}
         onUpdateOfferStatus={onUpdateOfferStatus}
         updateFulfillmentStatus={updateFulfillmentStatus}
+        onSaveShipmentDate={onSaveShipmentDate}
         onCreateDeliveryNote={onCreateDeliveryNote}
         canManageBuyerOffer={canManageBuyerOffer}
         styles={styles}
@@ -5484,13 +5956,11 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     return normalizedPromptedEmail;
   };
 
-  const sendReportEmail = async ({ filename, rows, sheetName, reportLabel }) => {
-    const normalizedEmail = resolveReportEmail();
-
-    const workbookArray = buildSpreadsheetArray(rows, sheetName);
-    const blob = new Blob([workbookArray], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
+  const sendReportAttachmentEmail = async ({ filename, blob, reportLabel, recipientEmail }) => {
+    const normalizedEmail = normalizeEmail(recipientEmail || resolveReportEmail());
+    if (!normalizedEmail) {
+      throw new Error("Lisää sähköpostiosoite, johon raportti lähetetään.");
+    }
     const dataUrl = await blobToDataUrl(blob);
     const base64Content = String(dataUrl || "").split(",")[1] || "";
     if (!base64Content) {
@@ -5516,6 +5986,14 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     if (result?.error) {
       throw new Error(result.error.message || "Raportin lähetys epäonnistui.");
     }
+  };
+
+  const sendReportEmail = async ({ filename, rows, sheetName, reportLabel }) => {
+    const workbookArray = buildSpreadsheetArray(rows, sheetName);
+    const blob = new Blob([workbookArray], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    return sendReportAttachmentEmail({ filename, blob, reportLabel });
   };
 
   useEffect(() => {
@@ -6049,10 +6527,10 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
             </table>
           </div>
           <div style={styles.noticeWarning}>
-            {buildFisherPremiumMessage("Virallinen saalisraportti ja raporttivienti")}
+            {buildFisherPremiumMessage("Saalisraportti ja raporttivienti")}
           </div>
           <div style={styles.muted}>
-            Virallinen saalisilmoitus, jäljitettävyys ja muut laajemmat raportit avautuvat, kun ylläpitäjä aktivoi kalastajalisenssin.
+            Saalisraportti, jäljitettävyys ja muut laajemmat raportit avautuvat, kun ylläpitäjä aktivoi kalastajalisenssin.
           </div>
         </div>
       </div>
@@ -6178,7 +6656,6 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     entry.deliveryArea,
     entry.deliveryCost,
     entry.earliestDeliveryDate,
-    entry.coldTransport ? "Kyllä" : "Ei",
     entry.notes,
   ]);
 
@@ -6216,7 +6693,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     { buyers: automaticCoastalBuyers },
   );
   const offerReportRows = [["Pvm", "Yritys", "Yhteyshenkilö", "Sähköposti", "Puhelin", "Tarjous €/kg", "Tila", "Viesti"], ...offerRows];
-  const processedReportRows = [["Tuotantopäivä", "Kirjaaja", "Vesialue", "Paikkakunta", "Tuotenimi", "Tuotetyyppi", "Käsittely", "Lajiyhteenveto", "Kg", "Pakkauskoko g", "Pakkausten määrä", "Parasta ennen", "Toimitustapa", "Toimitusalue", "Toimituskustannus €", "Aikaisin toimitus", "Kylmäkuljetus", "Lisätiedot"], ...processedRows];
+  const processedReportRows = [["Tuotantopäivä", "Kirjaaja", "Vesialue", "Paikkakunta", "Tuotenimi", "Tuotetyyppi", "Käsittely", "Lajiyhteenveto", "Kg", "Pakkauskoko g", "Pakkausten määrä", "Parasta ennen", "Toimitustapa", "Toimitusalue", "Toimituskustannus €", "Aikaisin toimitus", "Lisätiedot"], ...processedRows];
 
   return (
     <div style={styles.stack}>
@@ -6301,19 +6778,19 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
             Sisältää valitun aikavälin sisävesiltä kirjatut saaliit.
           </div>
           <div style={{ ...styles.noticeInfo, whiteSpace: "pre-line", marginTop: 12 }}>
-            Sisävesien virallinen saalisilmoitus käyttää erillistä raporttia, jossa tiedot esitetään kalastamisalueen numerolla, pyydyskoodilla ja purkamispaikan numerolla täyttöohjeen mukaisesti.
-            {"\n"}Kilot pyöristetään siinä täysiin kiloihin virallisen ilmoituksen vuoksi, mutta appin oma kaupallinen data säilyy ennallaan.
-            {"\n"}Ilmoitus toimitetaan viranomaiselle tallentamalla kalastuspäiväkohtaiset saalisrivit suoraan Sisävesisaalisilmoitus-järjestelmään. Excelin lataaminen tai lähettäminen omaan sähköpostiin ei toimita ilmoitusta viranomaiselle.
+            Sisävesien saalisraportti käyttää erillistä raporttia, jossa tiedot esitetään kalastamisalueen numerolla, pyydyskoodilla ja purkamispaikan numerolla täyttöohjeen mukaisesti.
+            {"\n"}Kilot pyöristetään siinä täysiin kiloihin saalisilmoitusta varten, mutta sovelluksen oma kaupallinen tieto säilyy ennallaan.
+            {"\n"}Ilmoituksen voi tallentaa Sisävesisaalisilmoitus-järjestelmään. Jos sähköinen järjestelmä tai Excel-tuonti ei ole käytettävissä, voit muodostaa sovelluksesta paperisen PDF-ilmoituksen ja lähettää sen vahvistuksen jälkeen Lounais-Suomen Elinvoimakeskukselle.
           </div>
           <div style={{ marginTop: 10 }}>
-            <a href="https://sisaalis.mmm.fi/sisaalis/" target="_blank" rel="noreferrer">
-              Avaa virallinen Sisävesisaalisilmoitus-järjestelmä
+            <a href="https://saalisilmoitus.mmm.fi/" target="_blank" rel="noreferrer">
+              Avaa sisävesien saalisilmoitusjärjestelmä
             </a>
           </div>
           {officialCatchIssues.length > 0 ? (
             <div style={{ ...styles.noticeError, whiteSpace: "pre-line", marginTop: 12 }}>
-              Sisävesikalastuksen saalisilmoitusta ei voi muodostaa ennen kuin puuttuvat tiedot on täydennetty.
-              {"\n"}Puuttuvia tietoja löytyi {officialCatchIssues.length} saaliserältä.
+              Täydennä seuraavien kalaerien saalisilmoitukseen tarvittavat tiedot ennen raportin muodostamista.
+              {"\n"}Täydennettäviä erätietoja löytyi {officialCatchIssues.length} kalaerältä.
               {"\n"}{officialCatchIssues.slice(0, 5).map((issue) => `- ${issue}`).join("\n")}
               {officialCatchIssues.length > 5 ? `\n- ...ja ${officialCatchIssues.length - 5} muuta puutetta` : ""}
             </div>
@@ -6326,7 +6803,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                   setAuthError("Sisävesikalastuksen saalisilmoitusta ei voi ladata ennen kuin puuttuvat tiedot on täydennetty.");
                   return;
                 }
-                void exportSpreadsheet(`virallinen-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, officialCatchWorkbook, "Virallinen saalisilmoitus");
+                void exportSpreadsheet(`saalisraportti-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, officialCatchWorkbook, "Saalisraportti");
               }}
               disabled={officialCatchIssues.length > 0}
             >
@@ -6339,12 +6816,12 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                   setAuthError("Sisävesikalastuksen saalisilmoitusta ei voi lähettää ennen kuin puuttuvat tiedot on täydennetty.");
                   return;
                 }
-                const filename = `virallinen-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
+                const filename = `saalisraportti-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
                 setReportSendingKey("official_catch");
                 void sendReportEmail({
                   filename,
                   rows: officialCatchWorkbook,
-                  sheetName: "Virallinen saalisilmoitus",
+                  sheetName: "Saalisraportti",
                   reportLabel: "Sisävesikalastuksen saalisilmoitus",
                 })
                   .then(() => setAuthInfo(`Sisävesikalastuksen saalisilmoitus lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
@@ -6355,6 +6832,58 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
             >
               {reportSendingKey === "official_catch" ? "Lähetetään..." : "Lähetä sisävesikalastuksen saalisilmoitus sähköpostiin"}
             </button>
+          </div>
+          <div style={{ ...styles.card, marginTop: 12, background: "#eff6ff", borderColor: "#93c5fd" }}>
+            <strong>Paperinen saalisilmoitus PDF</strong>
+            <div style={{ ...styles.muted, marginTop: 6 }}>
+              PDF sisältää kalastajan perustiedot, kalastamisalueet, purkamispaikat sekä pyyntipäiväkohtaiset saalis- ja pyydystiedot. Tarkista tiedot ennen lähettämistä.
+            </div>
+            <div style={{ ...styles.row, marginTop: 10 }}>
+              <button
+                style={{ ...styles.button, ...styles.primaryButton, ...styles.reportActionButton }}
+                onClick={() => {
+                  if (officialCatchIssues.length > 0) {
+                    setAuthError("Paperista saalisilmoitusta ei voi muodostaa ennen kuin puuttuvat tiedot on täydennetty.");
+                    return;
+                  }
+                  const doc = buildOfficialInlandCatchPdf(inlandOfficialEntries, reportDateLabel, profile, reportSpotLabel);
+                  void presentPdfDocument(doc, `sisavesien-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}.pdf`)
+                    .catch((error) => setAuthError(String(error?.message || error)));
+                }}
+                disabled={officialCatchIssues.length > 0}
+              >
+                Lataa paperinen saalisilmoitus PDF:nä
+              </button>
+              <button
+                style={{ ...styles.button, ...styles.reportActionButton }}
+                onClick={() => {
+                  if (officialCatchIssues.length > 0) {
+                    setAuthError("Paperista saalisilmoitusta ei voi lähettää ennen kuin puuttuvat tiedot on täydennetty.");
+                    return;
+                  }
+                  const recipientEmail = "saalisilmoitukset@elinvoimakeskus.fi";
+                  const confirmed = window.confirm(
+                    `Lähetetään paperinen sisävesikalastuksen saalisilmoitus PDF-liitteenä osoitteeseen ${recipientEmail}. Varmista ennen lähettämistä, että tiedot ovat oikein.`,
+                  );
+                  if (!confirmed) return;
+                  const filename = `sisavesien-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}.pdf`;
+                  const doc = buildOfficialInlandCatchPdf(inlandOfficialEntries, reportDateLabel, profile, reportSpotLabel);
+                  setReportSendingKey("official_catch_pdf");
+                  void sendReportAttachmentEmail({
+                    filename,
+                    blob: doc.output("blob"),
+                    reportLabel: "Sisävesien kaupallisen kalastuksen saalisilmoitus (PDF)",
+                    recipientEmail,
+                  })
+                    .then(() => setAuthInfo(`Sisävesikalastuksen paperinen saalisilmoitus lähetetty osoitteeseen ${recipientEmail}.`))
+                    .catch((error) => setAuthError(String(error?.message || error)))
+                    .finally(() => setReportSendingKey(""));
+                }}
+                disabled={reportSendingKey === "official_catch_pdf" || officialCatchIssues.length > 0}
+              >
+                {reportSendingKey === "official_catch_pdf" ? "Lähetetään..." : "Lähetä PDF Elinvoimakeskukselle"}
+              </button>
+            </div>
           </div>
         </div>
         <div style={{ ...styles.card, ...styles.reportTypeCard, background: "#f0f9ff", borderColor: "#7dd3fc" }}>
@@ -6370,7 +6899,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
           </div>
           <div style={{ marginTop: 10 }}>
             <a href="https://saalisilmoitus.mmm.fi/" target="_blank" rel="noreferrer">
-              Avaa virallinen merialueen saalisilmoitusjärjestelmä
+              Avaa merialueen saalisilmoitusjärjestelmä
             </a>
           </div>
           {coastalCatchIssues.length > 0 ? (
@@ -6792,7 +7321,7 @@ function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity,
                   <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac" }}>{euro(offer.commissionValue)} komissio</span>
                 </div>
                 <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}><strong>Erä:</strong> {formatSpeciesSummaryText(offer.species_summary) || "-"}</div>
-                {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {getOfferSummaryCatchDates(offer.species_summary).join(", ")}</div> : null}
+                {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary))}</div> : null}
                 <div style={styles.muted}><strong>Päivä:</strong> {offer.updated_at || offer.created_at || "-"}</div>
                 <div style={styles.muted}><strong>Komission tila:</strong> {getOwnerCommissionStatusLabel(offer)}</div>
                 {offer.buyer_message ? <div style={styles.muted}><strong>Viesti:</strong> {offer.buyer_message}</div> : null}
@@ -6849,14 +7378,14 @@ function formatInvoicePartyAddress(address, postcode, city) {
 }
 
 function formatInvoiceDeliveryDate(value) {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return String(value || "").trim();
-  return parsed.toLocaleDateString("fi-FI", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
+  return formatFinnishDate(value);
+}
+
+function getInvoiceDeliveryDate(offer) {
+  const markedDeliveryDate = formatInvoiceDeliveryDate(offer?.shipment_date);
+  if (markedDeliveryDate) return markedDeliveryDate;
+  const catchDate = getOfferSummaryCatchDates(offer?.species_summary)[0];
+  return formatInvoiceDeliveryDate(catchDate);
 }
 
 function calculateFinnishReferenceCheckDigit(baseDigits) {
@@ -6919,9 +7448,10 @@ function parseSellerInvoiceLineItems(offer) {
   const fallbackPrice = Number(offer?.counter_price_per_kg || offer?.price_per_kg || 0);
   const mixedOffer = isMixedOffer(offer);
   const acceptedSpeciesPrices = parseAcceptedSpeciesPricesFromMessage(offer?.buyer_message);
+  const acceptedMixedRows = mixedOffer ? getMixedAcceptedPrices(offer) : [];
   const reservedKilos = Number(offer?.reserved_kilos || 0);
 
-  const parsedLines = lines.map((line) => {
+  const parsedLines = lines.map((line, index) => {
     const visibleLine = stripOfferInlineMetaText(line, {
       hideTraceability: true,
       hidePrice: true,
@@ -6939,7 +7469,8 @@ function parseSellerInvoiceLineItems(offer) {
     const explicitCounterPrice = !mixedOffer && offer?.counter_price_per_kg !== "" && offer?.counter_price_per_kg != null
       ? Number(offer.counter_price_per_kg)
       : null;
-    const unitPrice = Number(
+    const mixedPrice = acceptedMixedRows[index]?.price;
+    const unitPrice = mixedOffer ? (mixedPrice == null ? null : Number(mixedPrice)) : Number(
       acceptedPriceRow?.price ??
       explicitCounterPrice ??
       (summaryUnitPrice > 0 ? summaryUnitPrice : null) ??
@@ -6953,7 +7484,7 @@ function parseSellerInvoiceLineItems(offer) {
       quantityDisplay: quantity > 0 ? `${quantity.toLocaleString("fi-FI")} ${unit}` : fallbackQuantity,
       unit: acceptedPriceRow?.unit || unit,
       unitPrice,
-      lineTotal: quantity * unitPrice,
+      lineTotal: unitPrice == null ? null : quantity * unitPrice,
     };
   }).filter((item) => item.description);
 
@@ -6996,8 +7527,8 @@ function buildDeliveryNotePayload(offer, entry, sellerProfile) {
       catchDate: batchItem.catchDate || getOfferSummaryCatchDates(offer?.species_summary)[index] || entry?.date || "",
       catchArea: areaText,
       vesselId: entry?.commercialFishingVesselId || sellerProfile?.commercial_fishing_vessel_id || "",
-      productionMethod: `Tuotantomenetelmä: pyydetty (${entry?.waterType === "sea" ? "meri" : entry?.waterType === "lake" ? "sisävesi" : "kalastusvesi"})`,
-      frozenStatus: "Tuotteen tila: tuore, ei ilmoitettu aiemmin jäädytetyksi",
+      productionMethod: "Tuotantomenetelmä: kalastus",
+      frozenStatus: "Tuotteen tila: tuore",
     };
   });
   return {
@@ -7030,7 +7561,6 @@ function buildDeliveryNotePayload(offer, entry, sellerProfile) {
     products,
     delivery: {
       method: offer?.delivery_method || entry?.deliveryMethod || "",
-      coldTransport: Boolean(offer?.cold_transport ?? entry?.coldTransport),
       earliestDate: offer?.earliest_delivery_date || entry?.earliestDeliveryDate || "",
       storage: "Tuore kala säilytetään ja kuljetetaan lähellä sulavan jään lämpötilaa (0–+2 °C).",
     },
@@ -7069,12 +7599,11 @@ function buildAuctionDeliveryNotePayload(auction, sellerProfile) {
       catchDate: auction?.catch_date || "",
       catchArea: [auction?.area, auction?.municipality, auction?.spot].filter(Boolean).join(" / "),
       vesselId: auction?.commercial_fishing_vessel_id || seller.commercial_fishing_vessel_id || "",
-      productionMethod: "Tuotantomenetelmä: pyydetty",
-      frozenStatus: "Tuotteen tila: tuore, ei ilmoitettu aiemmin jäädytetyksi",
+      productionMethod: "Tuotantomenetelmä: kalastus",
+      frozenStatus: "Tuotteen tila: tuore",
     }],
     delivery: {
       method: auction?.delivery_method || "Nouto",
-      coldTransport: Boolean(auction?.cold_transport),
       earliestDate: auction?.earliest_delivery_date || "",
       storage: "Tuore kala säilytetään ja kuljetetaan lähellä sulavan jään lämpötilaa (0–+2 °C).",
     },
@@ -7168,11 +7697,11 @@ function getSellerInvoicePayload(offer, sellerProfile) {
   const lineItems = parseSellerInvoiceLineItems(offer).map((item) => {
     const lineTotal = Number(item.lineTotal || 0);
     const vatAmount = lineTotal * invoiceDetails.vatRate;
-    const unitPrice = Number(item.unitPrice || 0);
+    const unitPrice = item.unitPrice == null ? null : Number(item.unitPrice);
     return {
       ...item,
       unitPrice,
-      unitGrossPrice: unitPrice + (unitPrice * invoiceDetails.vatRate),
+      unitGrossPrice: unitPrice == null ? null : unitPrice + (unitPrice * invoiceDetails.vatRate),
       lineTotal,
       vatAmount,
       grossTotal: lineTotal + vatAmount,
@@ -7198,7 +7727,7 @@ function getSellerInvoicePayload(offer, sellerProfile) {
     buyerPhone: String(offer?.buyer_phone || "").trim(),
     buyerBillingAddress: formatInvoicePartyAddress(offer?.buyer_billing_address, offer?.buyer_billing_postcode, offer?.buyer_billing_city),
     buyerDeliveryAddress: formatInvoicePartyAddress(offer?.buyer_delivery_address, offer?.buyer_delivery_postcode, offer?.buyer_delivery_city),
-    deliveryDate: formatInvoiceDeliveryDate(offer?.updated_at || offer?.created_at),
+    deliveryDate: getInvoiceDeliveryDate(offer),
     batchId: String(offer?.batch_id || "").trim(),
     catchDates: getOfferSummaryCatchDates(offer?.species_summary),
     areaText: [offer?.area, offer?.spot].map((item) => String(item || "").trim()).filter(Boolean).join(" / "),
@@ -7224,6 +7753,7 @@ function formatInvoiceLineItemsSummary(lineItems, vatRate) {
   return visibleRows.map((item) => {
     const description = String(item.description || "Kalaerä").trim();
     const quantityDisplay = String(item.quantityDisplay || "-").trim();
+    if (item.unitPrice == null) return `${description}: ${quantityDisplay} · Hyväksytty hinta puuttuu`;
     const unitPrice = Number(item.unitPrice || 0);
     const unitGrossPrice = Number(item.unitGrossPrice || (unitPrice * (1 + normalizedVatRate)) || 0);
     return `${description}: ${quantityDisplay} · Hinta ALV 0 % ${euro(unitPrice)} / ${item.unit || "kg"} · Hinta sis. ALV ${(normalizedVatRate * 100).toLocaleString("fi-FI")} % ${euro(unitGrossPrice)} / ${item.unit || "kg"}`;
@@ -7231,10 +7761,12 @@ function formatInvoiceLineItemsSummary(lineItems, vatRate) {
 }
 
 async function buildSellerInvoicePdfDoc(offer, sellerProfile, options = {}) {
+  const priceError = getInvoicePriceError([offer]);
+  if (priceError) throw new Error(priceError);
   const invoice = getSellerInvoicePayload(offer, sellerProfile);
   const documentKind = options.documentKind === "reminder" ? "reminder" : "invoice";
   const isReminder = documentKind === "reminder";
-  const logoDataUrl = await fetchImageDataUrl(getAppLogoUrl()).catch(() => "");
+  const logoDataUrl = await fetchInvoiceHeaderLogoDataUrl().catch(() => "");
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const leftX = 16;
   const rightX = 194;
@@ -7295,8 +7827,8 @@ async function buildSellerInvoicePdfDoc(offer, sellerProfile, options = {}) {
   doc.text(invoice.invoiceNumber, rightX, y + 1, { align: "right" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.2);
-  doc.text(`Laskun päiväys: ${invoice.invoiceDate}`, rightX, y + 8, { align: "right" });
-  doc.text(`Eräpäivä: ${invoice.dueDate}`, rightX, y + 14, { align: "right" });
+  doc.text(`Laskun päiväys: ${formatFinnishDate(invoice.invoiceDate)}`, rightX, y + 8, { align: "right" });
+  doc.text(`Eräpäivä: ${formatFinnishDate(invoice.dueDate)}`, rightX, y + 14, { align: "right" });
 
   y = 58;
   doc.setFont("helvetica", "bold");
@@ -7394,10 +7926,9 @@ async function buildSellerInvoicePdfDoc(offer, sellerProfile, options = {}) {
     `IBAN: ${invoice.sellerIban || "-"}`,
     `BIC: ${invoice.sellerBic || "-"}`,
     `Viitenumero: ${invoice.referenceDisplay}`,
-    `Erätunnus: ${invoice.batchId || "-"}`,
   ];
   if (invoice.acceptedSourceLabel) paymentLines.push(`Laskutusperuste: ${invoice.acceptedSourceLabel}`);
-  if (invoice.catchDates.length > 0) paymentLines.push(`Pyyntipäivämäärä: ${invoice.catchDates.join(", ")}`);
+  if (invoice.catchDates.length > 0) paymentLines.push(`Pyyntipäivämäärä: ${formatFinnishDateList(invoice.catchDates)}`);
   if (invoice.deliveryDate) paymentLines.push(`Toimituspäivä: ${invoice.deliveryDate}`);
   if (invoice.areaText) paymentLines.push(`Kalastamisalue: ${invoice.areaText}`);
   if (invoice.deliveryMethod) paymentLines.push(`Toimitustapa: ${invoice.deliveryMethod}`);
@@ -7582,9 +8113,8 @@ function buildSellerGroupInvoiceLineItems(offers) {
   const rows = [];
   (offers || []).forEach((offer) => {
     const offerLineItems = parseSellerInvoiceLineItems(offer);
-    const batchLabel = String(offer?.batch_id || "").trim();
-    const deliveryDateLabel = formatInvoiceDeliveryDate(offer?.updated_at || offer?.created_at);
-    const detailLine = [batchLabel ? `Erätunnus: ${batchLabel}` : "", deliveryDateLabel ? `Toimituspäivä: ${deliveryDateLabel}` : ""]
+    const deliveryDateLabel = getInvoiceDeliveryDate(offer);
+    const detailLine = [deliveryDateLabel ? `Toimituspäivä: ${deliveryDateLabel}` : "Toimituspäivää ei ole merkitty"]
       .filter(Boolean)
       .join("\n");
     offerLineItems.forEach((item) => {
@@ -7672,10 +8202,12 @@ function getSellerGroupInvoicePayload(offers, sellerProfile) {
 }
 
 async function buildSellerGroupInvoicePdfDoc(offers, sellerProfile, options = {}) {
+  const priceError = getInvoicePriceError(offers);
+  if (priceError) throw new Error(priceError);
   const invoice = getSellerGroupInvoicePayload(offers, sellerProfile);
   const documentKind = options.documentKind === "reminder" ? "reminder" : "invoice";
   const isReminder = documentKind === "reminder";
-  const logoDataUrl = await fetchImageDataUrl(getAppLogoUrl()).catch(() => "");
+  const logoDataUrl = await fetchInvoiceHeaderLogoDataUrl().catch(() => "");
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const leftX = 16;
   const rightX = 194;
@@ -7734,8 +8266,8 @@ async function buildSellerGroupInvoicePdfDoc(offers, sellerProfile, options = {}
     doc.text(`Laskutuskausi: ${invoice.periodLabel}`, leftX, y + 19);
   }
   doc.text(invoice.invoiceNumber, rightX, y + 1, { align: "right" });
-  doc.text(`Laskun päiväys: ${invoice.invoiceDate}`, rightX, y + 8, { align: "right" });
-  doc.text(`Eräpäivä: ${invoice.dueDate}`, rightX, y + 14, { align: "right" });
+  doc.text(`Laskun päiväys: ${formatFinnishDate(invoice.invoiceDate)}`, rightX, y + 8, { align: "right" });
+  doc.text(`Eräpäivä: ${formatFinnishDate(invoice.dueDate)}`, rightX, y + 14, { align: "right" });
 
   y = 58;
   doc.setFont("helvetica", "bold");
@@ -7818,8 +8350,7 @@ async function buildSellerGroupInvoicePdfDoc(offers, sellerProfile, options = {}
     `Viitenumero: ${invoice.referenceDisplay}`,
     invoice.periodLabel ? `Laskutuskausi: ${invoice.periodLabel}` : "",
     `Koottu ${invoice.offerCount} kaupasta`,
-    invoice.batchIds.length > 0 ? `Erätunnukset: ${invoice.batchIds.join(", ")}` : "",
-    invoice.catchDates.length > 0 ? `Pyyntipäivät: ${invoice.catchDates.join(", ")}` : "",
+    invoice.catchDates.length > 0 ? `Pyyntipäivät: ${formatFinnishDateList(invoice.catchDates)}` : "",
   ].filter(Boolean);
 
   const estimateWrappedHeight = (lines, maxWidth) => lines.reduce((total, text) => (
@@ -7982,6 +8513,7 @@ function SellerBillingView({
   onViewGroupInvoicePdf,
   onSendGroupInvoicePdf,
   onUpdateGroupBillingStatus,
+  onSaveShipmentDate,
 }) {
   const hasFisherPremium = isFisherPremiumProfile(profile);
   const sellerDeliveredOffers = (buyerOffers || []).filter((offer) => (
@@ -8114,6 +8646,7 @@ function SellerBillingView({
         ) : (
           groupedInvoices.map((group) => {
             const invoicePayload = getSellerGroupInvoicePayload(group.offers, profile);
+            const priceError = getInvoicePriceError(group.offers);
             const isReminderGroup = group.billingStatus === "invoiced";
             const isPaidGroup = group.billingStatus === "paid";
             const canCreateInvoicePdf = Boolean(accountForm.bankAccountIban.trim()) && Boolean(invoicePayload.buyerBillingEmail);
@@ -8131,13 +8664,13 @@ function SellerBillingView({
 
                 <div style={styles.entryBadges}>
                   <span style={styles.badge}>{group.offers.length} kauppaa</span>
-                  <span style={styles.badge}>{euro(invoicePayload.productTotal)} veroton</span>
+                  {!priceError ? <><span style={styles.badge}>{euro(invoicePayload.productTotal)} veroton</span>
                   <span style={styles.badge}>ALV {(invoicePayload.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoicePayload.vatAmount)}</span>
-                  <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} koontilasku</span>
+                  <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} koontilasku</span></> : null}
                 </div>
+                {priceError ? <div role="alert" style={{ color: "#b91c1c" }}>{priceError}</div> : null}
 
                 <div style={styles.muted}>Laskutussähköposti: {invoicePayload.buyerBillingEmail || "-"}</div>
-                {invoicePayload.batchIds.length > 0 ? <div style={styles.muted}>Erätunnukset: {invoicePayload.batchIds.join(", ")}</div> : null}
 
                 <div style={styles.row}>
                   {isReminderGroup ? (
@@ -8196,6 +8729,7 @@ function SellerBillingView({
         sellerDeliveredOffers.map((offer) => {
           const invoiceDetails = calculateSellerInvoiceDetails(offer);
           const invoicePayload = getSellerInvoicePayload(offer, profile);
+          const priceError = getInvoicePriceError([offer]);
           const canCreateInvoicePdf = Boolean(accountForm.bankAccountIban.trim()) && Boolean(invoicePayload.buyerBillingEmail);
           const isReminderOffer = offer.billing_status === "invoiced";
           const isPaidOffer = offer.billing_status === "paid";
@@ -8213,7 +8747,8 @@ function SellerBillingView({
               <div style={styles.rowBetween}>
                 <div>
                   <strong>{offer.buyer_company_name || offer.buyer_contact_name || offer.buyer_email || "Ostaja"}</strong>
-                  <div style={styles.muted}>Toimitettu: {offer.updated_at || offer.created_at || "-"}</div>
+                  <div style={styles.muted}>Toimituspäivä: {getInvoiceDeliveryDate(offer) || "Ei merkitty"}</div>
+                  <ShipmentDateForm offer={offer} onSave={onSaveShipmentDate} styles={styles} />
                 </div>
                 <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac" }}>
                   {offer.billing_status === "paid" ? "Maksettu" : offer.billing_status === "invoiced" ? "Laskutettu" : "Laskuttamaton"}
@@ -8222,20 +8757,20 @@ function SellerBillingView({
 
               <div style={styles.entryBadges}>
                 <span style={styles.badge}>{invoiceDetails.kilos} kg</span>
-                <span style={styles.badge}>{euro(invoiceDetails.netTotal)} veroton</span>
+                {!priceError ? <><span style={styles.badge}>{euro(invoiceDetails.netTotal)} veroton</span>
                 <span style={styles.badge}>ALV {(invoiceDetails.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoiceDetails.vatAmount)}</span>
-                <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoiceDetails.grandTotal)} lasku</span>
+                <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoiceDetails.grandTotal)} lasku</span></> : null}
               </div>
+              {priceError ? <div role="alert" style={{ color: "#b91c1c" }}>{priceError}</div> : null}
 
               <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
                 <strong>Erä:</strong> {formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate)}
               </div>
               {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? (
                 <div style={styles.muted}>
-                  <strong>Pyyntipäivämäärä:</strong> {getOfferSummaryCatchDates(offer.species_summary).join(", ")}
+                  <strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary))}
                 </div>
               ) : null}
-              {offer.batch_id ? <div style={styles.muted}><strong>Erätunnus:</strong> {offer.batch_id}</div> : null}
               {offer.buyer_contact_name ? <div style={styles.muted}><strong>Yhteyshenkilö:</strong> {offer.buyer_contact_name}</div> : null}
               {offer.buyer_email ? <div style={styles.muted}><strong>Sähköposti:</strong> {offer.buyer_email}</div> : null}
               {offer.buyer_phone ? <div style={styles.muted}><strong>Puhelin:</strong> {offer.buyer_phone}</div> : null}
@@ -8322,13 +8857,41 @@ export default function App() {
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [lastConsumerPickup, setLastConsumerPickup] = useState(() => getStoredConsumerPickupDefaults());
   const [availableRoleOptions, setAvailableRoleOptions] = useState([]);
   const [roleSelectionOpen, setRoleSelectionOpen] = useState(false);
   const [entries, setEntries] = useState([]);
+  const [offlineCatchQueue, setOfflineCatchQueue] = useState([]);
+  const [offlineSyncing, setOfflineSyncing] = useState(false);
+  const offlineSyncingRef = useRef(false);
+  const pendingOfflineEntries = useMemo(
+    () => offlineCatchQueue.map(mapOfflineCatchQueueItemToEntry),
+    [offlineCatchQueue],
+  );
+  const visibleCatchEntries = useMemo(
+    () => [...pendingOfflineEntries, ...entries],
+    [entries, pendingOfflineEntries],
+  );
   const [consumerListings, setConsumerListings] = useState([]);
   const [processedEntries, setProcessedEntries] = useState([]);
   const [offers, setOffers] = useState([]);
-  const [buyerOffers, setBuyerOffers] = useState([]);
+  const [rawBuyerOffers, setBuyerOffers] = useState([]);
+  const [offerClock, setOfferClock] = useState(Date.now);
+  useEffect(() => {
+    const updateClock = () => setOfferClock(Date.now());
+    const now = Date.now();
+    const nextDeadline = Math.min(...rawBuyerOffers
+      .filter((offer) => ["sent", "viewed"].includes(offer.status))
+      .map(getOfferDeadline)
+      .filter((deadline) => deadline !== null && deadline > now));
+    const timer = window.setTimeout(updateClock, Math.min(Math.max(nextDeadline - now, 1), 60_000));
+    window.addEventListener("focus", updateClock);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", updateClock);
+    };
+  }, [rawBuyerOffers, offerClock]);
+  const buyerOffers = useMemo(() => rawBuyerOffers.map((offer) => withOfferExpiry(offer, Math.max(offerClock, Date.now()))), [rawBuyerOffers, offerClock]);
   const [buyerOffersFilter, setBuyerOffersFilter] = useState("new");
   const [billingFilter, setBillingFilter] = useState("unbilled");
   const [buyerOffersSearch, setBuyerOffersSearch] = useState("");
@@ -8380,6 +8943,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    setLastConsumerPickup(getStoredConsumerPickupDefaults(profile));
+  }, [profile?.id, profile?.email]);
+
+  useEffect(() => {
     if (!authInfo) return undefined;
     const timer = window.setTimeout(() => {
       setAuthInfo((current) => (current === authInfo ? "" : current));
@@ -8412,22 +8979,25 @@ export default function App() {
   }, [isBuyerOffersCompatColumnError, stripBuyerOffersCompatFields]);
   const [form, setForm] = useState(() => {
     const defaults = initialCatchDefaults;
+    const defaultInlandGearPreset = normalizeInlandGearPresets(defaults.inlandGearPresets)[0] || null;
+    const defaultGear = defaultInlandGearPreset?.gearName || defaults.gear;
+    const defaultGearProfile = getStoredGearProfile(defaults, defaultGear);
     return {
       date: today(),
       area: getOfficialMarineArea(defaults.area)?.name || defaults.area,
       waterType: defaults.waterType || "",
       municipality: defaults.municipality,
       landingPlace: defaults.landingPlace,
-      gearCount: initialGearDefaults.gearCount,
-      fishingDurationDays: initialGearDefaults.fishingDurationDays,
-      fishingSecondaryValue: initialGearDefaults.fishingSecondaryValue,
-      inlandGearCode: getInlandGearCode(defaults.gear),
-      inlandGearPresetId: "",
+      gearCount: defaultGearProfile.gearCount,
+      fishingDurationDays: defaultGearProfile.fishingDurationDays,
+      fishingSecondaryValue: defaultGearProfile.fishingSecondaryValue,
+      inlandGearCode: defaultInlandGearPreset?.gearCode || getInlandGearCode(defaultGear),
+      inlandGearPresetId: defaultInlandGearPreset?.id || "",
       managementFishing: false,
       effortOnly: false,
-      gearLength: initialGearDefaults.gearLength,
-      gearWidth: initialGearDefaults.gearWidth,
-      otherGearName: initialGearDefaults.otherGearName,
+      gearLength: defaultInlandGearPreset?.gearLength || defaultGearProfile.gearLength,
+      gearWidth: defaultInlandGearPreset?.gearWidth || defaultGearProfile.gearWidth,
+      otherGearName: defaultInlandGearPreset?.otherGearName || defaultGearProfile.otherGearName,
       originCity: "",
       selectedVesselId: "",
       fishingWithoutVessel: false,
@@ -8439,10 +9009,10 @@ export default function App() {
       incidentalBycatchDetails: "",
       lostGearDetails: "",
       spot: "",
-      gear: defaults.gear,
-      netHeight: initialGearDefaults.netHeight,
-      netMeshSize: initialGearDefaults.netMeshSize,
-      fykeHeight: initialGearDefaults.fykeHeight,
+      gear: defaultGear,
+      netHeight: defaultInlandGearPreset?.netHeight || defaultGearProfile.netHeight,
+      netMeshSize: defaultInlandGearPreset?.netMeshSize || defaultGearProfile.netMeshSize,
+      fykeHeight: defaultGearProfile.fykeHeight,
       price_per_kg: "",
       notes: "",
       packaging: "",
@@ -8451,6 +9021,7 @@ export default function App() {
       consumerProductName: "",
       consumerProductNameAutoFilled: false,
       consumerDescription: "",
+      consumerIsThawed: false,
       consumerPickupMunicipality: "",
       consumerPickupLocation: "",
       consumerPickupLocationEdited: false,
@@ -8481,13 +9052,14 @@ export default function App() {
       deliveryArea: initialCatchDefaults.deliveryArea || "",
       deliveryCost: "",
       earliestDeliveryDate: today(),
-      coldTransport: false,
     };
   });
   const [auctionImageFile, setAuctionImageFile] = useState(null);
   const [auctionImagePreviewUrl, setAuctionImagePreviewUrl] = useState("");
   const [consumerImageFile, setConsumerImageFile] = useState(null);
   const [consumerImagePreviewUrl, setConsumerImagePreviewUrl] = useState("");
+  const [fixedPriceOfferImageFile, setFixedPriceOfferImageFile] = useState(null);
+  const [fixedPriceOfferImagePreviewUrl, setFixedPriceOfferImagePreviewUrl] = useState("");
 
   useEffect(() => () => {
     if (auctionImagePreviewUrl) URL.revokeObjectURL(auctionImagePreviewUrl);
@@ -8496,6 +9068,10 @@ export default function App() {
   useEffect(() => () => {
     if (consumerImagePreviewUrl) URL.revokeObjectURL(consumerImagePreviewUrl);
   }, [consumerImagePreviewUrl]);
+
+  useEffect(() => () => {
+    if (fixedPriceOfferImagePreviewUrl) URL.revokeObjectURL(fixedPriceOfferImagePreviewUrl);
+  }, [fixedPriceOfferImagePreviewUrl]);
 
   const handleAuctionImageSelection = async (event) => {
     const selectedFile = event.target.files?.[0] || null;
@@ -8531,10 +9107,31 @@ export default function App() {
       setAuthError(String(imageError?.message || imageError || "Kuluttajamyynnin kuvan käsittely epäonnistui."));
     }
   };
+  const handleFixedPriceOfferImageSelection = async (event) => {
+    const selectedFile = event.target.files?.[0] || null;
+    event.target.value = "";
+    if (!selectedFile) return;
+    if (!ALLOWED_AUCTION_IMAGE_TYPES.includes(selectedFile.type)) {
+      setAuthError("Valitse kiinteähintaiseen tarjoukseen JPG-, PNG- tai WebP-kuva.");
+      return;
+    }
+    try {
+      setAuthError("");
+      const preparedFile = await prepareAuctionImage(selectedFile);
+      setFixedPriceOfferImageFile(preparedFile);
+      setFixedPriceOfferImagePreviewUrl(URL.createObjectURL(preparedFile));
+    } catch (imageError) {
+      setAuthError(String(imageError?.message || imageError || "Tarjouskuvan käsittely epäonnistui."));
+    }
+  };
   const [savedCustomLakeAreas, setSavedCustomLakeAreas] = useState(() => initialCatchDefaults.customLakeAreas || []);
   const [savedCustomSeaAreas, setSavedCustomSeaAreas] = useState(() => initialCatchDefaults.customSeaAreas || []);
   const [catchAreaSelector, setCatchAreaSelector] = useState(() => resolveAreaSelectorValue(initialCatchDefaults.area, initialCatchDefaults.customLakeAreas, initialCatchDefaults.customSeaAreas));
   const [savedLandingPlaces, setSavedLandingPlaces] = useState(() => getStoredCatchFormDefaults().landingPlaces || []);
+  const landingPlaceOptions = useMemo(() => sanitizeLandingPlaceHistory([
+    ...savedLandingPlaces,
+    ...entries.filter((entry) => entry.ownerUserId === profile?.id).map((entry) => entry.landingPlace),
+  ]), [savedLandingPlaces, entries, profile?.id]);
   const [savedGearProfiles, setSavedGearProfiles] = useState(() => initialCatchDefaults.gearProfiles || {});
   const [savedInlandGearPresets, setSavedInlandGearPresets] = useState(() => initialCatchDefaults.inlandGearPresets || []);
   const [savedGearCountOptions, setSavedGearCountOptions] = useState(() => initialGearDefaults.gearCountOptions || []);
@@ -8732,9 +9329,13 @@ export default function App() {
   const [publicBatchData, setPublicBatchData] = useState(null);
   const [publicBatchLoading, setPublicBatchLoading] = useState(Boolean(publicBatchId));
   const [publicBatchError, setPublicBatchError] = useState("");
+  const [publicBatchReloadKey, setPublicBatchReloadKey] = useState(0);
   const [slowBoot, setSlowBoot] = useState(false);
   const [labelPrintEntry, setLabelPrintEntry] = useState(null);
   const [labelPrintPreparing, setLabelPrintPreparing] = useState(false);
+  const [editingCatchEntry, setEditingCatchEntry] = useState(null);
+  const [editingCatchDraft, setEditingCatchDraft] = useState(null);
+  const [catchEditSaving, setCatchEditSaving] = useState(false);
   const [catchSaleEntry, setCatchSaleEntry] = useState(null);
   const [catchSaleDraft, setCatchSaleDraft] = useState(() => createCatchSaleDraft());
   const [catchSaleSaving, setCatchSaleSaving] = useState(false);
@@ -8744,6 +9345,9 @@ export default function App() {
   const [labelPrintPieceCount, setLabelPrintPieceCount] = useState("");
   const [labelPrintWeightKg, setLabelPrintWeightKg] = useState("");
   const [labelPrintProductForm, setLabelPrintProductForm] = useState("");
+  const [labelPrintProductState, setLabelPrintProductState] = useState("fresh");
+  const [labelPrintFreezeDate, setLabelPrintFreezeDate] = useState("");
+  const [labelPrintBestBeforeDate, setLabelPrintBestBeforeDate] = useState("");
   const [labelPrintUseByDate, setLabelPrintUseByDate] = useState("");
   const [labelPrintFormat, setLabelPrintFormat] = useState(CATCH_LABEL_FORMAT_MUNBYN_4X3);
   const [labelPrintWaterType, setLabelPrintWaterType] = useState("");
@@ -8760,7 +9364,9 @@ export default function App() {
 
     catchDefaultsStorageKeyRef.current = nextStorageKey;
     const defaults = getStoredCatchFormDefaults(profile);
-    const gearDefaults = getStoredGearProfile(defaults, defaults.gear);
+    const defaultInlandGearPreset = normalizeInlandGearPresets(defaults.inlandGearPresets)[0] || null;
+    const defaultGear = defaultInlandGearPreset?.gearName || defaults.gear;
+    const gearDefaults = getStoredGearProfile(defaults, defaultGear);
     const profilePickupAddress = getDefaultProfilePickupAddress(profile);
     const storedDeliveryArea = String(defaults.deliveryArea || "").trim();
     const cleanDeliveryArea = storedDeliveryArea && storedDeliveryArea === profilePickupAddress
@@ -8776,15 +9382,15 @@ export default function App() {
       gearCount: gearDefaults.gearCount,
       fishingDurationDays: gearDefaults.fishingDurationDays,
       fishingSecondaryValue: gearDefaults.fishingSecondaryValue,
-      gear: defaults.gear,
-      inlandGearCode: getInlandGearCode(defaults.gear),
-      inlandGearPresetId: "",
-      netHeight: gearDefaults.netHeight,
-      netMeshSize: gearDefaults.netMeshSize,
+      gear: defaultGear,
+      inlandGearCode: defaultInlandGearPreset?.gearCode || getInlandGearCode(defaultGear),
+      inlandGearPresetId: defaultInlandGearPreset?.id || "",
+      netHeight: defaultInlandGearPreset?.netHeight || gearDefaults.netHeight,
+      netMeshSize: defaultInlandGearPreset?.netMeshSize || gearDefaults.netMeshSize,
       fykeHeight: gearDefaults.fykeHeight,
-      gearLength: gearDefaults.gearLength,
-      gearWidth: gearDefaults.gearWidth,
-      otherGearName: gearDefaults.otherGearName,
+      gearLength: defaultInlandGearPreset?.gearLength || gearDefaults.gearLength,
+      gearWidth: defaultInlandGearPreset?.gearWidth || gearDefaults.gearWidth,
+      otherGearName: defaultInlandGearPreset?.otherGearName || gearDefaults.otherGearName,
       deliveryDestinations: defaults.deliveryDestinations || [],
       deliveryArea: cleanDeliveryArea,
     }));
@@ -8869,7 +9475,8 @@ export default function App() {
     return preferredBonus + dataScore;
   }, []);
 
-  const buyerLoginEmail = normalizeEmail(profile?.email);
+  const authenticatedUserEmail = normalizeEmail(session?.user?.email || profile?.email);
+  const buyerLoginEmail = authenticatedUserEmail;
   const buyerContactEmail = normalizeEmail(profile?.contact_email);
 
   const buyerIdentityEmails = useMemo(() => Array.from(new Set([
@@ -8882,16 +9489,20 @@ export default function App() {
     const exactIdCandidates = buyers.filter((buyer) => String(buyer.id || "") === String(profile.buyer_id || ""));
     if (exactIdCandidates.length > 0) return exactIdCandidates;
 
-    const loginEmailCandidates = buyers.filter((buyer) => (
-      buyerLoginEmail &&
-      normalizeEmail(buyer.email) === buyerLoginEmail
-    ));
+    const matchesBuyerEmail = (buyer, email) => (
+      email && (
+        normalizeEmail(buyer.email) === email ||
+        normalizeEmail(buyer.billing_email) === email
+      )
+    );
+
+    // Ostaja voidaan tunnistaa joko tavallisella yhteyssähköpostilla tai
+    // laskutussähköpostilla. Tietojen lataus käyttää molempia, joten myös
+    // Omat tiedot -näkymän pitää käyttää samaa tunnistusta.
+    const loginEmailCandidates = buyers.filter((buyer) => matchesBuyerEmail(buyer, buyerLoginEmail));
     if (loginEmailCandidates.length > 0) return loginEmailCandidates;
 
-    const contactEmailCandidates = buyers.filter((buyer) => (
-      buyerContactEmail &&
-      normalizeEmail(buyer.email) === buyerContactEmail
-    ));
+    const contactEmailCandidates = buyers.filter((buyer) => matchesBuyerEmail(buyer, buyerContactEmail));
     if (contactEmailCandidates.length > 0) return contactEmailCandidates;
     return [];
   }, [buyerContactEmail, buyerLoginEmail, buyers, profile]);
@@ -8904,6 +9515,40 @@ export default function App() {
       getBuyerRecordCompletenessScore(a, profile.buyer_id)
     ))[0] || null;
   }, [buyerCandidateRecords, getBuyerRecordCompletenessScore, profile?.buyer_id]);
+
+  // iOS can finish the profile load before the ordinary buyers query. Load the
+  // signed-in buyer's own record through the authenticated backend as a
+  // fallback, so Omat tiedot never remains blank just because that list is
+  // late or unavailable.
+  useEffect(() => {
+    if (profile?.role !== "buyer" || linkedBuyerRecord || !session?.access_token) return;
+    let cancelled = false;
+
+    const loadOwnBuyerRecord = async () => {
+      const { data, error } = await invokeEdgeFunctionAuthenticated(
+        "ensure-buyer-profile",
+        { action: "load" },
+        session.access_token,
+      );
+      if (cancelled || error || !data?.buyer?.id) return;
+
+      const buyer = {
+        ...data.buyer,
+        email: normalizeEmail(data.buyer.email || authenticatedUserEmail),
+      };
+      setBuyers((current) => (
+        current.some((item) => String(item.id) === String(buyer.id))
+          ? current.map((item) => (String(item.id) === String(buyer.id) ? { ...item, ...buyer } : item))
+          : [...current, buyer]
+      ));
+      setProfile((current) => (
+        current && !current.buyer_id ? { ...current, buyer_id: buyer.id } : current
+      ));
+    };
+
+    void loadOwnBuyerRecord();
+    return () => { cancelled = true; };
+  }, [authenticatedUserEmail, linkedBuyerRecord, profile?.role, session?.access_token]);
 
   const buyerOfferIdentityFilters = useMemo(() => {
     if (!profile || profile.role !== "buyer") return [];
@@ -9178,6 +9823,22 @@ export default function App() {
     if (nextTab) {
       setActiveTab(nextTab);
     }
+    // Ilmoituksen avaaminen ei kulje ostajan normaalin välilehden avauksen
+    // kautta. Siirretään laskuilmoituksesta aina laskunäkymän alkuun, jotta
+    // avoimet laskut ja tuorein lasku näkyvät heti eikä aiempi vieritys jää
+    // voimaan uuden näkymän päälle.
+    if (nextTab === "buyer_billing") {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const invoicesView = document.getElementById("buyer-invoices-view");
+          if (invoicesView) {
+            invoicesView.scrollIntoView({ behavior: "smooth", block: "start" });
+            return;
+          }
+          window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+        });
+      });
+    }
     if (nextTab === "offers" && profile?.role === "buyer") {
       setBuyerOffersSearch("");
       setBuyerOffersFilter("open");
@@ -9220,7 +9881,7 @@ export default function App() {
     const trimmedTitle = String(title || "").trim();
     const trimmedBody = String(body || "").trim();
     if (!trimmedTitle || !trimmedBody) return;
-    if (!String(targetUserId || "").trim() && !String(targetBuyerId || "").trim()) return;
+    if (!String(targetUserId || "").trim() && !String(targetBuyerId || "").trim() && !String(targetBuyerEmail || "").trim()) return;
 
     const { data: sessionData } = await supabase.auth.getSession();
     const accessToken = sessionData?.session?.access_token;
@@ -9303,8 +9964,8 @@ export default function App() {
   const registerPushTokenOwnership = useCallback(async ({
     token,
     buyerId = "",
-    platform = "android",
-    deviceLabel = "android-app",
+    platform = getNativePushPlatform(),
+    deviceLabel = getNativePushDeviceLabel(),
   }) => {
     const trimmedToken = String(token || "").trim();
     if (!trimmedToken) {
@@ -9561,8 +10222,8 @@ export default function App() {
             const restoredRegisterResult = await registerPushTokenOwnership({
               token: normalizedStoredToken,
               buyerId: resolvedBuyerId,
-              platform: "android",
-              deviceLabel: "android-app",
+              platform: getNativePushPlatform(),
+              deviceLabel: getNativePushDeviceLabel(),
             });
 
             if (restoredRegisterResult?.error) {
@@ -9597,8 +10258,8 @@ export default function App() {
             const registerResult = await registerPushTokenOwnership({
               token: token.value,
               buyerId: resolvedBuyerId,
-              platform: "android",
-              deviceLabel: "android-app",
+              platform: getNativePushPlatform(),
+              deviceLabel: getNativePushDeviceLabel(),
             });
 
             if (registerResult?.error) {
@@ -9851,7 +10512,6 @@ export default function App() {
       deliveryArea: matchingEntry?.deliveryArea || offer?.delivery_area || "",
       deliveryCost: matchingEntry?.deliveryCost ?? offer?.delivery_cost ?? "",
       earliestDeliveryDate: matchingEntry?.earliestDeliveryDate || offer?.earliest_delivery_date || "",
-      coldTransport: matchingEntry?.coldTransport ?? Boolean(offer?.cold_transport),
     };
   };
 
@@ -9969,6 +10629,43 @@ export default function App() {
   const currentCalendarYear = Number(today().slice(0, 4));
   const currentInlandGearMeta = getInlandGearMeta(form.inlandGearCode || form.gear);
   const currentInlandTechnicalFields = getInlandGearTechnicalFields(form.inlandGearCode || form.gear);
+  const applyCatchGearSelection = (selectedValue) => {
+    const selectedPresetId = getInlandGearPresetIdFromOption(selectedValue);
+    const selectedPreset = selectedPresetId
+      ? savedInlandGearPresets.find((item) => item.id === selectedPresetId) || null
+      : null;
+    const nextGear = selectedPreset?.gearName || selectedValue;
+    const nextMarineGear = marineGearTypes.find((item) => item.name === nextGear) || null;
+    const normalizedNextGear = normalizeCatchGearValue(nextGear);
+    const nextInlandGear = getInlandGearMeta(nextGear);
+    const nextGearDefaults = getStoredGearProfile({ gearProfiles: savedGearProfiles }, nextGear);
+    const rememberedSpeciesMeshSize = normalizedNextGear === "Verkko"
+      ? findLatestSpeciesNetMeshSize(entries, getSpeciesRowLabel(speciesRows[0]), profile?.id)
+      : "";
+    setForm((prev) => ({
+      ...prev,
+      gear: nextGear,
+      marineGearCode: isMarineCatchForm(prev, catchAreaSelector) ? (nextMarineGear?.code || "") : "",
+      inlandGearCode: isMarineCatchForm(prev, catchAreaSelector) ? "" : (nextInlandGear?.code || ""),
+      inlandGearPresetId: selectedPreset?.id || "",
+      gearCount: nextInlandGear?.fixedCount === 1 ? "1" : (nextGearDefaults.gearCount || ""),
+      fishingDurationDays: nextGearDefaults.fishingDurationDays || "",
+      fishingSecondaryValue: nextGearDefaults.fishingSecondaryValue || "",
+      netHeight: selectedPreset?.netHeight || (nextInlandGear?.technicalFields.includes("height") || normalizedNextGear === "Verkko" ? nextGearDefaults.netHeight || "" : ""),
+      netMeshSize: selectedPreset?.netMeshSize || (normalizedNextGear === "Verkko"
+        ? rememberedSpeciesMeshSize
+        : nextInlandGear?.technicalFields.includes("mesh") ? nextGearDefaults.netMeshSize || "" : ""),
+      gearLength: selectedPreset?.gearLength || (nextInlandGear?.technicalFields.includes("length") ? nextGearDefaults.gearLength || "" : ""),
+      gearWidth: selectedPreset?.gearWidth || (nextInlandGear?.technicalFields.includes("width") ? nextGearDefaults.gearWidth || "" : ""),
+      otherGearName: selectedPreset?.otherGearName || (nextInlandGear?.requiresOtherName ? nextGearDefaults.otherGearName || "" : ""),
+      fykeHeight: normalizedNextGear === "Rysä" ? nextGearDefaults.fykeHeight || "" : "",
+    }));
+    setSavedGearCountOptions(nextGearDefaults.gearCountOptions || []);
+    setSavedFishingDurationOptions(nextGearDefaults.fishingDurationOptions || []);
+    setSavedNetHeightOptions(normalizedNextGear === "Verkko" ? nextGearDefaults.netHeightOptions || [] : []);
+    setSavedNetMeshSizeOptions(normalizedNextGear === "Verkko" ? nextGearDefaults.netMeshSizeOptions || [] : []);
+    setSavedFykeHeightOptions(normalizedNextGear === "Rysä" ? nextGearDefaults.fykeHeightOptions || [] : []);
+  };
   const auctionContainsOnlyCrayfish = speciesRows.length > 0 && speciesRows.every((row) => isCrayfishSpecies(getSpeciesRowLabel(row)));
   const shouldSendOffer = hasFisherPremium && form.saleMode === "fixed" && form.listForSale && (
     form.offerAudience === "selected"
@@ -10130,7 +10827,10 @@ export default function App() {
           ? (allowedDestinations[0] || buyerCity)
           : buyerCity;
         const recipient = {
-          buyer_id: buyer.id,
+          // A stale or manually imported buyer row must never stop a sale.
+          // The email remains a valid delivery target even if a legacy id is
+          // malformed, while push notifications simply fall back to email.
+          buyer_id: isUuidLike(buyer.id) ? buyer.id : null,
           email: buyer.email,
           channel: matchedBuyerType,
           company_name: buyer.company_name,
@@ -10402,6 +11102,10 @@ export default function App() {
     setPublicBatchError("");
   }, []);
 
+  const retryPublicBatchLoad = useCallback(() => {
+    setPublicBatchReloadKey((value) => value + 1);
+  }, []);
+
   useEffect(() => {
     if (!publicBatchId || !isNativeCapacitorApp()) return undefined;
 
@@ -10437,15 +11141,14 @@ export default function App() {
       setPublicBatchError("");
 
       try {
-        const response = await fetch(getPublicBatchInfoUrl(publicBatchId));
-        const result = await response.json().catch(() => ({}));
+        const { data, error } = await fetchPublicBatchInfo(publicBatchId);
 
-        if (!response.ok) {
-          throw new Error(result?.error || `Erän tietoja ei voitu hakea (HTTP ${response.status}).`);
+        if (error) {
+          throw new Error(error.message);
         }
 
         if (!cancelled) {
-          setPublicBatchData(result);
+          setPublicBatchData(data);
         }
       } catch (error) {
         if (!cancelled) {
@@ -10463,7 +11166,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [publicBatchId]);
+  }, [publicBatchId, publicBatchReloadKey]);
 
   useEffect(() => {
     if (!session?.user) {
@@ -10646,6 +11349,68 @@ export default function App() {
 
     ensureProfile();
   }, [session]);
+
+  const syncOfflineCatchQueue = useCallback(async () => {
+    if (!profile?.id || isOfflineNow() || offlineSyncingRef.current) return 0;
+    const queue = await getOfflineCatchQueue(profile.id);
+    if (queue.length === 0) {
+      setOfflineCatchQueue([]);
+      return 0;
+    }
+
+    offlineSyncingRef.current = true;
+    setOfflineSyncing(true);
+    let syncedCount = 0;
+    try {
+      for (const item of queue) {
+        const { error } = await supabase.from("catch_entries").insert(item.payload);
+        // The unique (owner_user_id, client_sync_id) index makes a retry safe
+        // when the connection dropped after the server already accepted it.
+        if (error && error.code !== "23505") break;
+        await removeOfflineCatch(profile.id, item.id);
+        syncedCount += 1;
+      }
+      const remaining = await getOfflineCatchQueue(profile.id);
+      setOfflineCatchQueue(remaining);
+      if (syncedCount > 0) {
+        setRefreshTick((previous) => previous + 1);
+        setAuthInfo(syncedCount === 1
+          ? "1 offline-tilassa tallennettu saalis synkronoitiin."
+          : `${syncedCount} offline-tilassa tallennettua saalista synkronoitiin.`);
+      }
+      return syncedCount;
+    } finally {
+      offlineSyncingRef.current = false;
+      setOfflineSyncing(false);
+    }
+  }, [profile?.id]);
+
+  useEffect(() => {
+    if (!profile?.id) {
+      setOfflineCatchQueue([]);
+      return;
+    }
+    let cancelled = false;
+    void getOfflineCatchQueue(profile.id).then((items) => {
+      if (!cancelled) setOfflineCatchQueue(items);
+    });
+    return () => { cancelled = true; };
+  }, [profile?.id]);
+
+  useEffect(() => {
+    if (!profile?.id) return undefined;
+    const trySync = () => { void syncOfflineCatchQueue(); };
+    trySync();
+    window.addEventListener("online", trySync);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") trySync();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("online", trySync);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [profile?.id, syncOfflineCatchQueue]);
 
   useEffect(() => {
     if (!profile) return;
@@ -10907,7 +11672,6 @@ export default function App() {
             deliveryArea: entry.delivery_area || "",
             deliveryCost: entry.delivery_cost == null ? "" : Number(entry.delivery_cost),
             earliestDeliveryDate: entry.earliest_delivery_date || "",
-            coldTransport: Boolean(entry.cold_transport),
             businessSaleKilos: Number(entry.business_sale_kilos || 0),
             ownerName: entry.owner_name,
             commercialFishingId: entry.commercial_fishing_id || "",
@@ -11010,7 +11774,6 @@ export default function App() {
                 deliveryArea: entry.delivery_area || "",
                 deliveryCost: entry.delivery_cost == null ? "" : Number(entry.delivery_cost),
                 earliestDeliveryDate: entry.earliest_delivery_date || "",
-                coldTransport: Boolean(entry.cold_transport),
                 ownerName: entry.owner_name,
                 commercialFishingId: entry.commercial_fishing_id || "",
                 commercialFishingVesselId: entry.commercial_fishing_vessel_id || "",
@@ -11093,7 +11856,6 @@ export default function App() {
             deliveryArea: entry.delivery_area || "",
             deliveryCost: entry.delivery_cost == null ? "" : Number(entry.delivery_cost),
             earliestDeliveryDate: entry.earliest_delivery_date || "",
-            coldTransport: Boolean(entry.cold_transport),
             ownerName: entry.owner_name,
             commercialFishingId: entry.commercial_fishing_id || "",
             ownerUserId: entry.owner_user_id,
@@ -11301,7 +12063,7 @@ export default function App() {
               delivery_area: offer.delivery_area || "",
               delivery_cost: offer.delivery_cost == null ? "" : Number(offer.delivery_cost),
               earliest_delivery_date: offer.earliest_delivery_date || "",
-              cold_transport: Boolean(offer.cold_transport),
+              cold_transport: false,
               buyer_type: serializeBuyerTypes(buyer?.buyer_type || ""),
               buyer_company_name: buyer?.company_name || "",
               buyer_contact_name: buyer?.contact_name || "",
@@ -11363,7 +12125,7 @@ export default function App() {
     const vesselIds = getCommercialFishingVesselIds(profile);
     const buyerAccountData = profile.role === "buyer" ? linkedBuyerRecord : null;
     const nextForm = {
-      displayName: profile.display_name || "",
+      displayName: profile.display_name || buyerAccountData?.contact_name || "",
       buyerType: serializeBuyerTypes(buyerAccountData?.buyer_type || "ravintola"),
       minKg: getOptionalKgLimit(buyerAccountData?.min_kg) == null ? "" : Number(buyerAccountData.min_kg),
       maxKg: getOptionalKgLimit(buyerAccountData?.max_kg) == null ? "" : Number(buyerAccountData.max_kg),
@@ -11382,11 +12144,11 @@ export default function App() {
       billingAddress: buyerAccountData?.billing_address || profile.billing_address || "",
       billingPostcode: buyerAccountData?.billing_postcode || profile.billing_postcode || "",
       billingCity: buyerAccountData?.billing_city || profile.billing_city || "",
-      billingEmail: buyerAccountData?.billing_email || profile.billing_email || "",
+      billingEmail: buyerAccountData?.billing_email || buyerAccountData?.email || profile.billing_email || authenticatedUserEmail || "",
       einvoiceAddress: profile.einvoice_address || "",
       bankAccountIban: profile.bank_account_iban || "",
       bankBic: profile.bank_bic || "",
-      contactEmail: profile.contact_email || profile.email || "",
+      contactEmail: profile.contact_email || buyerAccountData?.email || authenticatedUserEmail || "",
       accountantEmail: profile.accountant_email || "",
       phone: buyerAccountData?.phone || profile.phone || "",
       waterType: profile.water_type || "",
@@ -11402,7 +12164,7 @@ export default function App() {
     setAccountBillingSameAsDelivery(
       profile.role === "buyer" ? false : billingMatchesAddress(nextForm)
     );
-  }, [profile, linkedBuyerRecord, accountFormDirty]);
+  }, [profile, linkedBuyerRecord, accountFormDirty, authenticatedUserEmail]);
 
   const handleManualRefresh = () => {
     setAuthError("");
@@ -11412,6 +12174,10 @@ export default function App() {
       setAuthInfo((current) => (current === "Päivitetään tietoja..." ? "Tiedot päivitetty." : current));
     }, 700);
   };
+
+  const { pullDistance: pullRefreshDistance, refreshing: pullRefreshing, threshold: pullRefreshThreshold } = usePullToRefresh(handleManualRefresh, {
+    enabled: Boolean(profile) && !helpOpen && !accountPanelOpen && !catchSaleEntry && !savedCatchConsumerSaleEntry && !labelPrintEntry,
+  });
 
   const openAccountDetails = () => {
     setAccountPanelOpen(true);
@@ -11585,6 +12351,36 @@ export default function App() {
     derivedDeliveryArea,
   ]);
 
+  // Tallennetut pyydykset olivat aiemmin vain tämän laitteen localStoragessa.
+  // Muodostetaan ne myös käyttäjän aiemmista saalisriveistä, jotta sovelluksen
+  // päivitys tai laitteen vaihto ei tyhjennä pyydysvalikkoa.
+  useEffect(() => {
+    if (!profile?.id || entries.length === 0) return;
+
+    const historicalPresets = entries
+      .filter((entry) => entry.ownerUserId === profile.id && !isMarineCatchForm(entry, entry.area))
+      .slice()
+      .reverse()
+      .map((entry) => ({
+        inlandGearCode: entry.inlandGearCode,
+        gear: entry.gear,
+        netMeshSize: entry.netMeshSize,
+        netHeight: entry.netHeight,
+        gearLength: entry.gearLength,
+        gearWidth: entry.gearWidth,
+        otherGearName: entry.otherGearName,
+      }));
+
+    if (historicalPresets.length === 0) return;
+    setSavedInlandGearPresets((current) => {
+      const next = historicalPresets.reduce(
+        (presets, preset) => saveInlandGearPreset(presets, preset),
+        current,
+      );
+      return JSON.stringify(next) === JSON.stringify(current) ? current : next;
+    });
+  }, [entries, profile?.id]);
+
   const applyAccountDeliveryToBilling = useCallback(() => {
     setAccountForm((prev) => ({
       ...prev,
@@ -11614,11 +12410,11 @@ export default function App() {
 
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return entries.filter((entry) => {
+    return visibleCatchEntries.filter((entry) => {
       if (!q) return true;
       return [entry.species, entry.area, entry.municipality, entry.spot, entry.gear, entry.notes, entry.ownerName].join(" ").toLowerCase().includes(q);
     });
-  }, [entries, search]);
+  }, [visibleCatchEntries, search]);
 
   const groupedFilteredEntries = useMemo(() => {
     const formatter = new Intl.DateTimeFormat("fi-FI", {
@@ -11892,11 +12688,28 @@ export default function App() {
       if (field === "species") {
         const nextLabel = value === "Muu" ? row.customSpecies : value;
         const crayfish = isCrayfishSpecies(nextLabel);
+        const previousEstimatedKilos = getEstimatedCrayfishKilos(getSpeciesRowLabel(row), row.count);
+        const nextEstimatedKilos = getEstimatedCrayfishKilos(nextLabel, row.count);
+        const shouldUseEstimatedKilos = crayfish
+          && nextEstimatedKilos != null
+          && (row.kilos === "" || Number(row.kilos) === previousEstimatedKilos);
         return {
           ...row,
           species: value,
-          kilos: crayfish ? "" : row.kilos,
+          kilos: crayfish ? (shouldUseEstimatedKilos ? String(nextEstimatedKilos) : row.kilos) : row.kilos,
           customSpecies: value === "Muu" ? row.customSpecies : "",
+        };
+      }
+      if (field === "count") {
+        const speciesLabel = getSpeciesRowLabel(row);
+        const previousEstimatedKilos = getEstimatedCrayfishKilos(speciesLabel, row.count);
+        const nextEstimatedKilos = getEstimatedCrayfishKilos(speciesLabel, value);
+        const shouldUseEstimatedKilos = nextEstimatedKilos != null
+          && (row.kilos === "" || Number(row.kilos) === previousEstimatedKilos);
+        return {
+          ...row,
+          count: value,
+          kilos: shouldUseEstimatedKilos ? String(nextEstimatedKilos) : row.kilos,
         };
       }
       if (field === "price_per_kg") {
@@ -11933,8 +12746,13 @@ export default function App() {
       const email = normalizeEmail(authForm.email);
       const password = authForm.password;
       const signInPromise = supabase.auth.signInWithPassword({ email, password });
+      // Natiivisovelluksen ensimmäinen HTTPS-yhteys voi kestää yli 10 sekuntia
+      // (DNS, radioverkon herääminen tai Supabase-istunnon alustus), vaikka
+      // laitteessa olisi toimiva 4G/5G-yhteys. Aiempi raja aiheutti vääriä
+      // kirjautumisvirheitä erityisesti Androidilla.
+      const signInTimeoutMs = isNativeCapacitorApp() ? 30000 : 15000;
       const timeoutPromise = new Promise((_, reject) => {
-        window.setTimeout(() => reject(new Error("SIGN_IN_TIMEOUT")), isNativeCapacitorApp() ? 10000 : 12000);
+        window.setTimeout(() => reject(new Error("SIGN_IN_TIMEOUT")), signInTimeoutMs);
       });
       const { error } = await Promise.race([signInPromise, timeoutPromise]);
       if (error) {
@@ -11952,7 +12770,7 @@ export default function App() {
     } catch (error) {
       const message = String(error?.message || error || "");
       if (message.includes("SIGN_IN_TIMEOUT")) {
-        setAuthError("Kirjautuminen Androidissa kesti liian kauan. Tarkista verkkoyhteys ja kokeile uudelleen.");
+        setAuthError("Kirjautuminen kesti tavallista pidempään. Tarkista verkkoyhteys ja kokeile uudelleen.");
       } else {
         setAuthError(message || "Kirjautuminen epäonnistui.");
       }
@@ -13145,7 +13963,7 @@ export default function App() {
     };
   };
 
-  const sendCatchOfferEmail = async ({ formState, rows, profileState }) => {
+  const sendCatchOfferEmail = async ({ formState, rows, profileState, imageUrl = "" }) => {
     const recipientAnalysis = analyzeOfferRecipients(formState, rows);
     const recipients = recipientAnalysis.matching.map((recipient) => ({
       ...recipient,
@@ -13169,6 +13987,9 @@ export default function App() {
       formState.deliveryDestinations,
       getDefaultProfilePickupAddress(profileState),
     );
+    const selectedDeliveryDestinations = Array.isArray(formState.deliveryDestinations)
+      ? formState.deliveryDestinations.filter(Boolean)
+      : [];
 
     const logisticsLines = [
       `Lähtöpaikka: ${formState.originCity || formState.municipality || "-"}`,
@@ -13179,11 +14000,13 @@ export default function App() {
       selectedOriginPoint?.latest_dropoff_time ? `Viimeinen jättöaika: ${selectedOriginPoint.latest_dropoff_time}` : "",
       formState.estimatedPickupTime ? `Arvioitu noutoaika: ${formState.estimatedPickupTime}` : "",
       formState.pickupSurcharge !== "" ? `Noutolisä: ${formState.pickupSurcharge} €` : "",
-      Array.isArray(formState.deliveryDestinations) && formState.deliveryDestinations.length > 0 ? `Toimituskohteet: ${formState.deliveryDestinations.join(", ")}` : "",
-      `Toimitusalue: ${resolvedDeliveryArea || "-"}`,
+      // Toimitusalue muodostuu toimituskaupungeista. Näytetään sähköpostissa
+      // kaupungit vain kerran, ettei sama luettelo toistu kahdella otsikolla.
+      selectedDeliveryDestinations.length > 0
+        ? `Toimituskohteet: ${selectedDeliveryDestinations.join(", ")}`
+        : `Toimitusalue: ${resolvedDeliveryArea || "-"}`,
       `Toimituskustannus: ${formState.deliveryCost !== "" ? `${formState.deliveryCost} €` : "-"}`,
       `Aikaisin toimitus: ${formState.earliestDeliveryDate || "-"}`,
-      `Kylmäkuljetus: ${formState.coldTransport ? "Kyllä" : "Ei"}`,
       `Kaupallisen kalastajan tunnus: ${profileState?.commercial_fishing_id || "-"}`,
       `Paikkakunta: ${formState.municipality || "-"}`,
     ];
@@ -13223,9 +14046,9 @@ export default function App() {
       deliveryArea: resolvedDeliveryArea,
       deliveryCost: parseLocaleNumber(formState.deliveryCost),
       earliestDeliveryDate: formState.earliestDeliveryDate || "",
-      coldTransport: Boolean(formState.coldTransport),
       notes: [formState.notes || "", "", "Erän lajit:", summaryLines, "", "Toimitus:", ...logisticsLines].join(String.fromCharCode(10)).trim(),
       offerUrlBase,
+      imageUrl: String(imageUrl || "").trim(),
     };
 
     const { data: sessionData } = await supabase.auth.getSession();
@@ -13258,8 +14081,9 @@ export default function App() {
           delivery_area: resolvedDeliveryArea || null,
           delivery_cost: entry.deliveryCost == null || entry.deliveryCost === "" ? null : Number(entry.deliveryCost),
           earliest_delivery_date: entry.earliestDeliveryDate || null,
-          cold_transport: Boolean(entry.coldTransport),
+          cold_transport: false,
           notes: entry.notes || null,
+          image_url: entry.imageUrl || null,
         },
         pushNotification: {
           title: "Uusi kalatarjous",
@@ -13279,11 +14103,12 @@ export default function App() {
     }
 
     const recipientResults = await runWithConcurrency(recipients, OFFER_SEND_CONCURRENCY, async (recipient) => {
+      const validBuyerId = isUuidLike(recipient.buyer_id) ? recipient.buyer_id : null;
       const insertedOffer = await supabase
         .from("buyer_offers")
         .insert({
           batch_id: rows[0]?.batch_id || null,
-          buyer_id: recipient.buyer_id || null,
+          buyer_id: validBuyerId,
           buyer_email: recipient.email,
           seller_user_id: profileState?.id || null,
           seller_name: profileState?.display_name || profileState?.email || null,
@@ -13307,8 +14132,9 @@ export default function App() {
           delivery_area: entry.deliveryArea || null,
           delivery_cost: entry.deliveryCost == null || entry.deliveryCost === "" ? null : Number(entry.deliveryCost),
           earliest_delivery_date: entry.earliestDeliveryDate || null,
-          cold_transport: Boolean(entry.coldTransport),
+          cold_transport: false,
           notes: entry.notes || null,
+          image_url: entry.imageUrl || null,
           status: "sent",
           billing_status: "unbilled",
           owner_commission_status: "unbilled",
@@ -13368,10 +14194,10 @@ export default function App() {
 
         let pushResult = null;
         let pushErrorMessage = "";
-        if (recipient.buyer_id) {
+        if (validBuyerId) {
           try {
             pushResult = await sendPushEvent({
-              targetBuyerId: recipient.buyer_id || "",
+              targetBuyerId: validBuyerId,
               targetBuyerEmail: recipient.email || "",
               title: "Uusi kalatarjous",
               body: `Sinulle on lähetetty uusi tarjous: ${buildPushEventHeadline({
@@ -13391,13 +14217,13 @@ export default function App() {
 
         const pushSkipped = Boolean(pushResult?.data?.skipped);
         const pushSkipReason = String(pushResult?.data?.reason || "").trim();
-        const pushDelivered = Boolean(recipient.buyer_id) && !pushSkipped && !pushErrorMessage;
+        const pushDelivered = Boolean(validBuyerId) && !pushSkipped && !pushErrorMessage;
 
         if (emailSucceeded || pushDelivered) {
           return {
             kind: "sent",
             payload: {
-            buyer_id: recipient.buyer_id,
+            buyer_id: validBuyerId,
             company_name: recipient.company_name,
             contact_name: recipient.contact_name,
             email: recipient.email,
@@ -13476,14 +14302,18 @@ export default function App() {
       formState.deliveryDestinations,
       getDefaultProfilePickupAddress(profileState),
     );
+    const selectedDeliveryDestinations = Array.isArray(formState.deliveryDestinations)
+      ? formState.deliveryDestinations.filter(Boolean)
+      : [];
 
     const logisticsLines = [
       `Hinta: ${formState.price_per_kg !== "" && formState.price_per_kg != null ? `${formState.price_per_kg} € / kg` : "-"}`,
       `Toimitustapa: ${formState.deliveryMethod || "-"}`,
-      `Toimitusalue: ${resolvedDeliveryArea || "-"}`,
+      selectedDeliveryDestinations.length > 0
+        ? `Toimituskohteet: ${selectedDeliveryDestinations.join(", ")}`
+        : `Toimitusalue: ${resolvedDeliveryArea || "-"}`,
       `Toimituskustannus: ${formState.deliveryCost !== "" ? `${formState.deliveryCost} €` : "-"}`,
       `Aikaisin toimitus: ${formState.earliestDeliveryDate || "-"}`,
-      `Kylmäkuljetus: ${formState.coldTransport ? "Kyllä" : "Ei"}`,
       `Kaupallisen kalastajan tunnus: ${profileState?.commercial_fishing_id || "-"}`,
       `Paikkakunta: ${formState.municipality || "-"}`,
     ];
@@ -13504,7 +14334,6 @@ export default function App() {
       deliveryArea: resolvedDeliveryArea,
       deliveryCost: parseLocaleNumber(formState.deliveryCost),
       earliestDeliveryDate: formState.earliestDeliveryDate || "",
-      coldTransport: Boolean(formState.coldTransport),
       notes: [formState.notes || "", "", "Erän lajit:", summaryLines, "", "Toimitus:", ...logisticsLines].join(String.fromCharCode(10)).trim(),
       offerUrlBase,
     };
@@ -13549,7 +14378,7 @@ export default function App() {
           delivery_area: resolvedDeliveryArea || null,
           delivery_cost: formState.deliveryCost === "" ? null : Number(formState.deliveryCost),
           earliest_delivery_date: formState.earliestDeliveryDate || null,
-          cold_transport: Boolean(formState.coldTransport),
+          cold_transport: false,
           notes,
         },
         pushNotification: {
@@ -13738,7 +14567,7 @@ export default function App() {
         delivery_area: offer.delivery_area || "",
         delivery_cost: offer.delivery_cost == null ? "" : Number(offer.delivery_cost),
         earliest_delivery_date: offer.earliest_delivery_date || "",
-        cold_transport: Boolean(offer.cold_transport),
+        cold_transport: false,
         buyer_type: buyer?.buyer_type || "",
         buyer_company_name: buyer?.company_name || "",
         buyer_contact_name: buyer?.contact_name || "",
@@ -13900,6 +14729,8 @@ export default function App() {
   };
 
   const handleOpenSellerInvoicePdf = async (offer) => {
+    const priceError = getInvoicePriceError([offer]);
+    if (priceError) { setAuthError(priceError); return; }
     if (!profile?.bank_account_iban) {
       setAuthError("Lisää IBAN pankkitietoihin ennen lasku-PDF:n muodostamista.");
       return;
@@ -13947,6 +14778,8 @@ export default function App() {
   };
 
   const handleViewSellerInvoicePdf = async (offer) => {
+    const priceError = getInvoicePriceError([offer]);
+    if (priceError) { setAuthError(priceError); return; }
     if (!profile?.bank_account_iban) {
       setAuthError("Lisää IBAN pankkitietoihin ennen lasku-PDF:n avaamista.");
       return;
@@ -14068,6 +14901,7 @@ export default function App() {
     pdfBase64,
     accessToken,
     emailMode = "buyer",
+    offerIds,
   }) => invokeEdgeFunctionAuthenticated("send-seller-invoice-email", {
     invoiceEmail: recipientEmail,
     recipientName,
@@ -14081,9 +14915,10 @@ export default function App() {
     fileName,
     pdfBase64,
     emailMode,
+    offerIds,
   }, accessToken);
 
-  const sendSellerInvoiceCopies = async (attachment, accessToken) => {
+  const sendSellerInvoiceCopies = async (attachment, accessToken, offerIds) => {
     const { recipients, skipped } = buildInvoiceCopyRecipientTargets({
       buyerEmail: attachment.invoice.buyerBillingEmail,
       selfEmail: accountForm.contactEmail || profile?.contact_email || profile?.email || "",
@@ -14110,6 +14945,7 @@ export default function App() {
         pdfBase64: attachment.pdfBase64,
         accessToken,
         emailMode: "copy",
+        offerIds,
       });
       if (error) {
         if (isMissingRefreshTokenError(error)) {
@@ -14133,6 +14969,8 @@ export default function App() {
   };
 
   const handleSendSellerInvoicePdf = async (offer) => {
+    const priceError = getInvoicePriceError([offer]);
+    if (priceError) { setAuthError(priceError); return; }
     if (!profile?.bank_account_iban) {
       setAuthError("Lisää IBAN pankkitietoihin ennen laskun lähettämistä.");
       return;
@@ -14165,6 +15003,7 @@ export default function App() {
       pdfBase64: attachment.pdfBase64,
       accessToken,
       emailMode: "buyer",
+      offerIds: [offer.id],
     });
 
     if (error) {
@@ -14176,7 +15015,7 @@ export default function App() {
       return;
     }
 
-    const copyResult = await sendSellerInvoiceCopies(attachment, accessToken);
+    const copyResult = await sendSellerInvoiceCopies(attachment, accessToken, [offer.id]);
     if (copyResult.authInvalidated) return;
 
     if (documentKind === "invoice") {
@@ -14207,6 +15046,8 @@ export default function App() {
   };
 
   const handleOpenSellerGroupInvoicePdf = async (offers) => {
+    const priceError = getInvoicePriceError(offers);
+    if (priceError) { setAuthError(priceError); return; }
     if (!profile?.bank_account_iban) {
       setAuthError("Lisää IBAN pankkitietoihin ennen koontilasku-PDF:n muodostamista.");
       return;
@@ -14217,6 +15058,8 @@ export default function App() {
   };
 
   const handleViewSellerGroupInvoicePdf = async (offers) => {
+    const priceError = getInvoicePriceError(offers);
+    if (priceError) { setAuthError(priceError); return; }
     if (!profile?.bank_account_iban) {
       setAuthError("Lisää IBAN pankkitietoihin ennen koontilasku-PDF:n avaamista.");
       return;
@@ -14226,6 +15069,8 @@ export default function App() {
   };
 
   const handleSendSellerGroupInvoicePdf = async (offers) => {
+    const priceError = getInvoicePriceError(offers);
+    if (priceError) { setAuthError(priceError); return; }
     if (!profile?.bank_account_iban) {
       setAuthError("Lisää IBAN pankkitietoihin ennen koontilaskun lähettämistä.");
       return;
@@ -14258,6 +15103,7 @@ export default function App() {
       pdfBase64: attachment.pdfBase64,
       accessToken,
       emailMode: "buyer",
+      offerIds: offers.map((offer) => offer.id),
     });
 
     if (error) {
@@ -14269,7 +15115,7 @@ export default function App() {
       return;
     }
 
-    const copyResult = await sendSellerInvoiceCopies(attachment, accessToken);
+    const copyResult = await sendSellerInvoiceCopies(attachment, accessToken, offers.map((offer) => offer.id));
     if (copyResult.authInvalidated) return;
 
     if (documentKind === "invoice") {
@@ -14299,6 +15145,33 @@ export default function App() {
     setAuthInfo(`Koontimaksumuistutus ${attachment.invoice.invoiceNumber} lähetetty asiakkaalle PDF-liitteenä.${copyResult.statusText}`);
   };
 
+  const handleSaveShipmentDate = async (offer, shipmentDate) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(shipmentDate)) {
+      setAuthError("Valitse kelvollinen lähetyspäivä.");
+      return;
+    }
+    const { data, error } = await supabase.from("buyer_offers").update({ shipment_date: shipmentDate }).eq("id", offer.id).select("id").maybeSingle();
+    if (error || !data) {
+      setAuthError(`Lähetyspäivän tallennus epäonnistui: ${error?.message || "Kauppaa ei löytynyt tai sinulla ei ole muokkausoikeutta."}`);
+      return;
+    }
+    setAuthError("");
+    await refreshBuyerOffers();
+    if (!offer?.shipment_date) {
+      await sendPushEvent({
+        targetBuyerId: offer?.buyer_id || "",
+        targetBuyerEmail: offer?.buyer_email || "",
+        title: "Kalaerä on ilmoitettu lähetetyksi",
+        body: `${offer?.seller_name || "Myyjä"} ilmoitti kaupan ${buildPushEventHeadline(offer)} lähetetyksi ${formatOfferDate(shipmentDate)}.`,
+        eventType: "shipment_marked",
+        route: "offers",
+        offerId: offer?.id,
+        batchId: offer?.batch_id,
+      });
+    }
+    setAuthInfo("Kalaerä on ilmoitettu lähetetyksi.");
+  };
+
   const updateFulfillmentStatusFallback = async (offer, fulfillmentStatus) => {
     const { error } = await supabase
       .from("buyer_offers")
@@ -14316,6 +15189,11 @@ export default function App() {
   };
 
   const runBuyerOfferMutation = async ({ action, offer, payload, fallbackPatch, skipRefresh = false, applyLocalOfferUpdate = null }) => {
+    if (["viewed", "counter", "reserve"].includes(action) && isOfferExpired(offer)) {
+      setOfferClock(Date.now());
+      setAuthError("Tarjous on vanhentunut (voimassa 48 tuntia). Pyydä kalastajalta uusi tarjous.");
+      return false;
+    }
     let result = null;
 
     setAuthError("");
@@ -14448,53 +15326,18 @@ export default function App() {
     });
   };
 
-  const sendBuyerResponseEmail = async (offer, actionLabel) => {
-    let sellerEmail = null;
-
-    if (offer?.seller_user_id) {
-      const { data: sellerProfile } = await supabase
-        .from("profiles")
-        .select("email")
-        .eq("id", offer.seller_user_id)
-        .maybeSingle();
-      sellerEmail = sellerProfile?.email || null;
-    }
-
-    if (!sellerEmail) return;
-
+  const sendBuyerResponseEmail = async (offer) => {
+    if (!offer?.id) return;
     const { data: sessionData } = await supabase.auth.getSession();
     const accessToken = sessionData?.session?.access_token;
-    const revealIdentity = offer?.status === "accepted";
-    const buyerLabel = revealIdentity
-      ? (offer?.buyer_company_name || offer?.buyer_email || "Ostaja")
-      : (offer?.buyer_type === "ravintola"
-        ? "Anonyymi ravintola"
-        : offer?.buyer_type === "tukku"
-        ? "Anonyymi tukku"
-        : offer?.buyer_type === "kauppa"
-        ? "Anonyymi kauppa"
-        : "Anonyymi ostaja");
-
-    await supabase.functions.invoke("send-buyer-response-email", {
-      body: {
-        sellerEmail,
-        offerLink: `${getPublicAppBaseUrl()}?offer=${offer.id}`,
-        offer: {
-          buyerLabel,
-          buyerEmail: revealIdentity ? offer?.buyer_email : null,
-          buyerPhone: revealIdentity ? offer?.buyer_phone : null,
-          species_summary: offer?.species_summary,
-          total_kilos: offer?.total_kilos,
-          area: offer?.area,
-          spot: offer?.spot,
-          counter_price_per_kg: offer?.counter_price_per_kg,
-          reserved_kilos: offer?.reserved_kilos,
-          buyer_message: offer?.buyer_message,
-          status: offer?.status,
-          actionLabel,
-        },
-      },
-    }).catch(() => null);
+    const { error } = await invokeEdgeFunctionAuthenticated(
+      "send-buyer-response-email",
+      { offerId: offer.id },
+      accessToken,
+    );
+    if (error) {
+      console.warn("Kalastajan sähköposti-ilmoituksen lähetys epäonnistui", error);
+    }
   };
 
   const sendBuyerAcceptedEmail = async (offer) => {
@@ -14519,8 +15362,11 @@ export default function App() {
     const acceptedKilos = Number(offer?.reserved_kilos || offer?.total_kilos || 0);
     const batchId = offer?.batch_id || "";
 
-    const { error } = await supabase.functions.invoke("send-buyer-accepted-email", {
-      body: {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const { error } = await invokeEdgeFunctionAuthenticated(
+      "send-buyer-accepted-email",
+      {
+        offerId: offer.id,
         buyerEmail,
         offerLink: `${getPublicAppBaseUrl()}?offer=${offer.id}`,
         offer: {
@@ -14537,7 +15383,7 @@ export default function App() {
           delivery_area: sellerInfo.deliveryArea,
           delivery_cost: sellerInfo.deliveryCost,
           earliest_delivery_date: sellerInfo.earliestDeliveryDate,
-          cold_transport: sellerInfo.coldTransport,
+          cold_transport: false,
           public_location: sellerInfo.publicLocation,
           counter_price_per_kg: offer?.counter_price_per_kg,
           reserved_kilos: offer?.reserved_kilos,
@@ -14555,7 +15401,8 @@ export default function App() {
           status: "accepted",
         },
       },
-    });
+      sessionData?.session?.access_token,
+    );
 
     if (error) {
       throw new Error(error.message || "Hyväksyntäsähköpostin lähetys epäonnistui.");
@@ -14626,7 +15473,7 @@ export default function App() {
     });
     if (ok) {
       const updatedOffer = { ...offer, ...counterPatch };
-      await sendBuyerResponseEmail(updatedOffer, "Ostaja teki vastatarjouksen");
+      await sendBuyerResponseEmail(updatedOffer);
       await sendPushEvent({
         targetUserId: offer?.seller_user_id || "",
         title: "Uusi vastatarjous",
@@ -14693,7 +15540,7 @@ export default function App() {
     });
     if (ok) {
       const updatedOffer = { ...offer, ...reservePatch };
-      await sendBuyerResponseEmail(updatedOffer, "Ostaja varasi erän");
+      await sendBuyerResponseEmail(updatedOffer);
       await sendPushEvent({
         targetUserId: offer?.seller_user_id || "",
         title: "Erä varattu",
@@ -14900,6 +15747,115 @@ export default function App() {
     setCatchSaleDraft({ ...createCatchSaleDraft(entry), saleKilos: String(availableKilos), availableKilos });
   };
 
+  const openCatchEntryEdit = (entry) => {
+    if (!entry) return;
+    if (isEntryOfferedForSale(entry) || getEntryConsumerListings(entry).length > 0) {
+      setAuthError("Myynnissä olevaa kalaerää ei voi muokata. Poista erä ensin myynnistä, jotta ostajille annetut tiedot eivät muutu kesken kaupan.");
+      return;
+    }
+    setAuthError("");
+    setAuthInfo("");
+    setEditingCatchEntry(entry);
+    setEditingCatchDraft({
+      date: entry.date || today(),
+      area: entry.area || "",
+      municipality: entry.municipality || "",
+      landingPlace: entry.landingPlace || "",
+      spot: entry.spot || "",
+      gear: entry.gear || "",
+      inlandGearCode: entry.inlandGearCode || entry.inland_gear_code || getInlandGearCode(entry.gear),
+      netHeight: entry.netHeight || "",
+      netMeshSize: entry.netMeshSize || "",
+      gearLength: entry.gearLength || "",
+      gearWidth: entry.gearWidth || "",
+      otherGearName: entry.otherGearName || "",
+      kilos: String(entry.kilos ?? ""),
+      count: String(entry.count ?? ""),
+      gearCount: entry.gearCount || "",
+      fishingDurationDays: entry.fishingDurationDays || "",
+      fishingSecondaryValue: entry.fishingSecondaryValue || "",
+      notes: stripGeneratedCatchDetailsFromNotes(entry.notes),
+    });
+  };
+
+  const saveCatchEntryEdit = async () => {
+    if (!editingCatchEntry || !editingCatchDraft || catchEditSaving) return;
+    const kilos = parseLocaleNumber(editingCatchDraft.kilos);
+    const count = Number(editingCatchDraft.count || 0);
+    if (kilos == null || kilos < 0 || !Number.isFinite(count) || count < 0) {
+      setAuthError("Täytä paino ja kappalemäärä nollana tai positiivisena lukuna.");
+      return;
+    }
+    if (!(kilos > 0) && !(count > 0)) {
+      setAuthError("Kalaerällä täytyy olla paino tai kappalemäärä.");
+      return;
+    }
+    if (!String(editingCatchDraft.landingPlace || "").trim()) {
+      setAuthError("Täytä purkamispaikka.");
+      return;
+    }
+
+    const isInlandEntry = String(editingCatchEntry.waterType || "") !== WATER_TYPE_SEA;
+    const inlandGear = getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear);
+    const normalizedDraft = {
+      ...editingCatchDraft,
+      gear: inlandGear?.name || String(editingCatchDraft.gear || "").trim(),
+      inlandGearCode: inlandGear?.code || String(editingCatchDraft.inlandGearCode || "").trim(),
+      gearCount: inlandGear?.fixedCount === 1 ? "1" : editingCatchDraft.gearCount,
+    };
+    if (isInlandEntry) {
+      const missing = validateOfficialCatchEntries([{
+        ...editingCatchEntry,
+        ...normalizedDraft,
+        kilos,
+        count,
+      }]);
+      if (missing.length > 0) {
+        setAuthError(`Täydennä saalisilmoitukseen tarvittavat tiedot: ${missing[0].replace(/^[^:]+:\s*/, "")}.`);
+        return;
+      }
+    }
+
+    const notes = appendCatchDetailsToNotes(normalizedDraft.notes, normalizedDraft);
+    const updatePayload = {
+      date: normalizedDraft.date,
+      area: String(normalizedDraft.area || "").trim(),
+      municipality: String(normalizedDraft.municipality || "").trim() || null,
+      spot: String(normalizedDraft.spot || "").trim() || null,
+      gear: String(normalizedDraft.gear || "").trim() || null,
+      kilos,
+      count: Math.floor(count),
+      inland_gear_code: isInlandEntry ? (normalizedDraft.inlandGearCode || null) : null,
+      gear_count: String(normalizedDraft.gearCount || "").trim() || null,
+      fishing_effort: String(normalizedDraft.fishingDurationDays || "").trim() || null,
+      fishing_secondary_value: String(normalizedDraft.fishingSecondaryValue || "").trim() || null,
+      gear_mesh_size: String(normalizedDraft.netMeshSize || "").trim() || null,
+      gear_height: String(normalizedDraft.netHeight || "").trim() || null,
+      gear_length: isInlandEntry ? (String(normalizedDraft.gearLength || "").trim() || null) : null,
+      gear_width: isInlandEntry ? (String(normalizedDraft.gearWidth || "").trim() || null) : null,
+      other_gear_name: isInlandEntry ? (String(normalizedDraft.otherGearName || "").trim() || null) : null,
+      notes,
+    };
+
+    setCatchEditSaving(true);
+    try {
+      const { error } = await supabase
+        .from("catch_entries")
+        .update(updatePayload)
+        .eq("id", editingCatchEntry.id)
+        .eq("owner_user_id", profile.id);
+      if (error) throw error;
+      setEditingCatchEntry(null);
+      setEditingCatchDraft(null);
+      setAuthInfo("Kalaerän tiedot päivitettiin.");
+      setRefreshTick((previous) => previous + 1);
+    } catch (error) {
+      setAuthError(`Kalaerän muokkaus epäonnistui: ${String(error?.message || error)}`);
+    } finally {
+      setCatchEditSaving(false);
+    }
+  };
+
   const openSavedCatchConsumerSaleDialog = (entry) => {
     if (!entry) return;
     if (isEntryOfferedForSale(entry)) {
@@ -14926,6 +15882,8 @@ export default function App() {
     if (catchSaleSaving) return;
     setCatchSaleEntry(null);
     setCatchSaleDraft(createCatchSaleDraft());
+    setFixedPriceOfferImageFile(null);
+    setFixedPriceOfferImagePreviewUrl("");
   };
 
   const handlePutSavedCatchOnSale = async () => {
@@ -14986,7 +15944,7 @@ export default function App() {
       delivery_area: resolvedSaleArea,
       delivery_cost: parseLocaleNumber(catchSaleDraft.deliveryCost),
       earliest_delivery_date: catchSaleDraft.earliestDeliveryDate || null,
-      cold_transport: Boolean(catchSaleDraft.coldTransport),
+      cold_transport: false,
       business_sale_kilos: saleKilos,
     };
     const offerFormState = {
@@ -15014,7 +15972,6 @@ export default function App() {
       deliveryArea: resolvedSaleArea,
       deliveryCost: catchSaleDraft.deliveryCost,
       earliestDeliveryDate: catchSaleDraft.earliestDeliveryDate,
-      coldTransport: Boolean(catchSaleDraft.coldTransport),
     };
     const offerRows = [{
       species: catchSaleEntry.species,
@@ -15030,7 +15987,21 @@ export default function App() {
       const { error: updateError } = await supabase.from("catch_entries").update(updatePayload).eq("id", catchSaleEntry.id);
       if (updateError) throw updateError;
       entryUpdated = true;
-      const emailResult = await sendCatchOfferEmail({ formState: offerFormState, rows: offerRows, profileState: profile });
+      let imageUrl = "";
+      if (fixedPriceOfferImageFile) {
+        const extension = fixedPriceOfferImageFile.type === "image/png" ? "png" : fixedPriceOfferImageFile.type === "image/webp" ? "webp" : "jpg";
+        const imagePath = `${profile.id}/${crypto.randomUUID()}.${extension}`;
+        const { error: imageUploadError } = await supabase.storage
+          .from(FIXED_PRICE_OFFER_IMAGE_BUCKET)
+          .upload(imagePath, fixedPriceOfferImageFile, {
+            cacheControl: "3600",
+            contentType: fixedPriceOfferImageFile.type,
+            upsert: false,
+          });
+        if (imageUploadError) throw new Error(`Tarjouskuvan tallennus epäonnistui: ${imageUploadError.message}`);
+        imageUrl = supabase.storage.from(FIXED_PRICE_OFFER_IMAGE_BUCKET).getPublicUrl(imagePath).data.publicUrl;
+      }
+      const emailResult = await sendCatchOfferEmail({ formState: offerFormState, rows: offerRows, profileState: profile, imageUrl });
       if (emailResult.skipped) {
         setAuthInfo("Kalaerä asetettiin myyntiin, mutta yhtään ostajaa ei täyttänyt tarjousehtoja.");
       } else if (emailResult.failed.length > 0) {
@@ -15047,6 +16018,8 @@ export default function App() {
       if (entryUpdated) {
         setCatchSaleEntry(null);
         setCatchSaleDraft(createCatchSaleDraft());
+        setFixedPriceOfferImageFile(null);
+        setFixedPriceOfferImagePreviewUrl("");
         await refreshBuyerOffers();
         setRefreshTick((prev) => prev + 1);
       }
@@ -15099,6 +16072,10 @@ export default function App() {
 
   const onUpdateBuyerOfferStatus = async (offer, status) => {
     setAuthWarning("");
+    if (status === "accepted" && isOfferExpired(offer)) {
+      setAuthError("Tarjous on vanhentunut. Lähetä ostajalle uusi tarjous.");
+      return;
+    }
     let updatePayload = { status };
     let resolvedBuyerPushId = String(offer?.buyer_id || "").trim();
 
@@ -15283,7 +16260,9 @@ export default function App() {
       } catch (emailError) {
         setAuthWarning(`Kauppa hyväksyttiin, mutta vahvistussähköpostin lähetys epäonnistui: ${String(emailError?.message || emailError)}`);
       }
-      const acceptedTradeHeadline = buildPushEventHeadline({ ...offer, ...updatePayload });
+      const acceptedTradeHeadline = isMixedOffer(offer)
+        ? `monilajinen erä: ${getMixedAcceptedPrices({ ...offer, ...updatePayload }).map((row) => `${row.species} ${row.price == null ? "hinta ei saatavilla" : `${row.price.toLocaleString("fi-FI")} €/${row.unit}`}`).join(", ")} (ALV 0 %)`
+        : buildPushEventHeadline({ ...offer, ...updatePayload });
       const acceptedTitle = offer?.status === "countered" ? "Vastatarjous hyväksytty" : "Kauppa hyväksytty";
       const acceptedBody = offer?.status === "countered"
         ? `Kalastaja hyväksyi vastatarjouksesi kaupasta ${acceptedTradeHeadline}.`
@@ -15359,6 +16338,9 @@ export default function App() {
       formState.deliveryDestinations,
       getDefaultProfilePickupAddress(profileState),
     );
+    const selectedDeliveryDestinations = Array.isArray(formState.deliveryDestinations)
+      ? formState.deliveryDestinations.filter(Boolean)
+      : [];
 
     const notes = [
       formState.notes || "",
@@ -15372,11 +16354,12 @@ export default function App() {
       formState.transportMode === "pickup" ? `Nouto-osoite: ${resolvedProcessedPickupAddress || "-"}` : "",
       formState.estimatedPickupTime ? `Arvioitu noutoaika: ${formState.estimatedPickupTime}` : "",
       formState.pickupSurcharge !== "" ? `Noutolisä: ${formState.pickupSurcharge} €` : "",
-      Array.isArray(formState.deliveryDestinations) && formState.deliveryDestinations.length > 0 ? `Toimituskohteet: ${formState.deliveryDestinations.join(", ")}` : "",
-      `Toimitusalue: ${resolvedDeliveryArea || "-"}`,
+      // Samat toimituskaupungit eivät kuulu kahdesti sähköpostin tietoihin.
+      selectedDeliveryDestinations.length > 0
+        ? `Toimituskohteet: ${selectedDeliveryDestinations.join(", ")}`
+        : `Toimitusalue: ${resolvedDeliveryArea || "-"}`,
       `Toimituskustannus: ${formState.deliveryCost !== "" ? `${formState.deliveryCost} €` : "-"}`,
       `Aikaisin toimitus: ${formState.earliestDeliveryDate || "-"}`,
-      `Kylmäkuljetus: ${formState.coldTransport ? "Kyllä" : "Ei"}`,
       `Paikkakunta: ${formState.municipality || "-"}`,
       `Käsittelypaikka: ${formState.spot || "-"}`,
     ].filter(Boolean).join(String.fromCharCode(10)).trim();
@@ -15411,7 +16394,7 @@ export default function App() {
           delivery_area: resolvedDeliveryArea || null,
           delivery_cost: formState.deliveryCost === "" ? null : Number(formState.deliveryCost),
           earliest_delivery_date: formState.earliestDeliveryDate || null,
-          cold_transport: Boolean(formState.coldTransport),
+          cold_transport: false,
           notes,
           status: "sent",
           billing_status: "unbilled",
@@ -15461,7 +16444,6 @@ export default function App() {
             deliveryArea: resolvedDeliveryArea,
             deliveryCost: parseLocaleNumber(formState.deliveryCost),
             earliestDeliveryDate: formState.earliestDeliveryDate || "",
-            coldTransport: Boolean(formState.coldTransport),
             notes: [summaryLines, "", notes].join(String.fromCharCode(10)).trim(),
             offerUrlBase,
           },
@@ -15583,7 +16565,7 @@ export default function App() {
       return;
     }
     if (!String(form.landingPlace || "").trim()) {
-      setAuthError("Täytä purkamispaikka ennen saaliin tallennusta. Virallinen saalisilmoitus tarvitsee purkamispaikan jokaiselle erälle.");
+      setAuthError("Täytä purkamispaikka ennen saaliin tallennusta. Saalisraportti tarvitsee purkamispaikan jokaiselle erälle.");
       return;
     }
     if (shouldSendOffer && validRows.some((row) => parseLocaleNumber(row.price_per_kg) == null)) {
@@ -15734,18 +16716,34 @@ export default function App() {
     }
     const consumerCatchKilos = Number(validRows[0]?.kilos || 0);
     const consumerCatchPieces = Number(validRows[0]?.count || 0);
-    const consumerAllocatedMinimumKilos = consumerVariants.reduce((sum, variant) => sum + (
-      consumerSaleUnitType === "package"
-        ? Number(variant.package_size_kg || 0) * variant.available_units
-        : consumerSaleUnitType === "whole_fish" ? Number(variant.min_weight_kg || 0) * variant.available_units : 0
-    ), 0);
+    const consumerAllocation = calculateSavedCatchConsumerAllocation(
+      consumerSaleUnitType,
+      consumerVariants.map((variant) => ({
+        packageSizeKg: variant.package_size_kg,
+        minWeightKg: variant.min_weight_kg,
+        maxWeightKg: variant.max_weight_kg,
+        availableUnits: variant.available_units,
+      })),
+    );
+    const consumerAllocatedMinimumKilos = consumerAllocation.minimum;
+    const consumerAllocatedMaximumKilos = consumerAllocation.maximum;
     if (isConsumerSale && consumerAllocatedMinimumKilos > consumerCatchKilos + 0.001) {
       setAuthError(consumerSaleUnitType === "whole_fish"
         ? "Kokoluokkien kalamäärien vähimmäispaino ylittää saaliin kokonaispainon. Pienennä kalojen määrää tai painoluokkia."
         : "Pakkausten yhteenlaskettu paino ylittää saaliin kokonaispainon. Pienennä pakkausmääriä.");
       return;
     }
-    const consumerAllocatedPieces = consumerVariants.reduce((sum, variant) => sum + Number(variant.available_units || 0), 0);
+    // Tietokanta varaa kokonaisille kaloille kokoluokan enimmäispainon.
+    // Tarkistus tehdään ennen tallennusta, jotta lomakkeen tiedot säilyvät korjattavina.
+    if (isConsumerSale && consumerSaleUnitType !== "piece" && consumerAllocatedMaximumKilos > consumerCatchKilos + 0.001) {
+      const allocatedText = consumerAllocatedMaximumKilos.toLocaleString("fi-FI", { maximumFractionDigits: 3 });
+      const catchText = consumerCatchKilos.toLocaleString("fi-FI", { maximumFractionDigits: 3 });
+      setAuthError(consumerSaleUnitType === "whole_fish"
+        ? `Kokoluokkien kalamäärien enimmäispaino (${allocatedText} kg) ylittää saaliin kokonaispainon (${catchText} kg). Pienennä kalojen määrää tai painoluokkia.`
+        : `Pakkausten yhteenlaskettu paino (${allocatedText} kg) ylittää saaliin kokonaispainon (${catchText} kg). Pienennä pakkausmääriä.`);
+      return;
+    }
+    const consumerAllocatedPieces = consumerAllocation.pieces;
     if (isConsumerSale && consumerSaleUnitType === "piece" && consumerAllocatedPieces > consumerCatchPieces) {
       setAuthError("Rapukokoluokkien yhteenlaskettu kappalemäärä ylittää saaliin rapumäärän. Pienennä myyntimääriä.");
       return;
@@ -15802,6 +16800,11 @@ export default function App() {
       setAuthError(officialCatchSaveBlocker);
       return;
     }
+    const savingOffline = isOfflineNow();
+    if (savingOffline && (form.listForSale || isCatchAuction || isConsumerSale)) {
+      setAuthError("Offline-tilassa voi kirjata saaliin ja tulostaa etiketit. Myynti, huutokauppa ja kuluttajajulkaisu tehdään vasta yhteyden palauduttua.");
+      return;
+    }
     if (!fisherPremiumRequired) {
       if (form.fishingWithoutVessel && !String(profile.commercial_fishing_id || "").trim()) {
         setAuthError("Aseta kaupallisen kalastajan tunnus kohdassa Omat tiedot ennen eräkoodin luontia, kun kalastat ilman alusta.");
@@ -15823,9 +16826,21 @@ export default function App() {
           rowIndex,
         }),
       }));
+    } else if (savingOffline) {
+      rowsWithBatchIds = validRows.map((row, rowIndex) => ({
+        ...row,
+        batch_id: generateOfflineCatchBatchId({
+          sourceIdentifier: batchSourceIdentifier,
+          date: form.date,
+          speciesLabels: [getSpeciesRowLabel(row)],
+          quantity: Number(row.kilos || 0) > 0 ? Number(row.kilos || 0) : Number(row.count || 0),
+          rowIndex,
+          insertSeparatorAfterSource: Boolean(form.fishingWithoutVessel),
+        }),
+      }));
     } else {
       try {
-        rowsWithBatchIds = await Promise.all(validRows.map(async (row) => ({
+        rowsWithBatchIds = await Promise.all(validRows.map(async (row, rowIndex) => ({
           ...row,
           batch_id: await generateBatchId({
             sourceIdentifier: batchSourceIdentifier,
@@ -15835,6 +16850,7 @@ export default function App() {
             supabaseClient: supabase,
             ownerUserId: profile.id,
             insertSeparatorAfterSource: Boolean(form.fishingWithoutVessel),
+            sequenceOffset: rowIndex,
           }),
         })));
       } catch (error) {
@@ -15901,7 +16917,7 @@ export default function App() {
       delivery_area: !fisherPremiumRequired && form.listForSale ? derivedDeliveryArea : null,
       delivery_cost: !fisherPremiumRequired && form.listForSale ? parseLocaleNumber(form.deliveryCost) : null,
       earliest_delivery_date: !fisherPremiumRequired && form.listForSale ? (form.earliestDeliveryDate || null) : null,
-      cold_transport: !fisherPremiumRequired && form.listForSale ? form.coldTransport : false,
+      cold_transport: false,
       commercial_fishing_id: profile.commercial_fishing_id || null,
       commercial_fishing_vessel_id: selectedVesselId || null,
       price_per_kg: parseLocaleNumber(row.price_per_kg),
@@ -15910,6 +16926,41 @@ export default function App() {
       owner_user_id: profile.id,
       owner_name: profile.display_name,
     }));
+
+    if (savingOffline) {
+      try {
+        const queuedItems = payload.map((item) => createOfflineCatchQueueItem(item));
+        for (const queuedItem of queuedItems) {
+          await enqueueOfflineCatch(profile.id, queuedItem);
+        }
+        const currentQueue = await getOfflineCatchQueue(profile.id);
+        setOfflineCatchQueue(currentQueue);
+        const newlySavedInlandGearPreset = marineCatch ? null : createInlandGearPreset(form);
+        if (newlySavedInlandGearPreset) {
+          setSavedInlandGearPresets((previous) => saveInlandGearPreset(previous, newlySavedInlandGearPreset));
+        }
+        setSavedLandingPlaces((previous) => buildLandingPlaceHistory(form.landingPlace, previous));
+        setSpeciesRows([createSpeciesRow()]);
+        setForm((previous) => ({
+          ...previous,
+          date: today(),
+          notes: "",
+          saleMode: "none",
+          listForSale: false,
+          managementFishing: false,
+          effortOnly: false,
+        }));
+        setAuthInfo(queuedItems.length === 1
+          ? "Saalis tallennettiin puhelimeen. Voit tulostaa etiketin nyt; erä synkronoidaan automaattisesti yhteyden palauduttua."
+          : `${queuedItems.length} saaliserää tallennettiin puhelimeen. Voit tulostaa etiketit nyt; erät synkronoidaan automaattisesti yhteyden palauduttua.`);
+        setActiveTab("entries");
+      } catch (offlineSaveError) {
+        setAuthError(`Offline-tallennus epäonnistui: ${String(offlineSaveError?.message || offlineSaveError)}`);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
 
     let insertError = null;
     let insertedCatchEntries = [];
@@ -16077,7 +17128,7 @@ export default function App() {
           p_municipality: consumerPickupMunicipality,
           p_pickup_location: consumerPickupLocation,
           p_catch_date: form.date || null,
-          p_cold_storage: Boolean(form.coldTransport),
+          p_cold_storage: true,
           p_pickup_start: consumerPickupStart.toISOString(),
           p_pickup_end: consumerPickupEnd.toISOString(),
           p_order_deadline: consumerOrderDeadline.toISOString(),
@@ -16085,21 +17136,22 @@ export default function App() {
           p_payment_methods: consumerPaymentMethods,
         });
         if (consumerListingError) throw consumerListingError;
-        if (pendingConsumerImagePath) {
-          const consumerImageUrl = supabase.storage
+        {
+          const consumerListingUpdates = { is_thawed: Boolean(form.consumerIsThawed) };
+          if (pendingConsumerImagePath) consumerListingUpdates.image_url = supabase.storage
             .from(CONSUMER_LISTING_IMAGE_BUCKET)
             .getPublicUrl(pendingConsumerImagePath).data.publicUrl;
           const { data: attachedConsumerListing, error: consumerImageAttachError } = await supabase
             .from("consumer_listings")
-            .update({ image_url: consumerImageUrl })
+            .update(consumerListingUpdates)
             .eq("id", publishedConsumerListingId)
             .eq("seller_user_id", profile.id)
             .select("id")
             .maybeSingle();
           if (consumerImageAttachError || !attachedConsumerListing) {
-            throw new Error(`Kuluttajaerä julkaistiin, mutta kuvaa ei voitu liittää: ${consumerImageAttachError?.message || "listauksen päivitys ei onnistunut"}`);
+            throw new Error(`Kuluttajaerä julkaistiin, mutta tuotetietoja ei voitu liittää: ${consumerImageAttachError?.message || "listauksen päivitys ei onnistunut"}`);
           }
-          consumerImageAttached = true;
+          consumerImageAttached = Boolean(pendingConsumerImagePath);
         }
         const consumerListingUrl = getConsumerListingUrl(publishedConsumerListingId, getPublicAppBaseUrl());
         const consumerNotificationResult = await invokeEdgeFunctionAuthenticated("notify-consumer-listing", {
@@ -16108,12 +17160,33 @@ export default function App() {
         const notificationSummary = consumerNotificationResult.error
           ? "Kuluttajailmoitusten lähetys epäonnistui, mutta erä on julkaistu ja linkki toimii."
           : `Ilmoitus lähetettiin ${Number(consumerNotificationResult.data?.recipients || 0)} erää seuranneelle kuluttajalle.`;
+        setLastConsumerPickup(saveConsumerPickupDefaults(profile, {
+          municipality: consumerPickupMunicipality,
+          location: consumerPickupLocation,
+        }));
         setAuthInfo(`Saalis julkaistiin vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetty tarjousta.\n${notificationSummary}\nJulkinen linkki: ${consumerListingUrl}`);
       } else {
+        let fixedPriceOfferImageUrl = "";
+        if (form.saleMode === "fixed" && fixedPriceOfferImageFile) {
+          const extension = fixedPriceOfferImageFile.type === "image/png" ? "png" : fixedPriceOfferImageFile.type === "image/webp" ? "webp" : "jpg";
+          const fixedPriceOfferImagePath = `${profile.id}/${crypto.randomUUID()}.${extension}`;
+          const { error: fixedPriceOfferImageUploadError } = await supabase.storage
+            .from(FIXED_PRICE_OFFER_IMAGE_BUCKET)
+            .upload(fixedPriceOfferImagePath, fixedPriceOfferImageFile, {
+              cacheControl: "3600",
+              contentType: fixedPriceOfferImageFile.type,
+              upsert: false,
+            });
+          if (fixedPriceOfferImageUploadError) throw new Error(`Tarjouskuvan tallennus epäonnistui: ${fixedPriceOfferImageUploadError.message}`);
+          fixedPriceOfferImageUrl = supabase.storage
+            .from(FIXED_PRICE_OFFER_IMAGE_BUCKET)
+            .getPublicUrl(fixedPriceOfferImagePath).data.publicUrl;
+        }
         const emailResult = await sendCatchOfferEmail({
           formState: form,
           rows: rowsWithBatchIds,
           profileState: profile,
+          imageUrl: fixedPriceOfferImageUrl,
         });
 
       if (shouldSendOffer) {
@@ -16141,7 +17214,7 @@ export default function App() {
           }
         }
       } else if (fisherPremiumRequired) {
-        setAuthInfo("Saalis tallennettu. Jäljitettävyystunnus, myyntiin tarjoaminen, etiketit ja virallinen saalisilmoitus avautuvat, kun kalastajalisenssi aktivoidaan.");
+        setAuthInfo("Saalis tallennettu. Jäljitettävyystunnus, myyntiin tarjoaminen, etiketit ja saalisraportti avautuvat, kun kalastajalisenssi aktivoidaan.");
       } else {
         setAuthInfo("Saalis tallennettu.");
       }
@@ -16164,6 +17237,8 @@ export default function App() {
     }
 
     setSaving(false);
+    setFixedPriceOfferImageFile(null);
+    setFixedPriceOfferImagePreviewUrl("");
     setSavedLandingPlaces((prev) => {
       const next = buildLandingPlaceHistory(form.landingPlace, prev);
       if (next.length === prev.length && next.every((item, index) => item === prev[index])) return prev;
@@ -16200,7 +17275,9 @@ export default function App() {
       incidentalBycatchDetails: "",
       lostGearDetails: "",
       netHeight: prev.netHeight || "",
-      netMeshSize: "",
+      // Keep the last mesh size as the default for the next entry. This is
+      // especially needed for rysä, whose mesh field is shown on inland forms.
+      netMeshSize: prev.netMeshSize || "",
       fykeHeight: prev.fykeHeight || "",
       notes: "",
       packaging: "",
@@ -16211,6 +17288,7 @@ export default function App() {
       consumerProductName: "",
       consumerProductNameAutoFilled: false,
       consumerDescription: "",
+      consumerIsThawed: false,
       consumerPickupMunicipality: "",
       consumerPickupLocation: "",
       consumerPickupLocationEdited: false,
@@ -16250,7 +17328,6 @@ export default function App() {
     deliveryArea: savedPickupAddress,
     deliveryCost: "",
     earliestDeliveryDate: today(),
-    coldTransport: false,
     }));
     setSpeciesRows([createSpeciesRow()]);
     setAuctionImageFile(null);
@@ -16388,7 +17465,7 @@ export default function App() {
       delivery_area: processedForm.listForSale ? derivedProcessedDeliveryArea : null,
       delivery_cost: processedForm.listForSale && processedForm.deliveryCost !== "" ? Number(processedForm.deliveryCost) : null,
       earliest_delivery_date: processedForm.listForSale ? (processedForm.earliestDeliveryDate || null) : null,
-      cold_transport: processedForm.listForSale ? processedForm.coldTransport : false,
+      cold_transport: false,
       commercial_fishing_id: profile.commercial_fishing_id || null,
       owner_user_id: profile.id,
       owner_name: profile.display_name,
@@ -16497,7 +17574,7 @@ export default function App() {
       return;
     }
 
-    if (mode === "pdf" || isDirectPdfCatchLabelFormat(resolvedPrintFormat) || (mode === "print" && (isNativeCapacitorApp() || isIosSafariWeb()))) {
+    if (mode === "pdf" || (mode === "print" && (isNativeCapacitorApp() || isIosSafariWeb()))) {
       setLabelPrintPreparing(true);
       void (async () => {
         try {
@@ -16562,7 +17639,7 @@ export default function App() {
   };
 
   const handleDeleteEntry = async (entry) => {
-    const ok = window.confirm(`Poistetaanko saalistieto: ${formatSpeciesForSale(entry.species)} ${entry.kilos} kg / ${entry.date}?`);
+    const ok = window.confirm(`Poistetaanko saalistieto: ${formatSpeciesForSale(entry.species)} ${entry.kilos} kg / ${formatFinnishDate(entry.date)}?`);
     if (!ok) return;
 
     const { error: buyerOfferDeleteError } = await deleteBuyerOffersForEntries([entry]);
@@ -16615,13 +17692,25 @@ export default function App() {
     const resolvedProductForm = !isCrayfishSpecies(targetEntry?.species)
       ? String(overrides?.productForm ?? labelPrintProductForm ?? "").trim()
       : "";
-    const resolvedUseByDate = String(overrides?.useByDate ?? labelPrintUseByDate ?? "").trim();
+    const resolvedProductState = String(overrides?.productState ?? labelPrintProductState ?? "fresh").trim() || "fresh";
+    const resolvedFreezeDate = resolvedProductState === "frozen"
+      ? String(overrides?.freezeDate ?? labelPrintFreezeDate ?? "").trim()
+      : "";
+    const resolvedBestBeforeDate = resolvedProductState === "frozen"
+      ? String(overrides?.bestBeforeDate ?? labelPrintBestBeforeDate ?? "").trim()
+      : "";
+    const resolvedUseByDate = resolvedProductState === "frozen"
+      ? ""
+      : String(overrides?.useByDate ?? labelPrintUseByDate ?? "").trim();
     const labelOptions = {
       waterType: resolvedWaterType,
       crayfishSize: resolvedCrayfishSize,
       pieceCount: resolvedPieceCount,
       weightKg: resolvedWeightKg,
       productForm: resolvedProductForm,
+      productState: resolvedProductState,
+      freezeDate: resolvedFreezeDate,
+      bestBeforeDate: resolvedBestBeforeDate,
       useByDate: resolvedUseByDate,
     };
     const labelData = buildCatchLabelData(targetEntry, profile, 1, resolvedLabelCount, labelOptions);
@@ -16632,26 +17721,34 @@ export default function App() {
     }
 
     if (isThermalCatchLabelFormat(resolvedPrintFormat) && !resolvedWaterType) {
-      setAuthError("Valitse vesityyppi ennen MUNBYN-etiketin tulostusta.");
+      setAuthError("Valitse vesityyppi ennen lämpöetiketin tulostusta.");
+      return;
+    }
+
+    if (resolvedProductState === "frozen" && (!resolvedFreezeDate || !resolvedBestBeforeDate)) {
+      setAuthError("Täytä pakastuspäivä ja parasta ennen -päivä ennen pakaste-etiketin tulostamista.");
       return;
     }
 
     setLabelPrintEntry(null);
 
-    const iosSafariTargetWindow = mode === "print" && isIosSafariWeb() ? openPendingPdfWindow() : null;
-    if (mode === "print" && isIosSafariWeb() && !iosSafariTargetWindow) {
-      setAuthError("PDF-ikkunan avaaminen estettiin iPhonessa. Salli ponnahdusikkunat tälle sivulle ja yritä uudelleen.");
+    const shouldOpenPdfForPrint = mode === "print"
+      && !isNativeCapacitorApp()
+      && (isIosSafariWeb() || isDirectPdfCatchLabelFormat(resolvedPrintFormat));
+    const iosSafariTargetWindow = shouldOpenPdfForPrint ? openPendingPdfWindow() : null;
+    if (shouldOpenPdfForPrint && !iosSafariTargetWindow) {
+      setAuthError("PDF-ikkunan avaaminen estettiin selaimessa. Salli ponnahdusikkunat tälle sivulle ja yritä uudelleen.");
       return;
     }
 
-    if (mode === "pdf" || (mode === "print" && (isNativeCapacitorApp() || isIosSafariWeb()))) {
+    if (mode === "pdf" || isDirectPdfCatchLabelFormat(resolvedPrintFormat) || (mode === "print" && (isNativeCapacitorApp() || isIosSafariWeb()))) {
       void (async () => {
         try {
           const doc = await buildCatchLabelPdf(targetEntry, { ...profile, water_type: resolvedWaterType }, resolvedLabelCount, resolvedPrintFormat, labelOptions);
           await presentPdfDocument(doc, buildCatchLabelPdfFileName(targetEntry), {
             nativeFileName: buildUniqueCatchLabelNativeFileName(targetEntry),
             dedupeKey: `${String(targetEntry?.id || targetEntry?.batchId || "label")}::${resolvedPrintFormat}::${resolvedLabelCount}::${resolvedWaterType}::${Date.now()}`,
-            browserAction: mode === "print" && isIosSafariWeb() ? "open" : "download",
+            browserAction: shouldOpenPdfForPrint ? "open" : "download",
             targetWindow: iosSafariTargetWindow,
           });
         } catch (error) {
@@ -16720,6 +17817,7 @@ export default function App() {
           loading: publicBatchLoading,
           error: publicBatchError,
           onLeave: closePublicBatchView,
+          onRetry: retryPublicBatchLoad,
         }}
       />
     );
@@ -16836,6 +17934,8 @@ export default function App() {
         ? offer.status === "sent"
         : buyerOffersFilter === "decision"
         ? offer.status === "viewed"
+        : buyerOffersFilter === "respond"
+        ? ["viewed", "countered", "reserved"].includes(String(offer.status || ""))
         : buyerOffersFilter === "open"
         ? hasBuyerOfferStatus(offer.status, BUYER_OFFER_OPEN_RESPONSE_STATUSES)
         : buyerOffersFilter === "reserved_purchased"
@@ -16904,6 +18004,9 @@ export default function App() {
     const openBuyerInvoiceGroups = buyerInvoiceGroups.filter(({ offers }) => String(offers?.[0]?.billing_status || "").trim() === "invoiced");
     const paidBuyerInvoiceGroups = buyerInvoiceGroups.filter(({ offers }) => String(offers?.[0]?.billing_status || "").trim() === "paid");
     const fixedPriceBuyerOffers = (buyerOffers || []).filter((offer) => !isAuctionTradeOffer(offer));
+    const availableBuyerOffers = fixedPriceBuyerOffers
+      .filter((offer) => hasBuyerOfferStatus(offer.status, BUYER_OFFER_OPEN_RESPONSE_STATUSES))
+      .sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime());
     const buyerMarketplaceSpecies = Array.from(new Set(
       fixedPriceBuyerOffers
         .filter((offer) => hasBuyerOfferStatus(offer.status, BUYER_OFFER_OPEN_RESPONSE_STATUSES))
@@ -16921,6 +18024,34 @@ export default function App() {
       incomingDeliveries: fixedPriceBuyerOffers.filter((offer) => isBuyerOfferAccepted(offer.status) && !["delivered", "received"].includes(String(offer.fulfillment_status || ""))).length,
       openInvoices: openBuyerInvoiceGroups.length,
     };
+    const buyerOfferFilterOptions = [
+      { value: "new", label: "Uudet", count: buyerDashboardCounts.newOffers },
+      {
+        value: "respond",
+        label: "Vastaa",
+        count: fixedPriceBuyerOffers.filter((offer) => ["viewed", "countered", "reserved"].includes(String(offer.status || ""))).length,
+      },
+      { value: "purchased", label: "Ostetut", count: fixedPriceBuyerOffers.filter((offer) => isBuyerOfferAccepted(offer.status)).length },
+      { value: "incoming", label: "Toimitukset", count: buyerDashboardCounts.incomingDeliveries },
+      { value: "all", label: "Kaikki", count: fixedPriceBuyerOffers.length },
+    ];
+    // Laskut ovat puhelimella tietosisältöä, eivät erillisiä "kortteja kortin
+    // sisällä". Käytetään kapealla näytöllä koko käytettävää leveyttä ja
+    // erotellaan laskut hillityllä viivalla. Tämä jättää enemmän tilaa
+    // eräriveille ja maksutiedoille myös iPhonessa.
+    const buyerInvoiceEntryStyle = viewportWidth < 620
+      ? {
+          ...styles.entry,
+          width: "100%",
+          boxSizing: "border-box",
+          padding: "18px 0",
+          background: "transparent",
+          border: 0,
+          borderBottom: "1px solid #cbd5e1",
+          borderRadius: 0,
+          boxShadow: "none",
+        }
+      : { ...styles.entry, background: "#fff" };
     const scrollBuyerViewIntoPlace = (targetId = "") => {
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
@@ -16942,6 +18073,20 @@ export default function App() {
     const openBuyerOfferCategory = (filter, targetTab = "offers") => {
       setBuyerOffersFilter(filter);
       openBuyerTab(targetTab, targetTab === "buyer_billing" ? "buyer-invoices-view" : "buyer-offers-list");
+    };
+    const openAcceptedBuyerOffer = () => {
+      const firstAcceptedOffer = acceptedBuyerOffers[0];
+      setBuyerOffersFilter("purchased");
+      setBuyerActionMode("details");
+      setBuyerActiveOfferId(firstAcceptedOffer?.id || null);
+      openBuyerTab("offers", "buyer-offers-list");
+    };
+    const openBuyerOfferDetails = (offer) => {
+      if (!offer?.id) return;
+      setBuyerOffersFilter("open");
+      setBuyerActionMode("details");
+      setBuyerActiveOfferId(offer.id);
+      openBuyerTab("offers", `buyer-offer-card-${offer.id}`);
     };
     const headerBrandStyles = getHeaderBrandStyles(viewportWidth);
 
@@ -17083,6 +18228,7 @@ export default function App() {
                       flex: "0 0 auto",
                       width: "clamp(70px, 20vw, 78px)",
                       height: "clamp(70px, 20vw, 78px)",
+                      transform: "translateX(8px)",
                       overflow: "hidden",
                     }}>
                       <img
@@ -17130,7 +18276,7 @@ export default function App() {
                   <strong>Omat tiedot</strong>
                   <div style={styles.muted}>Päivitä käyttäjänimi, yrityksen tiedot ja salasana.</div>
                 </div>
-                <span style={styles.badge}>{profile.email}</span>
+                <span style={styles.badge}>{authenticatedUserEmail || "Kirjautunut käyttäjä"}</span>
               </div>
               <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
                 <strong>Profiili</strong>
@@ -17140,7 +18286,7 @@ export default function App() {
                 </div>
                 <div style={styles.field}>
                   <label>Kirjautumissähköposti</label>
-                  <input style={styles.input} value={profile.email || ""} disabled />
+                  <input style={styles.input} value={authenticatedUserEmail || ""} disabled />
                 </div>
                 {!linkedBuyerRecord ? (
                   <div style={styles.noticeInfo}>Täytä ostajan tiedot. Ostajarekisterin yritys luodaan ja linkitetään käyttäjääsi ensimmäisellä tallennuksella.</div>
@@ -17369,11 +18515,10 @@ export default function App() {
           ) : null}
 
           {activeTab === "buyer_billing" ? (
-            <div id="buyer-invoices-view" style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
+            <div id="buyer-invoices-view" style={styles.stack}>
               <div style={styles.rowBetween}>
                 <div>
                   <strong>Minulle lähetetyt laskut</strong>
-                  <div style={styles.muted}>Tässä näkyvät kaikki juuri tälle ostajalle sovelluksesta lähetetyt laskut ja niiden tila.</div>
                 </div>
                 <span style={styles.badge}>{buyerInvoiceOffers.length} laskua</span>
               </div>
@@ -17384,11 +18529,10 @@ export default function App() {
                 <div style={styles.muted}>Tälle ostajalle ei ole vielä lähetetty laskuja.</div>
               ) : (
                 <>
-                  <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
+                  <section style={styles.stack}>
                     <div style={styles.rowBetween}>
                       <div>
                         <strong>Avoimet laskut</strong>
-                        <div style={styles.muted}>Tässä näkyvät kalastajan lähettämät avoimet laskut. Lasku siirtyy maksetuksi, kun kalastaja kuittaa maksun vastaanotetuksi.</div>
                       </div>
                       <span style={styles.badge}>{openBuyerInvoiceGroups.length}</span>
                     </div>
@@ -17407,7 +18551,7 @@ export default function App() {
                         : getSellerInvoicePayload(firstOffer, sellerProfileLike);
 
                       return (
-                        <div key={`buyer-open-invoice-${group.key}`} style={{ ...styles.entry, background: "#fff" }}>
+                        <div key={`buyer-open-invoice-${group.key}`} style={buyerInvoiceEntryStyle}>
                           <div style={styles.rowBetween}>
                             <div>
                               <strong>{invoicePayload.sellerName || "Kalastaja"}</strong>
@@ -17426,11 +18570,9 @@ export default function App() {
                           <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
                             <strong>{isGroupInvoice ? "Koontilaskun erät:" : "Erä:"}</strong> {formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate)}
                           </div>
-                          {invoicePayload.batchIds?.length > 0 ? <div style={styles.muted}><strong>Erätunnukset:</strong> <span style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}>{invoicePayload.batchIds.join(", ")}</span></div> : null}
-                          {!invoicePayload.batchIds?.length && invoicePayload.batchId ? <div style={styles.muted}><strong>Erätunnus:</strong> <span style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}>{invoicePayload.batchId}</span></div> : null}
-                          {invoicePayload.catchDates.length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {invoicePayload.catchDates.join(", ")}</div> : null}
-                          <div style={styles.muted}><strong>Laskun päiväys:</strong> {invoicePayload.invoiceDate}</div>
-                          <div style={styles.muted}><strong>Eräpäivä:</strong> {invoicePayload.dueDate}</div>
+                          {invoicePayload.catchDates.length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(invoicePayload.catchDates)}</div> : null}
+                          <div style={styles.muted}><strong>Laskun päiväys:</strong> {formatFinnishDate(invoicePayload.invoiceDate)}</div>
+                          <div style={styles.muted}><strong>Eräpäivä:</strong> {formatFinnishDate(invoicePayload.dueDate)}</div>
                           <div style={styles.muted}><strong>Viitenumero:</strong> {invoicePayload.referenceDisplay}</div>
                           {invoicePayload.sellerBusinessId ? <div style={styles.muted}><strong>Kalastajan Y-tunnus:</strong> {invoicePayload.sellerBusinessId}</div> : null}
                           {invoicePayload.sellerEmail ? <div style={styles.muted}><strong>Kalastajan sähköposti:</strong> {invoicePayload.sellerEmail}</div> : null}
@@ -17452,13 +18594,12 @@ export default function App() {
                         </div>
                       );
                     })}
-                  </div>
+                  </section>
 
-                  <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
+                  <section style={styles.stack}>
                     <div style={styles.rowBetween}>
                       <div>
                         <strong>Maksetut laskut</strong>
-                        <div style={styles.muted}>Tässä näkyvät ostajan maksetuksi kuittaamat laskut.</div>
                       </div>
                       <span style={styles.badge}>{paidBuyerInvoiceGroups.length}</span>
                     </div>
@@ -17477,7 +18618,7 @@ export default function App() {
                         : getSellerInvoicePayload(firstOffer, sellerProfileLike);
 
                       return (
-                        <div key={`buyer-paid-invoice-${group.key}`} style={{ ...styles.entry, background: "#fff" }}>
+                        <div key={`buyer-paid-invoice-${group.key}`} style={buyerInvoiceEntryStyle}>
                           <div style={styles.rowBetween}>
                             <div>
                               <strong>{invoicePayload.sellerName || "Kalastaja"}</strong>
@@ -17508,7 +18649,7 @@ export default function App() {
                         </div>
                       );
                     })}
-                  </div>
+                  </section>
                 </>
               )}
             </div>
@@ -17516,6 +18657,42 @@ export default function App() {
 
           {activeTab === "dashboard" ? (
             <div style={{ ...styles.stack, marginBottom: 20, gap: 14 }}>
+              <section style={{ ...styles.card, ...styles.sectionCard, padding: viewportWidth < 560 ? 16 : 20, background: "linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%)", borderColor: "#99f6e4" }}>
+                <div style={{ ...styles.rowBetween, gap: 12, marginBottom: 12 }}>
+                  <div>
+                    <div style={{ fontSize: viewportWidth < 560 ? 21 : 25, fontWeight: 950, color: "#0f172a", letterSpacing: "-0.02em" }}>Saatavilla nyt</div>
+                    <div style={{ ...styles.muted, marginTop: 3 }}>{availableBuyerOffers.length ? `${availableBuyerOffers.length} kalaerää tarjolla sinulle` : "Ei tällä hetkellä avoimia kalaeriä"}</div>
+                  </div>
+                  {availableBuyerOffers.length > 0 ? (
+                    <button type="button" style={{ ...styles.button, flex: "0 0 auto", background: "#0f766e", borderColor: "#0f766e", color: "#fff", fontWeight: 850 }} onClick={() => openBuyerOfferCategory("open", "offers")}>
+                      Näytä kaikki
+                    </button>
+                  ) : null}
+                </div>
+                {availableBuyerOffers.length > 0 ? (
+                  <div style={{ display: "grid", gridTemplateColumns: viewportWidth < 720 ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+                    {availableBuyerOffers.slice(0, 3).map((offer) => {
+                      const price = getVisibleOfferPrice(offer);
+                      const sellerInfo = getBuyerVisibleSellerInfo(offer);
+                      return (
+                        <button
+                          key={offer.id}
+                          type="button"
+                          onClick={() => openBuyerOfferDetails(offer)}
+                          style={{ ...styles.button, display: "block", width: "100%", minWidth: 0, padding: 14, textAlign: "left", background: "#fff", borderColor: "#bae6fd", borderRadius: 16, boxShadow: "0 7px 16px rgba(15, 61, 94, 0.08)" }}
+                        >
+                          <div style={{ color: "#0f172a", fontSize: 18, lineHeight: 1.15, fontWeight: 900, overflowWrap: "anywhere" }}>{buildOfferHeadline(offer)}</div>
+                          <div style={{ marginTop: 7, color: "#08775f", fontSize: 18, fontWeight: 950 }}>{price !== "" && price != null ? `${euro(price)} / ${getOfferDisplayUnit(offer)}` : "Katso hinta"}</div>
+                          <div style={{ marginTop: 7, color: "#475569", fontSize: 13, fontWeight: 700, overflowWrap: "anywhere" }}>{sellerInfo.publicLocation || offer.area || "Alue ilmoitetaan tarkemmissa tiedoissa"}</div>
+                          <div style={{ marginTop: 9, color: "#0f766e", fontSize: 13, fontWeight: 850 }}>Avaa erän tiedot →</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ ...styles.noticeInfo, marginTop: 4 }}>Saat ilmoituksen, kun kalastaja lähettää sinulle uuden tarjouksen.</div>
+                )}
+              </section>
               <section style={{
                 position: "relative",
                 overflow: "hidden",
@@ -17609,40 +18786,6 @@ export default function App() {
                 })}
               </div>
 
-              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, scrollbarWidth: "none" }}>
-                {[
-                  { title: "Uusia", count: buyerDashboardCounts.newOffers, color: "#1d4ed8", background: "#eff6ff", filter: "new", tab: "offers" },
-                  { title: "Päätettävää", count: buyerDashboardCounts.requiresDecision, color: "#c2410c", background: "#fff7ed", filter: "decision", tab: "offers" },
-                  { title: "Ostettu", count: buyerDashboardCounts.reservedAndPurchased, color: "#166534", background: "#f0fdf4", filter: "reserved_purchased", tab: "offers" },
-                  { title: "Toimituksia", count: buyerDashboardCounts.incomingDeliveries, color: "#0f766e", background: "#f0fdfa", filter: "incoming", tab: "offers" },
-                  { title: "Laskuja", count: buyerDashboardCounts.openInvoices, color: "#7e22ce", background: "#faf5ff", filter: "all", tab: "buyer_billing" },
-                ].map((item) => (
-                  <button
-                    key={item.title}
-                    type="button"
-                    onClick={() => openBuyerOfferCategory(item.filter, item.tab)}
-                    style={{
-                      ...styles.button,
-                      flex: viewportWidth < 620 ? "0 0 auto" : "1 1 0",
-                      minWidth: viewportWidth < 620 ? 126 : 0,
-                      minHeight: 66,
-                      padding: "11px 13px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                      textAlign: "left",
-                      background: item.background,
-                      borderColor: `${item.color}44`,
-                      color: item.color,
-                      boxShadow: "0 7px 18px rgba(15, 23, 42, 0.06)",
-                    }}
-                  >
-                    <span style={{ fontSize: 13, fontWeight: 850 }}>{item.title}</span>
-                    <span style={{ fontSize: 25, fontWeight: 950, lineHeight: 1 }}>{item.count}</span>
-                  </button>
-                ))}
-              </div>
             </div>
           ) : null}
 
@@ -17653,8 +18796,8 @@ export default function App() {
                   <strong>Kauppa hyväksytty</strong>
                   <div style={styles.muted}>
                     {acceptedBuyerOffers.length === 1
-                      ? "Sinulla on 1 hyväksytty kauppa. Tarkemmat tiedot löytyvät alempaa tarjouslistan vetolaatikosta."
-                      : `Sinulla on ${acceptedBuyerOffers.length} hyväksyttyä kauppaa. Tarkemmat tiedot löytyvät alempaa tarjouslistan vetolaatikosta.`}
+                      ? "Sinulla on 1 hyväksytty kauppa. Avaa kaupan tiedot alla olevasta painikkeesta."
+                      : `Sinulla on ${acceptedBuyerOffers.length} hyväksyttyä kauppaa. Avaa ensimmäisen kaupan tiedot alla olevasta painikkeesta.`}
                   </div>
                   <div style={{ ...styles.muted, marginTop: 6 }}>
                     Muista kuitata kalaerä vastaanotetuksi, jotta kalastaja voi lähettää laskun.
@@ -17662,7 +18805,7 @@ export default function App() {
                 </div>
                 <button
                   style={{ ...styles.button, background: "#166534", borderColor: "#166534", color: "#fff" }}
-                  onClick={() => openBuyerOfferCategory("accepted", "offers")}
+                  onClick={openAcceptedBuyerOffer}
                 >
                   Näytä hyväksytyt
                 </button>
@@ -17674,27 +18817,12 @@ export default function App() {
           <div id="buyer-offers-list" style={{ ...styles.stack, padding: viewportWidth < 560 ? 0 : 4 }}>
             <div style={styles.rowBetween}>
               <div>
-                <div style={{ fontSize: viewportWidth < 560 ? 24 : 29, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.025em" }}>
-                  {activeTab === "dashboard" ? "Uusimmat kalaerät" : "Saatavilla olevat kalaerät"}
-                </div>
-                <div style={{ ...styles.muted, marginTop: 4 }}>Valitse sopiva erä tai rajaa näkymää haulla ja tilalla.</div>
+                <div style={{ fontSize: viewportWidth < 560 ? 24 : 29, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.025em" }}>Kalaerät</div>
+                <div style={{ ...styles.muted, marginTop: 4 }}>Valitse erä tai rajaa listaa tilan ja haun avulla.</div>
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {["decision", "reserved_purchased", "incoming"].includes(buyerOffersFilter) ? (
-                <button type="button" style={{ ...styles.button, ...styles.primaryButton, minHeight: 42, padding: "9px 14px", borderRadius: 999 }}>
-                  {buyerOffersFilter === "decision" ? "Vaatii päätöksen" : buyerOffersFilter === "incoming" ? "Saapuvat toimitukset" : "Varatut ja ostetut"}
-                </button>
-              ) : null}
-              {[
-                { value: "new", label: "Uudet" },
-                { value: "open", label: "Avoimet" },
-                { value: "countered", label: "Vastatarjoukset" },
-                { value: "reserved", label: "Varatut" },
-                { value: "purchased", label: "Ostetut" },
-                { value: "rejected", label: "Hylätyt" },
-                { value: "all", label: "Kaikki" },
-              ].map((filter) => (
+              {buyerOfferFilterOptions.map((filter) => (
                 <button
                   key={filter.value}
                   type="button"
@@ -17707,7 +18835,7 @@ export default function App() {
                     ...(buyerOffersFilter === filter.value ? styles.primaryButton : {}),
                   }}
                 >
-                  {filter.label}
+                  {filter.label} <span style={{ opacity: 0.78 }}>({filter.count})</span>
                 </button>
               ))}
             </div>
@@ -17817,16 +18945,44 @@ export default function App() {
                               </div>
                             ) : null}
                           </div>
-                          {showTraceability && o.batch_id && !mixedOffer ? (
-                            <div style={{ ...styles.muted, marginBottom: 8 }}>
-                              <strong>Erätunnus:</strong>
-                              <div style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}>{o.batch_id}</div>
+                          {mixedOffer ? (
+                            <div style={{ margin: "4px 0 14px", padding: 14, borderRadius: 16, background: "#f0fdfa", border: "1px solid #99f6e4" }}>
+                              <div style={{ marginBottom: 10, fontSize: 18, fontWeight: 900, color: "#0f172a" }}>{isBuyerOfferAccepted(o.status) ? "Kalalajit, määrät ja hyväksytyt hinnat" : "Kalalajit, määrät ja tarjotut hinnat"}</div>
+                              <div style={{ display: "grid", gap: 9 }}>
+                                {isBuyerOfferAccepted(o.status) ? getMixedAcceptedPrices(o).map((row, index) => (
+                                  <div key={`${index}-${row.species}`} style={{ padding: "10px 12px", borderRadius: 12, background: "#fff", border: "1px solid #ccfbf1", minWidth: 0, overflowWrap: "anywhere" }}>
+                                    <div style={{ fontSize: 17, fontWeight: 850, color: "#0f172a" }}>{row.description}</div>
+                                    {row.price == null ? <div style={{ color: "#92400e", fontWeight: 700 }}>Hyväksyttyä lajikohtaista hintaa ei voitu näyttää.</div> : <>
+                                      <div style={{ marginTop: 3, fontSize: 15, fontWeight: 800, color: "#08775f" }}>Hinta ALV 0 % {euro(row.price)} / {row.unit}</div>
+                                      <div style={{ marginTop: 3, fontSize: 14, color: "#475569" }}>Hinta sis. ALV {formatVatPercent()} % {euro(calculateGrossPrice(row.price))} / {row.unit}</div>
+                                    </>}
+                                  </div>
+                                )) : getOfferSummaryLines(formatSpeciesSummaryText(o.species_summary, { hideTraceability: true, hideCatchDate: true })).map((line, index) => {
+                                  const [speciesAndQuantity, ...details] = line.split(" · ");
+                                  return (
+                                    <div key={`${index}-${speciesAndQuantity}`} style={{ padding: "10px 12px", borderRadius: 12, background: "#fff", border: "1px solid #ccfbf1", minWidth: 0, overflowWrap: "anywhere" }}>
+                                      <div style={{ fontSize: 17, fontWeight: 850, color: "#0f172a" }}>{speciesAndQuantity}</div>
+                                      {details.map((detail, detailIndex) => (
+                                        <div key={`${detailIndex}-${detail}`} style={{ marginTop: 3, fontSize: 14, fontWeight: /Hinta/i.test(detail) ? 750 : 500, color: /Hinta ALV 0/i.test(detail) ? "#08775f" : "#475569" }}>{detail}</div>
+                                      ))}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              <div style={{ marginTop: 9, fontSize: 13, color: "#475569" }}>Erä myydään kokonaisuutena.</div>
                             </div>
+                          ) : null}
+                          {o.image_url ? (
+                            <img
+                              src={o.image_url}
+                              alt={`Kuva tuotteesta: ${offerHeadline}`}
+                              style={{ display: "block", width: "100%", maxWidth: 560, maxHeight: 340, margin: "0 0 14px", objectFit: "cover", borderRadius: 16, border: "1px solid #bae6fd" }}
+                            />
                           ) : null}
                           {showTraceability && o.batch_id && !mixedOffer ? (
                             <div style={{ display: "flex", gap: 12, alignItems: "stretch", flexWrap: "wrap", marginBottom: 8 }}>
                               <div style={styles.qrBlock}>
-                                <img src={getBatchQrImageUrl(o.batch_id)} alt={`QR ${o.batch_id}`} style={styles.qrImage} />
+                                <img src={getBatchQrImageUrl(o.batch_id)} alt="QR-koodi erälle" style={styles.qrImage} />
                                 <div style={styles.small}>QR-koodi erälle</div>
                               </div>
                             </div>
@@ -17841,15 +18997,17 @@ export default function App() {
                           <div style={{ display: "grid", gridTemplateColumns: viewportWidth < 560 ? "repeat(2, minmax(0, 1fr))" : "repeat(3, minmax(0, 1fr))", gap: 9, marginTop: 13 }}>
                             {[
                               ["Määrä", getOfferQuantityDisplay(o)],
-                              ["Kokonaishinta", displayedTotalPrice != null ? formatDeliveryPrice(displayedTotalPrice) : "-"],
+                              ["Kokonaishinta (ALV 0 %)", displayedTotalPrice != null ? formatDeliveryPrice(displayedTotalPrice) : "-"],
                               ["Alue", sellerInfo.publicLocation || o.area || "-"],
                               ["Pyyntipäivä", offerCatchDates.length > 0 ? offerCatchDates.join(", ") : "-"],
                               ["Aikaisin toimitus", sellerInfo.earliestDeliveryDate || "-"],
+                              ["Tarjous voimassa asti", getOfferDeadline(o) ? formatOfferDate(getOfferDeadline(o)) : "-"],
                               ["Toimitustapa", sellerInfo.deliveryMethod || "-"],
+                              ...(visibleAdditionalNotes ? [["Lisätiedot", visibleAdditionalNotes]] : []),
                             ].map(([label, value]) => (
-                              <div key={label} style={{ padding: viewportWidth < 560 ? 10 : 12, borderRadius: 15, background: label === "Määrä" || label === "Kokonaishinta" ? "#f0fdfa" : "#f8fafc", border: `1px solid ${label === "Määrä" || label === "Kokonaishinta" ? "#99f6e4" : "#e2e8f0"}`, minWidth: 0 }}>
+                              <div key={label} style={{ padding: viewportWidth < 560 ? 10 : 12, borderRadius: 15, background: label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? "#f0fdfa" : "#f8fafc", border: `1px solid ${label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? "#99f6e4" : "#e2e8f0"}`, minWidth: 0 }}>
                                 <div style={{ color: "#64748b", fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.04em" }}>{label}</div>
-                                <div style={{ marginTop: 4, color: "#0f172a", fontSize: label === "Määrä" || label === "Kokonaishinta" ? 17 : 14, fontWeight: 850, overflowWrap: "anywhere" }}>{value}</div>
+                                <div style={{ marginTop: 4, color: "#0f172a", fontSize: label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? 17 : 14, fontWeight: 850, overflowWrap: "anywhere", whiteSpace: label === "Lisätiedot" ? "pre-wrap" : "normal" }}>{value}</div>
                               </div>
                             ))}
                           </div>
@@ -17859,12 +19017,12 @@ export default function App() {
                         <div style={{ ...(viewportWidth < 768 ? { display: "grid", gridTemplateColumns: "1fr", gap: 18 } : styles.grid2), margin: "16px 0 10px", padding: 15, borderRadius: 17, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
                           <div>
                             <div style={styles.muted}><strong>Erän tiedot</strong></div>
-                            {mixedOffer ? <div style={{ ...styles.noticeInfo, marginBottom: 8 }}>Tämä monilajinen erä myydään kokonaisuutena. Kalalajit, hinnat ja erätunnukset näkyvät alla riveittäin.</div> : null}
+                            {mixedOffer ? <div style={{ ...styles.noticeInfo, marginBottom: 8 }}>Tämä monilajinen erä myydään kokonaisuutena. Kalalajit ja hinnat näkyvät alla riveittäin.</div> : null}
                             <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
                               {mixedOffer
                                 ? (formatSpeciesSummaryText(o.species_summary, {
                                     hideTraceability: !showTraceability,
-                                    hidePrice: !mixedOffer,
+                                    hidePrice: !mixedOffer || (isBuyerOfferAccepted(o.status) && o.counter_price_per_kg != null && o.counter_price_per_kg !== ""),
                                     hideCatchDate: !mixedOffer,
                                   }) || "-")
                                 : (getOfferSpeciesHeadline(o.species_summary, {
@@ -17892,7 +19050,6 @@ export default function App() {
                             <div style={styles.muted}>Toimitustapa: {sellerInfo.deliveryMethod || "-"}</div>
                             <div style={styles.muted}>Kulu: {ownDeliveryPrice != null ? formatDeliveryPrice(ownDeliveryPrice) : (sellerInfo.deliveryCost !== "" && sellerInfo.deliveryCost != null ? `${sellerInfo.deliveryCost} €` : "-")}</div>
                             <div style={styles.muted}>Aikaisin toimitus: {sellerInfo.earliestDeliveryDate || "-"}</div>
-                            <div style={styles.muted}>Kylmäkuljetus: {sellerInfo.coldTransport ? "kyllä" : "ei"}</div>
                             {visibleAdditionalNotes ? <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>{visibleAdditionalNotes}</div> : <div style={styles.muted}>Ei lisätietoja</div>}
                           </div>
                         </div>
@@ -17942,10 +19099,9 @@ export default function App() {
                                     return;
                                   }
                                   setBuyerOfferInlineError({ offerId: "", message: "" });
-                                  if (o.status === "sent") {
-                                    const viewedOk = await markBuyerOfferViewed(o);
-                                    if (!viewedOk) return;
-                                  }
+                                  // Show the purchase confirmation immediately. Reserving is
+                                  // valid directly from a newly sent offer, so waiting for a
+                                  // separate "viewed" network update only delays the buyer.
                                   await onReserve(o);
                                 }}
                               >
@@ -18032,7 +19188,7 @@ export default function App() {
                           {o.status !== "accepted" && o.status !== "sold" ? <button style={{ ...styles.button, background: "#fee2e2", borderColor: "#fca5a5", color: "#b91c1c" }} onClick={() => onRejectBuyerOffer(o)}>Hylkää</button> : null}
                         </div>
 
-                        {isActive ? (
+                        {(isActive || o.status === "accepted") ? (
                           <div style={{ ...styles.stack, marginTop: 12 }}>
                             {o.status === "accepted" ? (
                           <div style={styles.noticeSuccess}>
@@ -18056,7 +19212,6 @@ export default function App() {
                             <div style={styles.muted}>Toimitustapa: {sellerInfo.deliveryMethod || "-"}</div>
                             <div style={styles.muted}>Toimituskulu: {sellerInfo.deliveryCost !== "" && sellerInfo.deliveryCost != null ? `${sellerInfo.deliveryCost} €` : "-"}</div>
                             <div style={styles.muted}>Aikaisin toimitus: {sellerInfo.earliestDeliveryDate || "-"}</div>
-                            <div style={styles.muted}>Kylmäkuljetus: {sellerInfo.coldTransport ? "kyllä" : "ei"}</div>
                             <div style={styles.muted}>Toimituksen tila: {fulfillmentStatusLabel(o.fulfillment_status)}</div>
                             {!["delivered", "received"].includes(String(o.fulfillment_status || "")) ? (
                               <div style={styles.noticeInfo}>
@@ -18276,7 +19431,7 @@ export default function App() {
     : styles.tab;
   const visibleTabIds = [
     "dashboard",
-    ...(profile.role !== "buyer" ? ["add", ...getSellerSalesTabs(profile.role), "entries"] : getSellerSalesTabs(profile.role)),
+    ...(profile.role !== "buyer" ? ["add", "entries", ...getSellerSalesTabs(profile.role)] : getSellerSalesTabs(profile.role)),
     ...(auctionsAvailable && ["member", "owner"].includes(profile.role) ? ["auctions"] : []),
     "reports",
     ...(profile.role === "member" ? ["billing"] : []),
@@ -18388,10 +19543,10 @@ export default function App() {
       deliveryMethod: "Nouto",
       deliveryArea: savedPickupAddress,
       deliveryDestinations: [],
-      consumerPickupMunicipality: previous.consumerPickupMunicipality || profile.city || "",
+      consumerPickupMunicipality: previous.consumerPickupMunicipality || lastConsumerPickup.municipality || profile.city || "",
       consumerPickupLocation: previous.consumerPickupLocationEdited
         ? previous.consumerPickupLocation
-        : (previous.consumerPickupLocation || savedPickupAddress),
+        : (previous.consumerPickupLocation || lastConsumerPickup.location || savedPickupAddress),
     }));
     handleVisibleTabChange("add");
   };
@@ -18421,6 +19576,29 @@ export default function App() {
         minHeight: "100dvh",
       } : {}),
     }}>
+      {(pullRefreshDistance > 0 || pullRefreshing) ? (
+        <div
+          aria-live="polite"
+          style={{
+            position: "fixed",
+            zIndex: 5000,
+            top: "max(8px, env(safe-area-inset-top))",
+            left: "50%",
+            transform: `translate(-50%, ${pullRefreshing ? 0 : Math.min(16, pullRefreshDistance / 5)}px)`,
+            padding: "8px 14px",
+            borderRadius: 999,
+            background: "#1d4ed8",
+            color: "#fff",
+            fontSize: 13,
+            fontWeight: 800,
+            boxShadow: "0 8px 20px rgba(30, 64, 175, .28)",
+            pointerEvents: "none",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {pullRefreshing ? "Päivitetään…" : pullRefreshDistance >= pullRefreshThreshold ? "Vapauta päivittääksesi" : "Vedä alas päivittääksesi"}
+        </div>
+      ) : null}
       <div style={styles.container}>
         <div style={{ ...styles.card, ...styles.headerCard, position: "relative", paddingRight: viewportWidth < 560 ? styles.headerCard.padding : 76 }}>
           <button
@@ -18540,8 +19718,8 @@ export default function App() {
                   <div style={{ ...styles.noticeInfo, ...(hasFisherPremium ? styles.noticeSuccess : styles.noticeWarning) }}>
                     <strong>{hasFisherPremium ? "Kalastajan Premium aktiivinen." : "Kalastajan Premium ei ole aktiivinen."}</strong>{" "}
                     {hasFisherPremium
-                      ? "Voit käyttää jäljitettävyystunnuksia, etikettien tulostusta, myyntiin tarjoamista ja virallista saalisilmoitusta."
-                      : "Ilmaisversiossa voit kirjata ja selata saaliita. Premium avaa myynnin, jäljitettävyyden, etiketit ja virallisen saalisilmoituksen."}
+                      ? "Voit käyttää jäljitettävyystunnuksia, etikettien tulostusta, myyntiin tarjoamista ja saalisraporttia."
+                      : "Ilmaisversiossa voit kirjata ja selata saaliita. Premium avaa myynnin, jäljitettävyyden, etiketit ja saalisraportin."}
                   </div>
                   {!hasFisherPremium && (isGooglePlayBillingAvailable() || isAppleStoreKitAvailable()) ? (
                     <div style={{ ...styles.row, flexWrap: "wrap" }}>
@@ -19085,6 +20263,15 @@ export default function App() {
                 >
                   Avaa tukkumyynti
                 </button>
+                {auctionsAvailable && ["member", "owner"].includes(profile.role) ? (
+                  <button
+                    type="button"
+                    style={{ ...styles.button, flex: "1 1 220px", minHeight: 58, borderColor: "#c4b5fd", color: "#6d28d9", background: "#f5f3ff" }}
+                    onClick={() => handleVisibleTabChange("auctions")}
+                  >
+                    Avaa huutokaupat
+                  </button>
+                ) : null}
               </div>
             </div>
             <div style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", padding: "4px 2px 0" }}>
@@ -19291,10 +20478,10 @@ export default function App() {
                           <div style={styles.rowBetween}>
                             <div style={{ ...styles.stack, gap: 6 }}>
                               <div><strong>{formatSpeciesForSale(entry.species)}</strong></div>
-                              <div style={styles.muted}>{entry.kilos} kg · {entry.date} · {entry.batchId}</div>
+                              <div style={styles.muted}>{entry.kilos} kg · {formatFinnishDate(entry.date)}</div>
                             </div>
                             <div style={styles.qrBlock}>
-                              <img src={getBatchQrImageUrl(entry.batchId)} alt={`QR ${entry.batchId}`} style={styles.qrImage} />
+                              <img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi lähde-erälle" style={styles.qrImage} />
                               <div style={styles.small}>Lähde-erän QR</div>
                             </div>
                           </div>
@@ -19460,7 +20647,6 @@ export default function App() {
                 {processedForm.listForSale ? (
                   <>
                 <div style={styles.field}><label>Aikaisin toimitus</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.earliestDeliveryDate} onChange={(e) => setProcessedForm({ ...processedForm, earliestDeliveryDate: e.target.value })} /></div>
-                <div style={styles.field}><label><input type="checkbox" checked={processedForm.coldTransport} onChange={(e) => setProcessedForm({ ...processedForm, coldTransport: e.target.checked })} /> Kylmäkuljetus</label></div>
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <div style={{ ...styles.offerBox, ...styles.stack, ...(!DELIVERY_COMPETITION_AVAILABLE ? styles.disabledSection : null) }}>
                     <label><input type="checkbox" checked={DELIVERY_COMPETITION_AVAILABLE && processedForm.deliveryPossible} disabled /> Kilpailuta kuljetus</label>
@@ -19833,10 +21019,10 @@ export default function App() {
                   <LandingPlaceInput
                     value={form.landingPlace}
                     onChange={(e) => setForm({ ...form, landingPlace: e.target.value })}
-                    options={savedLandingPlaces}
+                    options={landingPlaceOptions}
                   />
                   <div style={{ ...styles.small, marginTop: 6 }}>
-                    Kirjaa purkamispaikka aina tähän. Virallinen saalisilmoitus tarvitsee purkamispaikan numeroinnin.
+                    Kirjoita uusi purkamispaikka tai valitse aiemmin käytetty paikka kolmiosta. Uusi paikka tulee listaan saaliin tallennuksen jälkeen.
                   </div>
                 </div>
                 <div style={styles.field}><label>Tarkempi pyyntipaikka</label><input style={styles.input} value={form.spot} onChange={(e) => setForm({ ...form, spot: e.target.value })} placeholder="Esim. Isoselkä" /></div>
@@ -19919,7 +21105,20 @@ export default function App() {
                   </>
                 ) : null}
                 <div style={{ ...styles.field, ...styles.fieldFull, ...styles.speciesBox, ...styles.stack }}>
-                  <div style={styles.rowBetween}><div><label>KALAERÄ</label></div><button style={styles.button} type="button" onClick={addSpeciesRow}>Lisää laji</button></div>
+                  <div style={{ ...styles.rowBetween, gap: 12, alignItems: "center" }}>
+                    <div>
+                      <label>KALAERÄ</label>
+                      <div style={{ ...styles.small, marginTop: 4 }}>Onko saaliissa useampaa kalalajia? Lisää jokainen laji omalle rivilleen.</div>
+                    </div>
+                    <button
+                      style={{ ...styles.button, ...styles.primaryButton, fontWeight: 800, whiteSpace: "nowrap", boxShadow: "0 7px 16px rgba(13, 148, 136, 0.22)" }}
+                      type="button"
+                      onClick={addSpeciesRow}
+                      aria-label="Lisää toinen kalalaji kalaerään"
+                    >
+                      + Lisää toinen laji
+                    </button>
+                  </div>
                   {form.effortOnly ? <div style={styles.noticeInfo}>Saalismäärät jätetään tyhjiksi, koska tallennat vain pyyntiponnistuksen.</div> : null}
                   {speciesRows.map((row, index) => {
                     const isCrayfishRow = isCrayfishSpecies(getSpeciesRowLabel(row));
@@ -19948,7 +21147,13 @@ export default function App() {
                             </div>
                           ) : null}
                         </div>
-                        <div style={styles.field}><label>Kg</label><input style={styles.input} type="number" min="0" step={isMarineCatchForm(form, catchAreaSelector) ? "any" : "1"} placeholder="0" value={row.kilos} disabled={form.effortOnly} onChange={(e) => updateSpeciesRow(row.id, "kilos", e.target.value)} /></div>
+                        <div style={styles.field}>
+                          <label>Kg</label>
+                          <input style={styles.input} type="number" min="0" step={isMarineCatchForm(form, catchAreaSelector) ? "any" : "1"} placeholder="0" value={row.kilos} disabled={form.effortOnly} onChange={(e) => updateSpeciesRow(row.id, "kilos", e.target.value)} />
+                          {isCrayfishRow && getCrayfishAverageWeightGrams(getSpeciesRowLabel(row)) != null ? (
+                            <div style={styles.small}>Täytetään kappalemäärästä Luken keskipainolla ({getCrayfishAverageWeightGrams(getSpeciesRowLabel(row)).toLocaleString("fi-FI", { maximumFractionDigits: 2 })} g/kpl). Voit korjata punnittuun painoon.</div>
+                          ) : null}
+                        </div>
                         <div style={styles.field}>
                           <label>{`${form.saleMode === "auction" ? "Huutokaupan lähtöhinta" : form.saleMode === "fixed" ? "Kiinteä myyntihinta" : "Hinta"} ALV 0 % (€/${getSpeciesPriceUnit(getSpeciesRowLabel(row))})`}</label>
                           <input
@@ -19985,63 +21190,55 @@ export default function App() {
                     );
                   })}
                 </div>
-                <div style={styles.field}><label>{isMarineCatchForm(form, catchAreaSelector) ? "Merialueen pyydys" : "Pyydys"}</label><select style={styles.input} value={!isMarineCatchForm(form, catchAreaSelector) && form.inlandGearPresetId ? getInlandGearPresetOptionValue(form.inlandGearPresetId) : form.gear} onChange={(e) => {
-                  const selectedValue = e.target.value;
-                  const selectedPresetId = getInlandGearPresetIdFromOption(selectedValue);
-                  const selectedPreset = selectedPresetId
-                    ? savedInlandGearPresets.find((item) => item.id === selectedPresetId) || null
-                    : null;
-                  const nextGear = selectedPreset?.gearName || selectedValue;
-                  const nextMarineGear = marineGearTypes.find((item) => item.name === nextGear) || null;
-                  const normalizedNextGear = normalizeCatchGearValue(nextGear);
-                  const nextInlandGear = getInlandGearMeta(nextGear);
-                  const nextGearDefaults = getStoredGearProfile({ gearProfiles: savedGearProfiles }, nextGear);
-                  const rememberedSpeciesMeshSize = normalizedNextGear === "Verkko"
-                    ? findLatestSpeciesNetMeshSize(entries, getSpeciesRowLabel(speciesRows[0]), profile?.id)
-                    : "";
-                  setForm((prev) => ({
-                    ...prev,
-                    gear: nextGear,
-                    marineGearCode: isMarineCatchForm(prev, catchAreaSelector) ? (nextMarineGear?.code || "") : "",
-                    inlandGearCode: isMarineCatchForm(prev, catchAreaSelector) ? "" : (nextInlandGear?.code || ""),
-                    inlandGearPresetId: selectedPreset?.id || "",
-                    gearCount: nextInlandGear?.fixedCount === 1 ? "1" : (nextGearDefaults.gearCount || ""),
-                    fishingDurationDays: nextGearDefaults.fishingDurationDays || "",
-                    fishingSecondaryValue: nextGearDefaults.fishingSecondaryValue || "",
-                    netHeight: selectedPreset?.netHeight || (nextInlandGear?.technicalFields.includes("height") || normalizedNextGear === "Verkko" ? nextGearDefaults.netHeight || "" : ""),
-                    netMeshSize: selectedPreset?.netMeshSize || (normalizedNextGear === "Verkko"
-                      ? rememberedSpeciesMeshSize
-                      : nextInlandGear?.technicalFields.includes("mesh") ? nextGearDefaults.netMeshSize || "" : ""),
-                    gearLength: selectedPreset?.gearLength || (nextInlandGear?.technicalFields.includes("length") ? nextGearDefaults.gearLength || "" : ""),
-                    gearWidth: selectedPreset?.gearWidth || (nextInlandGear?.technicalFields.includes("width") ? nextGearDefaults.gearWidth || "" : ""),
-                    otherGearName: selectedPreset?.otherGearName || (nextInlandGear?.requiresOtherName ? nextGearDefaults.otherGearName || "" : ""),
-                    fykeHeight: normalizedNextGear === "Rysä" ? nextGearDefaults.fykeHeight || "" : "",
-                  }));
-                  setSavedGearCountOptions(nextGearDefaults.gearCountOptions || []);
-                  setSavedFishingDurationOptions(nextGearDefaults.fishingDurationOptions || []);
-                  setSavedNetHeightOptions(normalizedNextGear === "Verkko" ? nextGearDefaults.netHeightOptions || [] : []);
-                  setSavedNetMeshSizeOptions(normalizedNextGear === "Verkko" ? nextGearDefaults.netMeshSizeOptions || [] : []);
-                  setSavedFykeHeightOptions(normalizedNextGear === "Rysä" ? nextGearDefaults.fykeHeightOptions || [] : []);
-                }}>
-                  {isMarineCatchForm(form, catchAreaSelector) ? marineGearTypes.map((item) => (
-                    <option key={item.name} value={item.name}>{item.name}</option>
-                  )) : (
-                    <>
-                      {savedInlandGearPresets.length > 0 ? (
-                        <optgroup label="Tallennetut pyydykset">
-                          {savedInlandGearPresets.map((preset) => (
-                            <option key={preset.id} value={getInlandGearPresetOptionValue(preset.id)}>
-                              {formatInlandGearPresetLabel(preset)}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ) : null}
-                      <optgroup label="Pyydystyypit">
-                        {gearTypes.map((gear) => <option key={gear} value={gear}>{gear}</option>)}
-                      </optgroup>
-                    </>
+                <div style={styles.field}><label>{isMarineCatchForm(form, catchAreaSelector) ? "Merialueen pyydys" : "Pyydys"}</label>
+                  {isMarineCatchForm(form, catchAreaSelector) ? (
+                    <select style={styles.input} value={form.gear} onChange={(event) => applyCatchGearSelection(event.target.value)}>
+                      {marineGearTypes.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+                    </select>
+                  ) : (
+                    <details style={{ position: "relative" }}>
+                      <summary style={{ ...styles.input, cursor: "pointer", listStyle: "none", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <span>{form.inlandGearPresetId ? formatInlandGearPresetLabel(savedInlandGearPresets.find((preset) => preset.id === form.inlandGearPresetId)) : form.gear}</span>
+                        <span aria-hidden="true">⌄</span>
+                      </summary>
+                      <div style={{ marginTop: 6, border: "1px solid #cbd5e1", borderRadius: 12, background: "#ffffff", padding: 10, display: "grid", gap: 6, boxShadow: "0 6px 16px rgba(15, 23, 42, 0.08)" }}>
+                        {savedInlandGearPresets.length > 0 ? (
+                          <>
+                            <div style={{ padding: "2px 4px 4px", color: "#0f766e", fontWeight: 800, fontSize: 14 }}>Tallennetut pyydykset</div>
+                            {savedInlandGearPresets.map((preset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                style={{ ...styles.button, width: "100%", minHeight: 42, padding: "9px 12px", textAlign: "left", background: preset.id === form.inlandGearPresetId ? "#dcfce7" : "#f8fafc", borderColor: preset.id === form.inlandGearPresetId ? "#86efac" : "#e2e8f0" }}
+                                onClick={(event) => {
+                                  applyCatchGearSelection(getInlandGearPresetOptionValue(preset.id));
+                                  event.currentTarget.closest("details")?.removeAttribute("open");
+                                }}
+                              >
+                                {formatInlandGearPresetLabel(preset)}
+                              </button>
+                            ))}
+                          </>
+                        ) : (
+                          <div style={{ padding: "2px 4px 4px", color: "#64748b", fontSize: 14 }}>Ei vielä tallennettuja pyydyksiä.</div>
+                        )}
+                        <div style={{ marginTop: 4, padding: "8px 4px 4px", borderTop: "1px solid #e2e8f0", color: "#475569", fontWeight: 800, fontSize: 14 }}>Valitse pyydystyyppi</div>
+                        {gearTypes.map((gear) => (
+                          <button
+                            key={gear}
+                            type="button"
+                            style={{ ...styles.button, width: "100%", minHeight: 42, padding: "9px 12px", textAlign: "left", background: !form.inlandGearPresetId && gear === form.gear ? "#eff6ff" : "#ffffff" }}
+                            onClick={(event) => {
+                              applyCatchGearSelection(gear);
+                              event.currentTarget.closest("details")?.removeAttribute("open");
+                            }}
+                          >
+                            {gear}
+                          </button>
+                        ))}
+                      </div>
+                    </details>
                   )}
-                </select>
                   {!isMarineCatchForm(form, catchAreaSelector) ? (
                     <div style={styles.small}>Tallennetun pyydyksen valinta täyttää sen tekniset tiedot automaattisesti.</div>
                   ) : null}
@@ -20371,8 +21568,8 @@ export default function App() {
                               deliveryMethod: "Nouto",
                               deliveryArea: savedPickupAddress,
                               deliveryDestinations: [],
-                              consumerPickupMunicipality: prev.consumerPickupMunicipality || profile.city || "",
-                              consumerPickupLocation: prev.consumerPickupLocationEdited ? prev.consumerPickupLocation : (prev.consumerPickupLocation || savedPickupAddress),
+                              consumerPickupMunicipality: prev.consumerPickupMunicipality || lastConsumerPickup.municipality || profile.city || "",
+                              consumerPickupLocation: prev.consumerPickupLocationEdited ? prev.consumerPickupLocation : (prev.consumerPickupLocation || lastConsumerPickup.location || savedPickupAddress),
                               ...(isCrayfishSpecies(getSpeciesRowLabel(speciesRows[0]))
                                 ? { consumerSaleUnitType: "piece", consumerVariants: [createConsumerSaleVariant("piece")] }
                                 : {}),
@@ -20520,6 +21717,7 @@ export default function App() {
                         <div style={styles.small}>Valitut maksutavat näytetään kuluttajalle ennen varausta ja varausvahvistuksessa.</div>
                       </div>
                       <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>Kuluttajalle näkyvä kuvaus</label><textarea style={styles.textarea} value={form.consumerDescription} onChange={(event) => setForm((prev) => ({ ...prev, consumerDescription: event.target.value }))} placeholder="Kerro käsittelystä, tuoreudesta ja noudosta." /></div>
+                      <label style={{ ...styles.field, gridColumn: "1 / -1", display: "flex", flexDirection: "row", alignItems: "center", gap: 9 }}><input type="checkbox" checked={Boolean(form.consumerIsThawed)} onChange={(event) => setForm((prev) => ({ ...prev, consumerIsThawed: event.target.checked }))} /><span>Tuote on sulatettu ennen myyntiä</span></label>
                     </div>
                     <div style={styles.small}>{form.consumerSaleUnitType === "piece" ? "Kuluttaja voi varata samalla kertaa useita rapukokoluokkia. Jokaisen koon saldo vähenee varatulla kappalemäärällä." : form.consumerSaleUnitType === "whole_fish" ? "Kuluttaja varaa kappalemäärän. Sovellus näyttää paino- ja hinta-arvion, ja lopullinen hinta lasketaan punnitusta painosta noudon yhteydessä." : "Kuluttaja voi yhdistää samaan varaukseen useita pakkauskokoja, esimerkiksi 4 × 1 kg + 1 × 0,5 kg."}</div>
                     <div style={styles.noticeInfo}>Kuluttaja maksaa suoraan kalastajalle valitulla maksutavalla. Palvelu kirjaa jokaisesta tehdystä tilauksesta 8 % komission verottomasta myyntiarvosta myös silloin, jos tilausta ei myöhemmin noudeta tai se perutaan.</div>
@@ -20572,7 +21770,6 @@ export default function App() {
                   </div>
                 ) : null}
                 {form.saleMode !== "consumer" ? <div style={styles.field}><label>Aikaisin toimitus</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={form.earliestDeliveryDate} onChange={(e) => setForm({ ...form, earliestDeliveryDate: e.target.value })} /></div> : null}
-                {form.saleMode !== "consumer" ? <div style={styles.field}><label><input type="checkbox" checked={form.coldTransport} onChange={(e) => setForm({ ...form, coldTransport: e.target.checked })} /> Kylmäkuljetus</label></div> : null}
                 {form.saleMode === "fixed" ? <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <div style={{ ...styles.offerBox, ...styles.stack, ...(!DELIVERY_COMPETITION_AVAILABLE ? styles.disabledSection : null) }}>
                     <label><input type="checkbox" checked={DELIVERY_COMPETITION_AVAILABLE && form.deliveryPossible} disabled /> Kilpailuta kuljetus</label>
@@ -20801,6 +21998,23 @@ export default function App() {
                 {form.saleMode === "fixed" ? (
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <div style={{ ...styles.offerBox, ...styles.stack }}>
+                    <div style={{ ...styles.field, border: "1px solid #86efac", borderRadius: 14, padding: 12, background: "rgba(255,255,255,0.72)" }}>
+                      <label>Tuotteen tai saaliin kuva (valinnainen)</label>
+                      <div style={styles.small}>Kuva näkyy tarjouksen vastaanottaville yritysostajille. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.</div>
+                      <div style={{ ...styles.row, alignItems: "center", flexWrap: "wrap", marginTop: 9 }}>
+                        <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
+                          {fixedPriceOfferImageFile ? "Vaihda kuva" : "Valitse kuva"}
+                          <input type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
+                        </label>
+                        <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
+                          Ota kuva
+                          <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
+                        </label>
+                        {fixedPriceOfferImageFile ? <span style={{ ...styles.small, overflowWrap: "anywhere" }}>{fixedPriceOfferImageFile.name}</span> : null}
+                        {fixedPriceOfferImageFile ? <button type="button" style={styles.button} onClick={() => { setFixedPriceOfferImageFile(null); setFixedPriceOfferImagePreviewUrl(""); }}>Poista kuva</button> : null}
+                      </div>
+                      {fixedPriceOfferImagePreviewUrl ? <img src={fixedPriceOfferImagePreviewUrl} alt="Tarjouskuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #86efac" }} /> : null}
+                    </div>
                     <div>
                       <label>Tarjoa erää myyntiin</label>
                       <div style={styles.small}>Valitse, lähetetäänkö kalaerä ostajaryhmille vai vain nimetyille sopimusostajille.</div>
@@ -20954,8 +22168,7 @@ export default function App() {
                         {entry.packageCount !== "" ? <span style={styles.badge}>{entry.packageCount} pkt</span> : null}
                       </div>
                       <div style={styles.muted}>{entry.productionDate} · {entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
-                      {entry.batchId ? <div style={styles.muted}>Erätunnus: {entry.batchId}</div> : null}
-                      {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt={`QR ${entry.batchId}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                      {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                       <div style={styles.muted}>Raaka-aine: {entry.speciesSummary || "-"}</div>
                       {Array.isArray(entry.sourceBatches) && entry.sourceBatches.length > 0 ? (
                         <div style={{ ...styles.stack, gap: 8, marginTop: 8 }}>
@@ -20964,13 +22177,12 @@ export default function App() {
                             <div key={`${entry.id}-${source.batchId}-${source.sourceEntryId || source.species}`} style={{ ...styles.entry, background: "#f8fbff", padding: 12 }}>
                               <div style={styles.rowBetween}>
                                 <div style={{ ...styles.stack, gap: 6 }}>
-                                  <div style={styles.muted}>Erätunnus: {source.batchId}</div>
                                   <div style={styles.muted}>Laji: {formatSpeciesForSale(source.species)}</div>
                                   <div style={styles.muted}>Määrä: {source.kilos !== "" && source.kilos != null ? `${source.kilos} kg` : "-"}</div>
                                 </div>
                                 {source.qrImageUrl ? (
                                   <div style={styles.qrBlock}>
-                                    <img src={source.qrImageUrl} alt={`QR ${source.batchId}`} style={styles.qrImage} />
+                                    <img src={source.qrImageUrl} alt="QR-koodi lähde-erälle" style={styles.qrImage} />
                                     <div style={styles.small}>Lähde-erän QR</div>
                                   </div>
                                 ) : null}
@@ -20981,7 +22193,7 @@ export default function App() {
                       ) : null}
                       <div style={styles.muted}>Parasta ennen: {entry.bestBeforeDate || "-"}</div>
                       {isEntryOfferedForSale(entry) ? (
-                        <div style={styles.muted}>Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"} · Kylmäkuljetus {entry.coldTransport ? "kyllä" : "ei"}</div>
+                        <div style={styles.muted}>Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"}</div>
                       ) : null}
                       {entry.notes ? <div style={styles.muted}>{entry.notes}</div> : null}
                     </div>
@@ -21036,17 +22248,17 @@ export default function App() {
                             {formatSpeciesForSale(entry.species)}
                           </div>
                           <div style={{ fontSize: 18, fontWeight: 700, color: "#1d4ed8", marginBottom: 10 }}>
-                            Pyyntipäivä: {entry.date || "-"}
+                            Pyyntipäivä: {formatFinnishDate(entry.date, "-")}
                           </div>
                           <div style={styles.entryBadges}>
                             <span style={styles.badge}>{formatCatchEntryQuantity(entry)}</span>
                             <span style={styles.badge}>{formatCatchGearDisplay(entry)}</span>
                             <span style={styles.badge}>{entry.ownerName}</span>
+                            {entry.pendingOfflineSync ? <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74", color: "#9a3412" }}>Odottaa synkronointia</span> : null}
                           </div>
                           <div style={styles.muted}>{entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
                           {entry.landingPlace ? <div style={styles.muted}>Purkamispaikka: {entry.landingPlace}</div> : null}
-                          {entry.batchId ? <div style={styles.muted}>Erätunnus: {entry.batchId}</div> : null}
-                          {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt={`QR ${entry.batchId}`} style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
+                          {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
                           {entry.pricePerKg !== "" && entry.pricePerKg != null ? <div style={styles.muted}>Hinta ALV 0 %: {formatEntryPrice(entry.species, entry.pricePerKg)}</div> : null}
                           {entry.pricePerKg !== "" && entry.pricePerKg != null ? <div style={styles.muted}>{`Hinta sis. ALV ${formatVatPercent()} %:`} {formatEntryGrossPrice(entry.species, entry.pricePerKg)}</div> : null}
                           {entry.gearCount ? <div style={styles.muted}>Pyydysten määrä: {entry.gearCount}</div> : null}
@@ -21067,13 +22279,21 @@ export default function App() {
                             </div>
                           ) : null}
                           {isEntryOfferedForSale(entry) ? (
-                            <div style={styles.muted}>Yritysmyynnissä {Number(entry.businessSaleKilos || entry.kilos || 0).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg · Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"} · Kylmäkuljetus {entry.coldTransport ? "kyllä" : "ei"}</div>
+                            <div style={styles.muted}>Yritysmyynnissä {Number(entry.businessSaleKilos || entry.kilos || 0).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg · Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"}</div>
                           ) : null}
                           {entry.commercialFishingId ? <div style={styles.muted}>Kaupallisen kalastajan tunnus: {entry.commercialFishingId}</div> : null}
+                          {entry.pendingOfflineSync ? <div style={{ ...styles.small, marginTop: 8, color: "#9a3412" }}>Tallennettu turvallisesti tähän puhelimeen. Myynti ja muokkaus avautuvat, kun yhteys palautuu ja erä on synkronoitu.</div> : null}
                         </div>
                         <div style={styles.row}>
-                          {String(entry.ownerUserId || profile.id) === String(profile.id) ? (
+                          {String(entry.ownerUserId || profile.id) === String(profile.id) && !entry.pendingOfflineSync ? (
                             <>
+                              <button
+                                type="button"
+                                style={styles.button}
+                                onClick={() => openCatchEntryEdit(entry)}
+                              >
+                                Muokkaa kalaerää
+                              </button>
                               {!isEntryOfferedForSale(entry) ? (
                                 <button
                                   style={{
@@ -21116,7 +22336,7 @@ export default function App() {
                             </>
                           ) : null}
                           {canPrintCatchLabels(entry) ? (
-                            <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => { setLabelPrintEntry(entry); setLabelPrintCount(isThermalCatchLabelFormat(labelPrintFormat) ? 1 : 10); setLabelPrintCrayfishSize(getCrayfishSizeLabel(entry.species)); setLabelPrintPieceCount(""); setLabelPrintWeightKg(""); setLabelPrintProductForm(getCatchLabelProductForm(entry.species)); setLabelPrintUseByDate(""); }}>
+                            <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => { setLabelPrintEntry(entry); setLabelPrintCount(isThermalCatchLabelFormat(labelPrintFormat) ? 1 : 10); setLabelPrintCrayfishSize(getCrayfishSizeLabel(entry.species)); setLabelPrintPieceCount(""); setLabelPrintWeightKg(""); setLabelPrintProductForm(getCatchLabelProductForm(entry.species)); setLabelPrintProductState(isCrayfishSpecies(entry.species) ? "live" : "fresh"); setLabelPrintFreezeDate(""); setLabelPrintBestBeforeDate(""); setLabelPrintUseByDate(""); }}>
                               Tulosta etiketit
                             </button>
                           ) : profile.role === "member" && !hasFisherPremium ? (
@@ -21138,6 +22358,81 @@ export default function App() {
           )
         ) : null}
 
+        {editingCatchEntry && editingCatchDraft ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Muokkaa kalaerää"
+            style={{ position: "fixed", inset: 0, zIndex: 4000, display: "grid", placeItems: "center", padding: 14, background: "rgba(15, 35, 27, 0.66)" }}
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !catchEditSaving) {
+                setEditingCatchEntry(null);
+                setEditingCatchDraft(null);
+              }
+            }}
+          >
+            <div style={{ width: "min(720px, 100%)", maxHeight: "calc(100vh - 28px)", overflowY: "auto", background: "#fff", borderRadius: 18, padding: 20, boxShadow: "0 24px 60px rgba(15, 23, 42, 0.3)", display: "grid", gap: 14 }}>
+              <div style={styles.rowBetween}>
+                <div>
+                  <strong style={{ fontSize: 22 }}>Muokkaa kalaerää</strong>
+                  <div style={styles.small}>{formatSpeciesForSale(editingCatchEntry.species)} · jäljitettävyystunnus ei muutu</div>
+                </div>
+                <button type="button" style={styles.button} disabled={catchEditSaving} onClick={() => { setEditingCatchEntry(null); setEditingCatchDraft(null); }}>Sulje</button>
+              </div>
+              <div style={{ ...styles.noticeInfo, margin: 0 }}>
+                Täydennä vanhan erän puuttuvat tiedot tai korjaa esimerkiksi punnituksen jälkeen tarkentunut kokonaispaino. Sisävesierässä pyydystiedot tarkistetaan tallennettaessa, jotta saalisilmoitus voidaan muodostaa myöhemmin. Myynnissä olevaa tai kuluttajille julkaistua erää ei voi muokata ennen kuin se poistetaan myynnistä.
+              </div>
+              <div style={{ ...styles.formGrid, gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+                <div style={styles.field}><label>Pyyntipäivä</label><input style={styles.input} type="date" value={editingCatchDraft.date} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, date: event.target.value }))} /></div>
+                <div style={styles.field}><label>Paino kg</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.kilos} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, kilos: event.target.value }))} /></div>
+                <div style={styles.field}><label>Kappalemäärä</label><input style={styles.input} inputMode="numeric" value={editingCatchDraft.count} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, count: event.target.value }))} /></div>
+                <div style={styles.field}><label>Alue / järvi</label><input style={styles.input} value={editingCatchDraft.area} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, area: event.target.value }))} /></div>
+                <div style={styles.field}><label>Paikkakunta</label><input style={styles.input} value={editingCatchDraft.municipality} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, municipality: event.target.value }))} /></div>
+                <div style={styles.field}><label>Purkamispaikka</label><input style={styles.input} value={editingCatchDraft.landingPlace} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, landingPlace: event.target.value }))} /></div>
+                <div style={styles.field}><label>Tarkempi paikka</label><input style={styles.input} value={editingCatchDraft.spot} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, spot: event.target.value }))} /></div>
+                {String(editingCatchEntry.waterType || "") !== WATER_TYPE_SEA ? (
+                  <div style={styles.field}>
+                    <label>Pyydys</label>
+                    <select
+                      style={styles.input}
+                      value={editingCatchDraft.inlandGearCode || getInlandGearCode(editingCatchDraft.gear)}
+                      onChange={(event) => {
+                        const selectedGear = getInlandGearMeta(event.target.value);
+                        setEditingCatchDraft((current) => ({
+                          ...current,
+                          inlandGearCode: selectedGear?.code || "",
+                          gear: selectedGear?.name || "",
+                          gearCount: selectedGear?.fixedCount === 1 ? "1" : current.gearCount,
+                        }));
+                      }}
+                    >
+                      <option value="">Valitse pyydys</option>
+                      {INLAND_GEAR_CATALOG.map((gear) => <option key={gear.code} value={gear.code}>{gear.name}</option>)}
+                    </select>
+                  </div>
+                ) : <div style={styles.field}><label>Pyydys</label><input style={styles.input} value={editingCatchDraft.gear} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gear: event.target.value }))} /></div>}
+                <div style={styles.field}><label>Pyydysten määrä</label><input style={styles.input} inputMode="numeric" value={editingCatchDraft.gearCount} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearCount: event.target.value }))} /></div>
+                <div style={styles.field}>
+                  <label>{getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.effort === "time" ? "Pyyntiaika (hh:mm)" : "Pyyntipäivät"}</label>
+                  <input style={styles.input} value={editingCatchDraft.fishingDurationDays} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingDurationDays: event.target.value }))} placeholder={getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.effort === "time" ? "Esim. 06:30" : "Esim. 2"} />
+                </div>
+                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.secondaryField === "speed" ? <div style={styles.field}><label>Vetonopeus (m/min)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.fishingSecondaryValue} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingSecondaryValue: event.target.value }))} /></div> : null}
+                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.secondaryField === "haulLength" ? <div style={styles.field}><label>Vedon pituus (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.fishingSecondaryValue} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingSecondaryValue: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("mesh") ? <div style={styles.field}><label>Solmuväli (mm)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.netMeshSize} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, netMeshSize: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("height") ? <div style={styles.field}><label>Korkeus (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.netHeight} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, netHeight: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("length") ? <div style={styles.field}><label>Pituus (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.gearLength} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearLength: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("width") ? <div style={styles.field}><label>Leveys (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.gearWidth} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearWidth: event.target.value }))} /></div> : null}
+                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.requiresOtherName ? <div style={styles.field}><label>Muu pyydys, mikä?</label><input style={styles.input} value={editingCatchDraft.otherGearName} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, otherGearName: event.target.value }))} /></div> : null}
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Lisätiedot</label><textarea style={styles.textarea} value={editingCatchDraft.notes} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, notes: event.target.value }))} /></div>
+              </div>
+              <div style={{ ...styles.row, justifyContent: "flex-end" }}>
+                <button type="button" style={styles.button} disabled={catchEditSaving} onClick={() => { setEditingCatchEntry(null); setEditingCatchDraft(null); }}>Peruuta</button>
+                <button type="button" style={{ ...styles.button, ...styles.primaryButton }} disabled={catchEditSaving} onClick={saveCatchEntryEdit}>{catchEditSaving ? "Tallennetaan…" : "Tallenna muutokset"}</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {activeTab === CONSUMER_SALES_TAB && ["member", "owner"].includes(profile.role) ? (
           <ConsumerSellerPanel profile={profile} refreshToken={refreshTick} />
         ) : null}
@@ -21157,6 +22452,7 @@ export default function App() {
             onUpdateBuyerOfferStatus={onUpdateBuyerOfferStatus}
             onRemoveEntryFromSale={handleRemoveEntryFromSale}
             updateFulfillmentStatus={updateFulfillmentStatus}
+            onSaveShipmentDate={handleSaveShipmentDate}
             requestedOfferId={pendingOfferTarget?.offerId || focusedFixedOfferId || requestedOfferId}
             buyerTypeLabel={buyerTypeLabel}
             buyerStatusLabel={buyerStatusLabel}
@@ -21219,6 +22515,7 @@ export default function App() {
               onViewGroupInvoicePdf={handleViewSellerGroupInvoicePdf}
               onSendGroupInvoicePdf={handleSendSellerGroupInvoicePdf}
               onUpdateGroupBillingStatus={handleUpdateSellerGroupBillingStatus}
+              onSaveShipmentDate={handleSaveShipmentDate}
             />
         ) : null}
 
@@ -21510,11 +22807,15 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
             entry={savedCatchConsumerSaleEntry}
             profile={profile}
             accessToken={session?.access_token}
-            defaultPickupLocation={savedPickupAddress}
-            defaultPickupMunicipality={profile.city || ""}
+            defaultPickupLocation={lastConsumerPickup.location || savedPickupAddress}
+            defaultPickupMunicipality={lastConsumerPickup.municipality || profile.city || ""}
             publicAppBaseUrl={getPublicAppBaseUrl()}
             onClose={() => setSavedCatchConsumerSaleEntry(null)}
-            onPublished={({ listingUrl, notificationError, recipients, imageWarning }) => {
+            onPublished={({ listingUrl, notificationError, recipients, imageWarning, pickupLocation, pickupMunicipality }) => {
+              setLastConsumerPickup(saveConsumerPickupDefaults(profile, {
+                municipality: pickupMunicipality,
+                location: pickupLocation,
+              }));
               setSavedCatchConsumerSaleEntry(null);
               setAuthInfo(`Saaliserä julkaistiin vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetty tarjousta.${imageWarning ? `\n${imageWarning}` : ""}\n${notificationError ? "Kuluttajailmoitusten lähetys epäonnistui, mutta erä on julkaistu ja linkki toimii." : `Ilmoitus lähetettiin ${recipients} erää seuranneelle kuluttajalle.`}\nJulkinen linkki: ${listingUrl}`);
               setPendingOffersScrollTop(true);
@@ -21554,7 +22855,7 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                 <div>
                   <div style={{ fontSize: 22, fontWeight: 800 }}>Laita kalaerä myyntiin</div>
                   <div style={styles.muted}>
-                    {formatSpeciesForSale(catchSaleEntry.species)} · {formatCatchEntryQuantity(catchSaleEntry)} · {catchSaleEntry.batchId || "Erätunnus puuttuu"}
+                    {formatSpeciesForSale(catchSaleEntry.species)} · {formatCatchEntryQuantity(catchSaleEntry)}
                   </div>
                 </div>
                 <button style={styles.button} type="button" onClick={closeCatchSaleDialog} disabled={catchSaleSaving}>Sulje</button>
@@ -21591,6 +22892,24 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                     placeholder="Esim. 8,50"
                   />
                 </div>
+              </div>
+
+              <div style={{ ...styles.field, ...styles.offerBox, marginTop: 16, background: "#f0fdf4", borderColor: "#86efac" }}>
+                <label>Tuotteen tai saaliin kuva (valinnainen)</label>
+                <div style={styles.small}>Kuva näkyy tarjouksen vastaanottaville yritysostajille.</div>
+                <div style={{ ...styles.row, alignItems: "center", flexWrap: "wrap", marginTop: 9 }}>
+                  <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
+                    {fixedPriceOfferImageFile ? "Vaihda kuva" : "Valitse kuva"}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
+                  </label>
+                  <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
+                    Ota kuva
+                    <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
+                  </label>
+                  {fixedPriceOfferImageFile ? <span style={{ ...styles.small, overflowWrap: "anywhere" }}>{fixedPriceOfferImageFile.name}</span> : null}
+                  {fixedPriceOfferImageFile ? <button type="button" style={styles.button} onClick={() => { setFixedPriceOfferImageFile(null); setFixedPriceOfferImagePreviewUrl(""); }}>Poista kuva</button> : null}
+                </div>
+                {fixedPriceOfferImagePreviewUrl ? <img src={fixedPriceOfferImagePreviewUrl} alt="Tarjouskuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #86efac" }} /> : null}
               </div>
 
               <div style={{ ...styles.offerBox, ...styles.stack, marginTop: 16 }}>
@@ -21663,10 +22982,6 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                   <input style={{ ...styles.input, ...styles.dateInput }} type="date" value={catchSaleDraft.earliestDeliveryDate} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, earliestDeliveryDate: event.target.value }))} />
                 </div>
               </div>
-              <label style={{ ...styles.checkboxCard, marginTop: 14 }}>
-                <input type="checkbox" checked={catchSaleDraft.coldTransport} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, coldTransport: event.target.checked }))} />
-                Kylmäkuljetus
-              </label>
 
               {authError ? <div style={{ ...styles.noticeError, marginTop: 16 }}>{authError}</div> : null}
               <div style={{ ...styles.row, marginTop: 18 }}>
@@ -21704,6 +23019,12 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
             setWeightKg={setLabelPrintWeightKg}
             productForm={labelPrintProductForm}
             setProductForm={setLabelPrintProductForm}
+            productState={labelPrintProductState}
+            setProductState={setLabelPrintProductState}
+            freezeDate={labelPrintFreezeDate}
+            setFreezeDate={setLabelPrintFreezeDate}
+            bestBeforeDate={labelPrintBestBeforeDate}
+            setBestBeforeDate={setLabelPrintBestBeforeDate}
             useByDate={labelPrintUseByDate}
             setUseByDate={setLabelPrintUseByDate}
             printFormat={labelPrintFormat}

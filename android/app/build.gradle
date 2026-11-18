@@ -7,8 +7,14 @@ android {
         applicationId "fi.suoraankalastajalta.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 26
-        versionName "1.0.25"
+        versionCode 33
+        versionName "1.0.32"
+        // Sisällytä natiivikirjastojen symbolit AAB-pakettiin. Ne eivät päädy
+        // käyttäjän sovellukseen, vaan mahdollistavat kaatumisraporttien
+        // tarkan tulkinnan Google Play Consolessa.
+        ndk {
+            debugSymbolLevel 'FULL'
+        }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -18,11 +24,8 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            ndk {
-                debugSymbolLevel 'SYMBOL_TABLE'
-            }
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }

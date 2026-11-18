@@ -19,6 +19,13 @@ function safeString(value: unknown) {
   return String(value || "").trim();
 }
 
+function safeUuid(value: unknown) {
+  const candidate = safeString(value);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate)
+    ? candidate
+    : null;
+}
+
 function toNullableNumber(value: unknown) {
   if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
@@ -136,9 +143,10 @@ Deno.serve(async (req) => {
 
     for (const recipientChunk of chunkArray(normalizedRecipients, 10)) {
       const insertResults = await Promise.all(recipientChunk.map(async (recipient) => {
+        const buyerId = safeUuid(recipient.buyer_id);
         const insertRow = {
           batch_id: offerInsertBase.batch_id || null,
-          buyer_id: safeString(recipient.buyer_id) || null,
+          buyer_id: buyerId,
           buyer_email: recipient.email,
           seller_user_id: callerUserId,
           seller_name: offerInsertBase.seller_name || null,
@@ -162,8 +170,12 @@ Deno.serve(async (req) => {
           delivery_area: offerInsertBase.delivery_area || null,
           delivery_cost: toNullableNumber(offerInsertBase.delivery_cost),
           earliest_delivery_date: offerInsertBase.earliest_delivery_date || null,
-          cold_transport: Boolean(offerInsertBase.cold_transport),
+          // Kylmäkuljetus ei ole enää käyttäjälle näkyvä tarjousvalinta.
+          // Säilytetään tietokantasarake yhteensopivuuden vuoksi, mutta uusia
+          // tarjouksia ei merkitä sillä tiedolla.
+          cold_transport: false,
           notes: offerInsertBase.notes || null,
+          image_url: offerInsertBase.image_url || null,
           status: "sent",
           billing_status: "unbilled",
           owner_commission_status: "unbilled",
@@ -254,13 +266,14 @@ Deno.serve(async (req) => {
         let pushSkipped = true;
         let pushSkipReason = "no_buyer_id";
         let pushErrorMessage = "";
-        if (safeString(recipient.buyer_id)) {
+        const buyerId = safeUuid(recipient.buyer_id);
+        if (buyerId) {
           const pushResult = await invokeInternalFunction(
             supabaseUrl,
             serviceRoleKey,
             "send-push-notification",
             {
-              targetBuyerId: recipient.buyer_id,
+              targetBuyerId: buyerId,
               targetBuyerEmail: recipient.email,
               title: pushNotification?.title || "Uusi kalatarjous",
               body: pushNotification?.body || "Sinulle on lähetetty uusi tarjous.",
@@ -280,11 +293,11 @@ Deno.serve(async (req) => {
           }
         }
 
-        const pushDelivered = Boolean(safeString(recipient.buyer_id)) && !pushSkipped && !pushErrorMessage;
+        const pushDelivered = Boolean(buyerId) && !pushSkipped && !pushErrorMessage;
 
         if (emailSucceeded || pushDelivered) {
           sent.push({
-            buyer_id: recipient.buyer_id,
+            buyer_id: buyerId,
             company_name: recipient.company_name,
             contact_name: recipient.contact_name,
             email: recipient.email,

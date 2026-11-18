@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "../lib/supabase.js";
 import {
+  fetchPublicBatchInfo,
   invokeBulkOfferDispatch,
   invokeEdgeFunctionAuthenticated,
 } from "./edgeFunctions.js";
@@ -60,5 +61,24 @@ describe("authenticated edge functions", () => {
       status: 0,
       message: "Yhteys palvelimeen epäonnistui. Tarkista verkkoyhteys ja yritä uudelleen.",
     });
+  });
+});
+
+describe("public edge functions", () => {
+  it("uses the publishable key and turns object-shaped failures into readable text", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: vi.fn().mockResolvedValue({ error: { message: "Batch query failed" } }),
+    }));
+
+    const result = await fetchPublicBatchInfo("batch-1");
+
+    expect(result.data).toBeNull();
+    expect(result.error).toMatchObject({ status: 500, message: "Batch query failed" });
+    expect(fetch).toHaveBeenCalledWith(
+      `${SUPABASE_URL}/functions/v1/public-batch-info?batchId=batch-1`,
+      expect.objectContaining({ headers: { apikey: SUPABASE_PUBLISHABLE_KEY } }),
+    );
   });
 });

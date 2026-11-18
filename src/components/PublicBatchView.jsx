@@ -1,37 +1,30 @@
 import React from "react";
 import { styles } from "../lib/ui.js";
-import { formatSpeciesForSale, isCrayfishSpecies } from "../lib/species.js";
+import { formatSpeciesForSale } from "../lib/species.js";
+import { formatFinnishDate } from "../lib/dateFormat.js";
 
-export default function PublicBatchView({ batchId, data, loading, error, onLeave }) {
-  const formatPublicQuantity = (row) => {
-    if (!row) return "";
-    const crayfish = isCrayfishSpecies(row.species || row.species_summary);
-    const unit = crayfish ? "kpl" : String(row.unit || "kg");
-    const quantity = crayfish
-      ? (row.count ?? (unit === "kpl" ? row.quantity : ""))
-      : row.quantity;
-    return quantity != null && quantity !== "" ? `${quantity} ${unit}` : "";
-  };
-  const headerSummary = [formatSpeciesForSale(data?.species), formatPublicQuantity(data)]
-    .filter(Boolean)
-    .join(" · ");
-  const saleInfoRows = [
-    ["Tarjouksia", data?.sale_info?.offer_count],
-    [
-      "Viimeisin tarjouspäivitys",
-      data?.sale_info?.updated_at ? new Date(data.sale_info.updated_at).toLocaleString("fi-FI") : "",
-    ],
-  ].filter(([, value]) => value !== null && value !== undefined && value !== "");
+function getPublicBatchErrorMessage(error) {
+  if (typeof error === "string") {
+    const message = error.trim();
+    return message && message !== "[object Object]" ? message : "Erän tietoja ei voitu hakea. Yritä hetken kuluttua uudelleen.";
+  }
+  const message = error?.message || error?.error;
+  return typeof message === "string" && message.trim() && message.trim() !== "[object Object]"
+    ? message.trim()
+    : "Erän tietoja ei voitu hakea. Yritä hetken kuluttua uudelleen.";
+}
+
+export default function PublicBatchView({ batchId, data, loading, error, onLeave, onRetry }) {
+  const headerSummary = formatSpeciesForSale(data?.species);
   const infoRows = [
     ["Erätunnus", data?.batch_id],
-    ["Tila", data?.status],
     ["Laji", formatSpeciesForSale(data?.species)],
     ["Erän lajit", data?.species_summary],
     ["Tuote", data?.product_name],
     ["Käsittelymenetelmä", data?.processing_method],
-    ["Pyyntipäivämäärä", data?.catch_date],
-    ["Tuotantopäivä", data?.production_date],
-    ["Parasta ennen", data?.best_before_date],
+    ["Pyyntipäivämäärä", formatFinnishDate(data?.catch_date)],
+    ["Tuotantopäivä", formatFinnishDate(data?.production_date)],
+    ["Parasta ennen", formatFinnishDate(data?.best_before_date)],
     ["Alue", data?.area],
     ["ICES-osa-alue", data?.ices_subdivision],
     ["Tilastoruutu", data?.statistical_rectangle],
@@ -39,10 +32,7 @@ export default function PublicBatchView({ batchId, data, loading, error, onLeave
     ["Pyydys", data?.marine_gear_name || data?.gear],
     ["Merialueen pyydyskoodi", data?.marine_gear_code],
     ["Kalastuspäivätunnus", data?.fishing_day_id],
-    ["Määrä", formatPublicQuantity(data)],
     ["Myyjä / jalostaja", data?.seller_name],
-    ["Lisätiedot", data?.notes],
-    ["Luotu", data?.created_at ? new Date(data.created_at).toLocaleString("fi-FI") : ""],
   ].filter(([, value]) => value);
 
   const processingRows = [
@@ -108,10 +98,9 @@ export default function PublicBatchView({ batchId, data, loading, error, onLeave
       <div style={{ ...styles.container, maxWidth: 960 }}>
         <div style={{ ...styles.card, ...styles.headerCard, marginBottom: 16, background: "linear-gradient(135deg, #eff6ff 0%, #ffffff 100%)" }} className="print-card">
           <div className="public-batch-header">
-            <div>
+              <div>
               <div style={{ fontSize: 14, color: "#1d4ed8", fontWeight: 700, marginBottom: 6 }}>Erän jäljitettävyys</div>
-              <h1 style={{ ...styles.title, marginBottom: 8 }}>ERÄTIEDOT</h1>
-              <div style={{ fontSize: 18, fontWeight: 700 }}>{batchId}</div>
+              <h1 style={{ ...styles.title, marginBottom: 8 }}>KALASTUSTUOTE</h1>
               {headerSummary ? <div style={{ marginTop: 8, fontSize: 18, color: "#0f172a", fontWeight: 700 }}>{headerSummary}</div> : null}
             </div>
             <div className="no-print" style={styles.row}>
@@ -126,7 +115,12 @@ export default function PublicBatchView({ batchId, data, loading, error, onLeave
         </div>
 
         {loading ? <div style={{ ...styles.card, ...styles.sectionCard }} className="print-card">Haetaan erän tietoja...</div> : null}
-        {error ? <div style={{ ...styles.noticeError, marginBottom: 16 }}>{error}</div> : null}
+        {error ? (
+          <div style={{ ...styles.noticeError, marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span>{getPublicBatchErrorMessage(error)}</span>
+            {onRetry ? <button type="button" style={styles.button} onClick={onRetry}>Yritä uudelleen</button> : null}
+          </div>
+        ) : null}
 
         {!loading && !error && data ? (
           <div style={{ display: "grid", gap: 16 }}>
@@ -140,18 +134,6 @@ export default function PublicBatchView({ batchId, data, loading, error, onLeave
               ))}
             </div>
 
-            {saleInfoRows.length > 0 ? (
-              <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }} className="print-card">
-                <strong style={{ fontSize: 20 }}>Kauppatiedot</strong>
-                {saleInfoRows.map(([label, value]) => (
-                  <div key={label} className="public-batch-row">
-                    <div style={{ color: "#475569", fontWeight: 600 }}>{label}</div>
-                    <div className="public-batch-value" style={{ color: "#0f172a" }}>{String(value)}</div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
             {processingRows.length > 0 ? (
               <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }} className="print-card">
                 <strong style={{ fontSize: 20 }}>Jalostustiedot</strong>
@@ -159,30 +141,6 @@ export default function PublicBatchView({ batchId, data, loading, error, onLeave
                   <div key={label} className="public-batch-row">
                     <div style={{ color: "#475569", fontWeight: 600 }}>{label}</div>
                     <div className="public-batch-value" style={{ color: "#0f172a" }}>{String(value)}</div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {Array.isArray(data?.source_batches) && data.source_batches.length > 0 ? (
-              <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }} className="print-card">
-                <strong style={{ fontSize: 20 }}>Raaka-aine-erät</strong>
-                {data.source_batches.map((source) => (
-                  <div key={`${source.batch_id}-${source.source_entry_id || source.species || Math.random()}`} style={{ ...styles.entry, background: "#f8fbff" }}>
-                    <div className="public-batch-source">
-                      <div style={{ ...styles.stack, gap: 6 }}>
-                        <div><strong>Erätunnus:</strong> {source.batch_id || "-"}</div>
-                        <div style={styles.muted}><strong>Laji:</strong> {formatSpeciesForSale(source.species)}</div>
-                        {source.catch_date ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {source.catch_date}</div> : null}
-                        <div style={styles.muted}><strong>Määrä:</strong> {formatPublicQuantity(source) || "-"}</div>
-                      </div>
-                      {source.qr_image_url ? (
-                        <div className="no-print" style={styles.qrBlock}>
-                          <img src={source.qr_image_url} alt={`QR ${source.batch_id || "source"}`} style={styles.qrImage} />
-                          <div style={styles.small}>QR-koodi lähde-erälle</div>
-                        </div>
-                      ) : null}
-                    </div>
                   </div>
                 ))}
               </div>

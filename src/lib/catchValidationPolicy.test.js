@@ -4,7 +4,7 @@ import {
   getOfficialCatchSaveBlocker,
 } from "./catchValidationPolicy.js";
 
-describe("virallisen saalisilmoituksen tallennusvaatimukset", () => {
+describe("saalisraportin tallennusvaatimukset", () => {
   it.each([false, true])("estää puutteellisen sisävesisaaliin lisenssitilasta riippumatta (%s)", (fisherPremiumRequired) => {
     expect(getOfficialCatchSaveBlocker({
       fisherPremiumRequired,

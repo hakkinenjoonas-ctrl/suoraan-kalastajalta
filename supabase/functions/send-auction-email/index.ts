@@ -28,6 +28,17 @@ const date = (value: unknown, withTime = false) => {
   }).format(parsed);
 };
 
+const constantTimeTextEquals = (leftValue: unknown, rightValue: unknown) => {
+  const left = new TextEncoder().encode(text(leftValue));
+  const right = new TextEncoder().encode(text(rightValue));
+  if (left.length !== right.length || left.length === 0) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left[index] ^ right[index];
+  }
+  return difference === 0;
+};
+
 type Recipient = {
   key: string;
   email: string;
@@ -54,6 +65,22 @@ Deno.serve(async (req) => {
       return reply(500, { error: "Email environment variables missing" });
     }
 
+    const db = createClient(supabaseUrl, serviceKey);
+    const { data: webhookSecretRow, error: webhookSecretError } = await db
+      .from("internal_function_secrets")
+      .select("secret")
+      .eq("name", "auction-email-webhook")
+      .maybeSingle();
+    const configuredWebhookSecret = text(webhookSecretRow?.secret);
+    const providedWebhookSecret = text(req.headers.get("x-auction-webhook-secret"));
+    if (webhookSecretError || !configuredWebhookSecret) {
+      console.error("send-auction-email:webhook-secret-unavailable", webhookSecretError?.message || "missing");
+      return reply(503, { error: "Auction email webhook is not configured" });
+    }
+    if (!constantTimeTextEquals(configuredWebhookSecret, providedWebhookSecret)) {
+      return reply(401, { error: "Invalid webhook authorization" });
+    }
+
     const body = await req.json().catch(() => ({}));
     const auctionId = text(body.auctionId);
     const requestedEvent = text(body.eventType);
@@ -61,7 +88,6 @@ Deno.serve(async (req) => {
       return reply(400, { error: "Invalid auction event" });
     }
 
-    const db = createClient(supabaseUrl, serviceKey);
     const { data: auction, error: auctionError } = await db
       .from("auctions").select("*").eq("id", auctionId).maybeSingle();
     if (auctionError || !auction) return reply(404, { error: "Auction not found" });
@@ -175,7 +201,6 @@ Deno.serve(async (req) => {
 
       const details = [
         ["Erä", lot],
-        ["Erätunnus", text(auction.batch_id)],
         ["Päättymisaika", date(auction.effective_end_at, true)],
         ["Toimitus", [delivery, destinations].filter(Boolean).join(" · ")],
         ["Aikaisin toimituspäivä", date(auction.earliest_delivery_date)],

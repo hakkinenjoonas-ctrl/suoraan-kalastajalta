@@ -25,6 +25,7 @@ import {
   getMissingBuyerPurchaseFields,
   getMissingSellerSaleFields,
 } from "../lib/tradeProfile.js";
+import { formatFinnishDate } from "../lib/dateFormat.js";
 
 const panel = { background: "#fff", border: "1px solid #dbe4ee", borderRadius: 18, padding: 18, boxShadow: "0 8px 24px rgba(15,23,42,0.05)" };
 const field = { display: "flex", flexDirection: "column", gap: 6 };
@@ -173,7 +174,7 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
         <div><div style={{ color: "#64748b", fontSize: 13 }}>Huutoja</div><strong style={{ fontSize: 20 }}>{auction.bid_count || 0}</strong></div>
         <div><div style={{ color: "#64748b", fontSize: 13 }}>{open ? "Aikaa jäljellä" : "Päättynyt"}</div><strong style={{ fontSize: 20 }}>{open ? formatAuctionRemaining(remaining) : new Date(auction.effective_end_at || auction.ends_at).toLocaleString("fi-FI")}</strong></div>
       </div>
-      <div style={{ color: "#475569", fontSize: 14 }}>Erätunnus: {auction.batch_id || "-"} · Pyyntipäivä: {auction.catch_date || "-"} · Pyydys: {auction.gear || "-"}</div>
+      <div style={{ color: "#475569", fontSize: 14 }}>Pyyntipäivä: {formatFinnishDate(auction.catch_date, "-")} · Pyydys: {auction.gear || "-"}</div>
       {packaging ? <div style={{ color: "#334155", fontSize: 15 }}><strong>Pakkaustapa:</strong> {packaging}</div> : null}
       <div style={{ color: "#475569", fontSize: 14 }}><strong>Toimitus:</strong> {auctionDeliveryLabel(auction)}</div>
       {auction.earliest_delivery_date ? <div style={{ color: "#475569", fontSize: 14 }}><strong>Aikaisin toimituspäivä:</strong> {formatAuctionDeliveryDate(auction.earliest_delivery_date)}</div> : null}
@@ -220,11 +221,11 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
       {auction.status === "sold" && !isBuyer && auction.winner_details ? (
         <div style={{ padding: 14, borderRadius: 12, background: "#eff6ff", border: "1px solid #93c5fd", display: "flex", flexDirection: "column", gap: 10 }}>
           <strong style={{ color: "#0f172a", fontSize: 18 }}>Luo lähetyslista</strong>
-          <div style={{ color: "#475569", fontSize: 14 }}>Tulosta täydet jäljitettävyystiedot A4:lle tai osoitetarra MUNBYN-lämpötulostimelle.</div>
+          <div style={{ color: "#475569", fontSize: 14 }}>Tulosta täydet jäljitettävyystiedot A4:lle tai osoitetarra lämpötulostimelle.</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" style={primaryButton} onClick={() => onCreateDeliveryNote(auction, "a4")}>A4</button>
-            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x3")}>MUNBYN 4×3</button>
-            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x6")}>MUNBYN 4×6</button>
+            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x3")}>Lämpötarra 4×3</button>
+            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x6")}>Lämpötarra 4×6</button>
           </div>
         </div>
       ) : null}
@@ -246,8 +247,7 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
           <div><strong>Määrä:</strong> {quantity.toLocaleString("fi-FI")} {unit}</div>
           <div><strong>Voittanut hinta:</strong> {euro(auction.current_price_per_kg)} / {unit} (ALV 0 %)</div>
           <div><strong>Kaupan arvo:</strong> {euro(Number(auction.current_price_per_kg || 0) * quantity)} (ALV 0 %)</div>
-          <div><strong>Erätunnus:</strong> <span style={{ overflowWrap: "anywhere" }}>{auction.batch_id || "-"}</span></div>
-          <div><strong>Pyyntipäivä:</strong> {auction.catch_date || "-"}</div>
+          <div><strong>Pyyntipäivä:</strong> {formatFinnishDate(auction.catch_date, "-")}</div>
           <div><strong>Pyyntialue:</strong> {auction.area || "-"}{auction.municipality ? ` / ${auction.municipality}` : ""}{auction.spot ? ` · ${auction.spot}` : ""}</div>
           <div><strong>Pyydys:</strong> {auction.gear || "-"}</div>
           <div><strong>Toimitus:</strong> {auctionDeliveryLabel(auction)}</div>
@@ -258,7 +258,7 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
           {auction.batch_id ? (
             <div style={{ display: "flex", gap: 14, alignItems: "stretch", flexWrap: "wrap" }}>
               <div style={{ padding: 10, borderRadius: 12, background: "#fff", border: "1px solid #bfdbfe", textAlign: "center" }}>
-                <img src={getBatchQrImageUrl(auction.batch_id)} alt={`QR ${auction.batch_id}`} style={{ display: "block", width: 132, height: 132 }} />
+                <img src={getBatchQrImageUrl(auction.batch_id)} alt="QR-koodi erälle" style={{ display: "block", width: 132, height: 132 }} />
                 <div style={{ marginTop: 5, fontSize: 12, color: "#64748b" }}>QR-koodi erälle</div>
               </div>
               {isBuyer && tradeOffer?.id && !["delivered", "received"].includes(String(tradeOffer.fulfillment_status || "")) ? (
@@ -541,7 +541,12 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
     });
     if (createError) {
       if (uploadedImagePath) await supabase.storage.from(AUCTION_IMAGE_BUCKET).remove([uploadedImagePath]);
-      setError(createError.message);
+      const createErrorMessage = String(createError.message || "");
+      setError(
+        /erä on jo myyty/i.test(createErrorMessage)
+          ? "Erä on jo myyty. Myytyä kalaerää ei voi avata huutokauppaan."
+          : createErrorMessage,
+      );
     } else {
       if (uploadedImagePath) {
         const { error: attachError } = await supabase.rpc("set_auction_image", { p_auction_id: auctionId, p_image_path: uploadedImagePath });
@@ -626,13 +631,56 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
         <p style={{ margin: 0, color: "#475569" }}>Viimeisten {AUCTION_EXTENSION_MINUTES} minuutin aikana hyväksytty huuto siirtää päättymisen aina {AUCTION_EXTENSION_MINUTES} minuutin päähän viimeisestä huudosta.</p>
       </div>
       {error ? (
-        <div style={{ padding: 12, borderRadius: 10, background: "#fef2f2", color: "#b91c1c", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
-          <div>{error}</div>
+        <div
+          role="alert"
+          aria-live="assertive"
+          style={{
+            position: "fixed",
+            left: "50%",
+            top: "max(16px, env(safe-area-inset-top))",
+            transform: "translateX(-50%)",
+            zIndex: 5000,
+            width: "min(520px, calc(100vw - 24px))",
+            boxSizing: "border-box",
+            padding: "14px 48px 14px 16px",
+            border: "2px solid #ef4444",
+            borderRadius: 14,
+            background: "#fef2f2",
+            color: "#991b1b",
+            boxShadow: "0 18px 48px rgba(127, 29, 29, 0.28)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: 10,
+          }}
+        >
+          <div style={{ fontWeight: 800 }}>{error}</div>
           {profileCompletionRequired && onOpenAccountDetails ? (
             <button type="button" style={{ ...primaryButton, background: "#b91c1c", borderColor: "#b91c1c" }} onClick={onOpenAccountDetails}>
               Täydennä omat tiedot
             </button>
           ) : null}
+          <button
+            type="button"
+            aria-label="Sulje virheilmoitus"
+            onClick={() => setError("")}
+            style={{
+              position: "absolute",
+              top: 8,
+              right: 8,
+              width: 32,
+              height: 32,
+              border: 0,
+              borderRadius: 999,
+              background: "transparent",
+              color: "#991b1b",
+              fontSize: 24,
+              lineHeight: 1,
+              cursor: "pointer",
+            }}
+          >
+            ×
+          </button>
         </div>
       ) : null}
       {message ? <div style={{ padding: 12, borderRadius: 10, background: "#ecfdf5", color: "#166534" }}>{message}</div> : null}
@@ -640,7 +688,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
         <div id="auction-create-panel" style={{ ...panel, display: "flex", flexDirection: "column", gap: 14 }}>
           <strong style={{ fontSize: 18 }}>Avaa uusi huutokauppa</strong>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, alignItems: "end" }}>
-            <label style={field}><span>Kalaerä</span><select style={input} value={draft.entryId} onChange={(event) => setDraft({ ...draft, entryId: event.target.value })}><option value="">Valitse erä</option>{availableEntries.map((entry) => <option key={entry.id} value={entry.id}>{entry.species} · {isCrayfishLabel(entry.species) ? `${entry.count || 0} kpl` : `${entry.kilos || 0} kg`} · {entry.date}</option>)}</select></label>
+            <label style={field}><span>Kalaerä</span><select style={input} value={draft.entryId} onChange={(event) => setDraft({ ...draft, entryId: event.target.value })}><option value="">Valitse erä</option>{availableEntries.map((entry) => <option key={entry.id} value={entry.id}>{entry.species} · {isCrayfishLabel(entry.species) ? `${entry.count || 0} kpl` : `${entry.kilos || 0} kg`} · {formatFinnishDate(entry.date)}</option>)}</select></label>
             <label style={field}><span>Kesto</span><select style={input} value={draft.durationMinutes} onChange={(event) => setDraft({ ...draft, durationMinutes: Number(event.target.value) })}>{AUCTION_DURATION_OPTIONS.map((option) => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}</select></label>
             <label style={field}><span>Lähtöhinta ALV 0 % €/{selectedUnit}</span><input style={input} inputMode="decimal" value={draft.startingPrice} onChange={(event) => setDraft({ ...draft, startingPrice: event.target.value })} /></label>
             <label style={field}><span>Minimikorotus €/{selectedUnit}</span><input style={input} inputMode="decimal" value={draft.minimumIncrement} onChange={(event) => setDraft({ ...draft, minimumIncrement: event.target.value })} /></label>

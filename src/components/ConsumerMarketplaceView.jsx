@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { calculateConsumerReservationBasket, filterConsumerListings, formatConsumerPaymentMethods, getConsumerAppDeepLink, getConsumerListingPath, normalizeConsumerQuantityInput } from "../lib/consumerMarketplace.js";
+import { usePullToRefresh } from "../hooks/usePullToRefresh.js";
 
 const LEGAL_TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
 const money = (value) => `${Number(value || 0).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
@@ -46,6 +47,13 @@ function orderingClosed(listing) {
   return Number.isFinite(deadline) && deadline <= Date.now();
 }
 
+function groupOrderStatus(orders) {
+  if (orders.every((order) => order.status === "collected")) return "Noudettu";
+  if (orders.every((order) => order.status === "cancelled")) return "Peruttu";
+  if (orders.every((order) => order.status === "expired")) return "Vanhentunut";
+  return "Varattu";
+}
+
 function FishPlaceholder({ species }) {
   return (
     <div className="consumer-fish-placeholder" aria-label={`${species} – kuva tulossa`}>
@@ -87,6 +95,7 @@ export default function ConsumerMarketplaceView({
   onDeleteOwnAccount,
   onRefresh,
   onReserve,
+  onCancelReservation,
   onSubscribe,
   onUnsubscribe,
 }) {
@@ -109,6 +118,9 @@ export default function ConsumerMarketplaceView({
   const [accountForm, setAccountForm] = useState({ displayName: "", phone: "" });
   const [alertSpecies, setAlertSpecies] = useState("");
   const [alertMunicipality, setAlertMunicipality] = useState("");
+  const { pullDistance: pullRefreshDistance, refreshing: pullRefreshing, threshold: pullRefreshThreshold } = usePullToRefresh(onRefresh, {
+    enabled: !selected && !alertsOpen && !menuOpen && !accountOpen,
+  });
 
   const speciesOptions = useMemo(() => Array.from(new Set(listings.map((item) => item.species).filter(Boolean))).sort(), [listings]);
   const municipalityOptions = useMemo(() => Array.from(new Set(listings.map((item) => item.municipality).filter(Boolean))).sort(), [listings]);
@@ -122,6 +134,14 @@ export default function ConsumerMarketplaceView({
     });
     return Array.from(groups.values());
   }, [orders]);
+  const activeOrderGroups = useMemo(
+    () => groupedOrders.filter((group) => group.orders.some((order) => ["reserved", "confirmed", "ready"].includes(order.status))),
+    [groupedOrders],
+  );
+  const orderHistoryGroups = useMemo(
+    () => groupedOrders.filter((group) => !group.orders.some((order) => ["reserved", "confirmed", "ready"].includes(order.status))),
+    [groupedOrders],
+  );
   const totals = selected ? calculateConsumerReservationBasket({ variants: selected.variants, quantities: variantQuantities, vatRate: selected.vatRate }) : null;
 
   useEffect(() => {
@@ -198,6 +218,7 @@ export default function ConsumerMarketplaceView({
         body { margin: 0; background: #eff6ff; }
         button, input, select, textarea { font: inherit; }
         .consumer-marketplace { min-height: 100dvh; color: #0f172a; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: radial-gradient(circle at top left, rgba(191,219,254,.55) 0%, rgba(239,246,255,.96) 26%, rgba(219,234,254,.82) 54%, rgba(239,246,255,1) 100%); }
+        .consumer-pull-indicator { position: fixed; z-index: 4000; top: max(8px, env(safe-area-inset-top)); left: 50%; padding: 8px 14px; border-radius: 999px; background: #1d4ed8; color: #fff; font-size: 13px; font-weight: 850; box-shadow: 0 8px 20px rgba(30,64,175,.28); pointer-events: none; white-space: nowrap; }
         .consumer-shell { width: min(1320px, 100%); margin: 0 auto; padding: 20px clamp(14px, 3vw, 36px) 96px; }
         .consumer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
         .consumer-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid rgba(147,197,253,.78); border-radius: 16px; background: rgba(255,255,255,.94); color: #1e3a8a; min-height: 46px; padding: 11px 17px; font-weight: 750; cursor: pointer; box-shadow: 0 10px 22px rgba(37,99,235,.08); }
@@ -264,6 +285,7 @@ export default function ConsumerMarketplaceView({
         .consumer-order-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 16px; color: #fff; background: linear-gradient(135deg, #0f3d5e 0%, #087ea4 70%, #10a37f 130%); }
         .consumer-order-head strong { font-size: 12px; letter-spacing: .08em; }
         .consumer-order-status { border: 1px solid rgba(255,255,255,.55); border-radius: 999px; padding: 5px 9px; background: rgba(255,255,255,.16); font-size: 12px; font-weight: 850; }
+        .consumer-order-status.cancelled { border-color: #fecaca; background: #fee2e2; color: #b91c1c; }
         .consumer-order-body { display: grid; gap: 13px; padding: 17px; }
         .consumer-order-product { display: flex; justify-content: space-between; align-items: start; gap: 14px; }
         .consumer-order-product h3 { margin: 0 0 5px; font-size: 23px; letter-spacing: -.03em; }
@@ -285,11 +307,17 @@ export default function ConsumerMarketplaceView({
         .consumer-dialog { width: min(620px, 100%); max-height: calc(100dvh - 28px); overflow-y: auto; border: 1px solid rgba(147,197,253,.55); border-radius: 24px; background: rgba(255,255,255,.97); padding: clamp(19px, 4vw, 30px); box-shadow: 0 28px 90px rgba(30,64,175,.24); }
         .consumer-dialog-head { display: flex; justify-content: space-between; gap: 16px; align-items: start; }
         .consumer-dialog h2 { margin: 0; font-size: 28px; letter-spacing: -.04em; }
+        .consumer-listing-detail-image { display: block; width: 100%; max-height: 300px; margin: 18px 0 0; border-radius: 18px; object-fit: cover; background: #eff6ff; }
         .consumer-close { width: 42px; height: 42px; border-radius: 16px; border: 1px solid rgba(147,197,253,.72); background: #eff6ff; color: #1e3a8a; cursor: pointer; }
         .consumer-summary { display: grid; gap: 7px; margin: 18px 0; padding: 15px; border: 1px solid rgba(191,219,254,.76); border-radius: 18px; background: linear-gradient(140deg, rgba(248,250,252,.98), rgba(239,246,255,.98)); }
         .consumer-form { display: grid; gap: 13px; }
         .consumer-submit-bar { position: sticky; bottom: -1px; z-index: 3; display: grid; gap: 8px; margin: 0 -2px -2px; padding: 12px 2px max(2px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(147,197,253,.5); background: linear-gradient(180deg, rgba(255,255,255,.88), #fff 24%); }
         .consumer-submit-bar .consumer-button { width: 100%; }
+        /* Android WebView can occasionally inherit the plain button colours while
+           the sticky reservation bar is being repainted. Keep this primary
+           action self-contained so its label is always visible. */
+        .consumer-submit-bar .consumer-reserve-button { display: inline-flex; width: 100%; min-height: 54px; align-items: center; justify-content: center; padding: 12px 18px; border: 1px solid #1d4ed8 !important; border-radius: 16px; background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%) !important; color: #fff !important; -webkit-text-fill-color: #fff; font-weight: 850; line-height: 1.25; text-align: center; text-shadow: 0 1px 1px rgba(15,23,42,.18); opacity: 1; }
+        .consumer-submit-bar .consumer-reserve-button:disabled { border-color: #64748b !important; background: #64748b !important; color: #fff !important; -webkit-text-fill-color: #fff; cursor: not-allowed; opacity: 1; }
         .consumer-form-error { border: 1px solid #fecaca; border-radius: 13px; padding: 9px 11px; background: #fff1f2; color: #b91c1c; font-size: 13px; font-weight: 750; }
         .consumer-variant-list { display: grid; gap: 10px; }
         .consumer-variant-row { display: grid; grid-template-columns: minmax(0, 1fr) 132px; align-items: center; gap: 12px; padding: 12px; border: 1px solid rgba(191,219,254,.76); border-radius: 16px; background: #fff; }
@@ -304,8 +332,18 @@ export default function ConsumerMarketplaceView({
         .consumer-total { display: flex; justify-content: space-between; gap: 12px; font-size: 21px; font-weight: 900; }
         .consumer-small { font-size: 12px; color: #64748b; line-height: 1.45; }
         @media (max-width: 850px) { .consumer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .consumer-orders-grid { grid-template-columns: 1fr; } .consumer-hero { align-items: flex-start; } }
-        @media (max-width: 620px) { .consumer-shell { padding-top: 8px; } .consumer-hero { min-height: 0; border-radius: 24px; padding: 18px; gap: 12px; } .consumer-hero-brand { width: calc(100% - 64px); gap: 14px; } .consumer-hero-brand img { width: clamp(88px, 28vw, 116px); height: clamp(88px, 28vw, 116px); margin-top: -12px; transform: scale(1.45); } .consumer-hero-brand h1 { font-size: clamp(24px, 8vw, 32px); } .consumer-hero-brand p { margin-top: 5px; font-size: 13px; } .consumer-hero .consumer-actions { position: absolute; top: 14px; right: 14px; width: auto; } .consumer-menu-toggle { width: 48px; min-width: 48px; height: 48px; } .consumer-filters { grid-template-columns: 1fr; } .consumer-grid { grid-template-columns: 1fr; } .consumer-card { flex-direction: row; } .consumer-card-image, .consumer-fish-placeholder { width: 34%; min-width: 118px; height: auto; min-height: 210px; } .consumer-fish-placeholder span { font-size: 42px; } .consumer-card-body { padding: 15px; } .consumer-price-row { align-items: center; } .consumer-order-product { gap: 9px; } .consumer-order-product h3, .consumer-order-price { font-size: 21px; } .consumer-order-footer { align-items: flex-start; flex-direction: column; gap: 5px; } }
+        @media (max-width: 620px) { .consumer-shell { padding-top: 8px; } .consumer-hero { min-height: 0; border-radius: 24px; padding: 18px; gap: 12px; } .consumer-hero-brand { display: grid; grid-template-columns: minmax(0, 1fr) clamp(112px, 31vw, 132px); width: calc(100% - 58px); gap: 8px; } .consumer-hero-brand img { width: 100%; height: auto; margin-top: -4px; transform: scale(1.3); } .consumer-hero-brand h1 { font-size: clamp(24px, 8vw, 32px); } .consumer-hero-brand p { margin-top: 5px; font-size: 13px; } .consumer-hero .consumer-actions { position: absolute; top: 14px; right: 14px; width: auto; } .consumer-menu-toggle { width: 48px; min-width: 48px; height: 48px; } .consumer-filters { grid-template-columns: 1fr; } .consumer-grid { grid-template-columns: 1fr; } .consumer-card { flex-direction: row; } .consumer-card-image, .consumer-fish-placeholder { width: 34%; min-width: 118px; height: auto; min-height: 210px; } .consumer-fish-placeholder span { font-size: 42px; } .consumer-card-body { padding: 15px; } .consumer-price-row { align-items: center; } .consumer-order-product { gap: 9px; } .consumer-order-product h3, .consumer-order-price { font-size: 21px; } .consumer-order-footer { align-items: flex-start; flex-direction: column; gap: 5px; } }
       `}</style>
+
+      {(pullRefreshDistance > 0 || pullRefreshing) ? (
+        <div
+          className="consumer-pull-indicator"
+          aria-live="polite"
+          style={{ transform: `translate(-50%, ${pullRefreshing ? 0 : Math.min(16, pullRefreshDistance / 5)}px)` }}
+        >
+          {pullRefreshing ? "Päivitetään…" : pullRefreshDistance >= pullRefreshThreshold ? "Vapauta päivittääksesi" : "Vedä alas päivittääksesi"}
+        </div>
+      ) : null}
 
       <main className="consumer-shell">
         <section className="consumer-hero">
@@ -323,6 +361,7 @@ export default function ConsumerMarketplaceView({
                   <nav className="consumer-menu" aria-label="Kuluttajatilin valikko">
                     {user ? <div className="consumer-menu-account"><strong>{consumerProfile?.displayName || user.user_metadata?.display_name || "Kuluttaja"}</strong><span>{user.email}</span></div> : null}
                     {user ? <button type="button" className="consumer-menu-item" onClick={() => { setMenuOpen(false); setAccountOpen(true); }}>👤 Omat tiedot</button> : null}
+                    {user ? <button type="button" className="consumer-menu-item" onClick={() => { setMenuOpen(false); document.getElementById("tilaushistoria")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>🧾 Tilaushistoria</button> : null}
                     <button type="button" className="consumer-menu-item" onClick={() => { setMenuOpen(false); setAlertsOpen(true); }}>🔔 Kalaeräilmoitukset</button>
                     {user ? <button type="button" className="consumer-menu-item" onClick={() => { setMenuOpen(false); onSignOut(); }}>↪ Kirjaudu ulos</button> : <button type="button" className="consumer-menu-item" onClick={() => { setMenuOpen(false); onOpenAuth({}); }}>↪ Kirjaudu</button>}
                   </nav>
@@ -393,13 +432,18 @@ export default function ConsumerMarketplaceView({
         ) : null}
 
         {user ? (
-          <section className="consumer-orders">
+          <section className="consumer-orders" id="tilaushistoria">
             <div className="consumer-list-heading"><h2>Omat varaukset</h2><span>{groupedOrders.length}</span></div>
-            {groupedOrders.length === 0 ? <div className="consumer-empty">Sinulla ei ole vielä varauksia.</div> : (
-              <div className="consumer-orders-grid">
-                {groupedOrders.map((group) => {
-                  const status = group.orders.every((order) => order.status === "collected") ? "Noudettu" : group.orders.every((order) => order.status === "cancelled") ? "Peruttu" : "Varattu";
+            {groupedOrders.length === 0 ? <div className="consumer-empty">Sinulla ei ole vielä tilauksia.</div> : null}
+            {activeOrderGroups.length > 0 ? (
+              <>
+                <h3 style={{ margin: "0 0 10px", fontSize: 18 }}>Voimassa olevat varaukset</h3>
+                <div className="consumer-orders-grid">
+                {activeOrderGroups.map((group) => {
+                  const status = groupOrderStatus(group.orders);
                   const total = group.orders.reduce((sum, order) => sum + Number(order.total_including_vat || 0), 0);
+                  const canCancel = group.orders.every((order) => ["reserved", "confirmed"].includes(order.status))
+                    && (!group.first.order_deadline || Date.parse(group.first.order_deadline) > Date.now());
                   return (
                     <article className="consumer-order-card" key={group.id}>
                       <div className="consumer-order-head"><strong>VARAUS {String(group.id).slice(0, 8).toUpperCase()}</strong><span className="consumer-order-status">{status}</span></div>
@@ -413,12 +457,38 @@ export default function ConsumerMarketplaceView({
                           <div><div className="consumer-order-pickup-label">Noutopaikka</div><div className="consumer-order-location"><span aria-hidden="true">📍</span><span>{group.first.pickup_location || group.first.municipality || "Noutopaikka vahvistetaan"}</span></div></div>
                         </div>
                         <div className="consumer-order-footer"><span>Maksutavat: <strong>{formatConsumerPaymentMethods(group.first.payment_methods)}</strong></span>{group.first.seller_name ? <span>Myyjä: <strong>{group.first.seller_name}</strong></span> : null}</div>
+                        {canCancel ? <button type="button" className="consumer-button" disabled={busy} onClick={() => onCancelReservation(group.id)}>{busy ? "Käsitellään…" : "Peruuta varaus"}</button> : null}
                       </div>
                     </article>
                   );
                 })}
-              </div>
-            )}
+                </div>
+              </>
+            ) : null}
+            {orderHistoryGroups.length > 0 ? (
+              <>
+                <div className="consumer-list-heading" style={{ marginTop: 28 }}><h3 style={{ margin: 0, fontSize: 22 }}>Tilaushistoria</h3><span>{orderHistoryGroups.length}</span></div>
+                <div className="consumer-orders-grid">
+                {orderHistoryGroups.map((group) => {
+                  const status = groupOrderStatus(group.orders);
+                  const total = group.orders.reduce((sum, order) => sum + Number(order.total_including_vat || 0), 0);
+                  return (
+                    <article className="consumer-order-card" key={group.id}>
+                      <div className="consumer-order-head"><strong>TILAUS {String(group.id).slice(0, 8).toUpperCase()}</strong><span className={`consumer-order-status${status === "Peruttu" ? " cancelled" : ""}`}>{status}</span></div>
+                      <div className="consumer-order-body">
+                        <div className="consumer-order-product">
+                          <div><h3>{group.first.product_name || group.first.species || "Kalaerä"}</h3><div className="consumer-order-lines">{group.orders.map((order) => <span key={order.id}>{order.unit_count || order.package_count} × {order.variant_label || (order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus")}</span>)}</div></div>
+                          <div className="consumer-order-price">{money(total)}</div>
+                        </div>
+                        <div className="consumer-order-pickup"><div><div className="consumer-order-pickup-label">Noutopaikka</div><div className="consumer-order-location"><span aria-hidden="true">📍</span><span>{group.first.pickup_location || group.first.municipality || "Noutopaikka vahvistetaan"}</span></div></div><div><div className="consumer-order-pickup-label">Tilattu</div><strong className="consumer-order-pickup-time">{dateTime(group.first.created_at)}</strong></div></div>
+                        <div className="consumer-order-footer">{group.first.seller_name ? <span>Myyjä: <strong>{group.first.seller_name}</strong></span> : null}</div>
+                      </div>
+                    </article>
+                  );
+                })}
+                </div>
+              </>
+            ) : null}
           </section>
         ) : null}
       </main>
@@ -447,13 +517,21 @@ export default function ConsumerMarketplaceView({
         <div className="consumer-overlay" role="dialog" aria-modal="true" aria-label="Varaa kalaerä" onMouseDown={(event) => { if (event.target === event.currentTarget) closeListing(); }}>
           <div className="consumer-dialog">
             <div className="consumer-dialog-head"><div><div className="consumer-kicker">Varaa noudettavaksi</div><h2>{selected.productName}</h2></div><button className="consumer-close" onClick={closeListing} aria-label="Sulje">×</button></div>
+            {selected.imageUrl ? <img className="consumer-listing-detail-image" src={selected.imageUrl} alt={selected.productName} /> : null}
             <div className="consumer-summary">
               <span><strong>Myyjä:</strong> {selected.sellerName} (elinkeinonharjoittaja)</span>
               {selected.sellerBusinessId ? <span><strong>Y-tunnus:</strong> {selected.sellerBusinessId}</span> : null}
               {selected.sellerAddress || selected.sellerCity ? <span><strong>Osoite:</strong> {[selected.sellerAddress, [selected.sellerPostcode, selected.sellerCity].filter(Boolean).join(" ")].filter(Boolean).join(", ")}</span> : null}
               {selected.sellerEmail ? <span><strong>Sähköposti:</strong> <a href={`mailto:${selected.sellerEmail}`}>{selected.sellerEmail}</a></span> : null}
               {selected.sellerPhone ? <span><strong>Puhelin:</strong> <a href={`tel:${selected.sellerPhone}`}>{selected.sellerPhone}</a></span> : null}
-              <span><strong>Nouto:</strong> {pickupPlace(selected)}</span><span><strong>Noudettavissa:</strong> {pickupWindow(selected.pickupStart, selected.pickupEnd)}</span><span><strong>Tilaa viimeistään:</strong> {dateTime(selected.orderDeadline)}</span><span><strong>Maksutavat:</strong> {formatConsumerPaymentMethods(selected.paymentMethods)}</span><span><strong>Erätunnus:</strong> {selected.batchId}</span>
+              <span><strong>Laji:</strong> {selected.species}{selected.scientificName ? ` (${selected.scientificName})` : ""}</span>
+              <span><strong>Tuotantomenetelmä:</strong> {selected.productionMethod}</span>
+              {selected.catchArea ? <span><strong>Pyyntialue:</strong> {selected.catchArea}</span> : null}
+              {selected.fishingGear ? <span><strong>Pyydys:</strong> {selected.fishingGear}</span> : null}
+              {selected.catchDate ? <span><strong>Pyyntipäivä:</strong> {new Date(selected.catchDate).toLocaleDateString("fi-FI")}</span> : null}
+              <span><strong>Tuotteen tila:</strong> {selected.isThawed ? "Sulatettu" : "Ei sulatettu"}</span>
+              <span><strong>Säilytys:</strong> Säilytä kylmässä ja noudata myyjän antamia säilytys- ja käyttöohjeita.</span>
+              <span><strong>Nouto:</strong> {pickupPlace(selected)}</span><span><strong>Noudettavissa:</strong> {pickupWindow(selected.pickupStart, selected.pickupEnd)}</span><span><strong>Tilaa viimeistään:</strong> {dateTime(selected.orderDeadline)}</span><span><strong>Maksutavat:</strong> {formatConsumerPaymentMethods(selected.paymentMethods)}</span>
             </div>
             <div className="consumer-form">
               <a className="consumer-button" href={getConsumerAppDeepLink(selected.id)} style={{ textAlign: "center", textDecoration: "none" }}>Avaa Suoraan Kalastajalta -sovelluksessa</a>
@@ -506,7 +584,7 @@ export default function ConsumerMarketplaceView({
               </label>
               <div className="consumer-submit-bar">
                 {reservationError ? <div className="consumer-form-error" role="alert">{reservationError}</div> : null}
-                <button type="button" className="consumer-button consumer-primary" disabled={busy || orderingClosed(selected)} onClick={submitReservation}>{orderingClosed(selected) ? "Tilausaika on päättynyt" : busy ? "Varataan…" : "Varaa ja sitoudu maksamaan"}</button>
+                <button type="button" className="consumer-button consumer-primary consumer-reserve-button" disabled={busy || orderingClosed(selected)} onClick={submitReservation}>{orderingClosed(selected) ? "Tilausaika on päättynyt" : busy ? "Varataan…" : "Varaa ja sitoudu maksamaan"}</button>
               </div>
             </div>
           </div>

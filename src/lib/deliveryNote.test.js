@@ -32,8 +32,8 @@ const payload = {
     catchDate: "2026-07-30",
     catchArea: "Saimaa / Lappeenranta / Suurselkä",
     vesselId: "FIN-12345",
-    productionMethod: "Tuotantomenetelmä: pyydetty (sisävesi)",
-    frozenStatus: "Tuotteen tila: tuore, ei ilmoitettu aiemmin jäädytetyksi",
+    productionMethod: "Tuotantomenetelmä: kalastus",
+    frozenStatus: "Tuotteen tila: tuore",
   }],
   delivery: {
     method: "Kylmäkuljetus",

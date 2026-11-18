@@ -248,11 +248,6 @@ export default function ThermalLabel4x6({ label }) {
         </div>
 
         <div style={styles.panel}>
-          <div style={styles.batchBox}>
-            <div style={styles.batchLabel}>Erätunnus</div>
-            <div style={styles.batchValue}>{label.batchId || "-"}</div>
-          </div>
-
           <div style={styles.middleInfo}>
             <div style={styles.middleInfoLine}><strong>Pyyntipäivä:</strong> {label.catchDate || "-"}</div>
             <div style={styles.middleInfoLine}><strong>Pakkauspäivä:</strong> {label.packDate || "-"}</div>
@@ -263,7 +258,7 @@ export default function ThermalLabel4x6({ label }) {
         <div style={{ ...styles.panel, marginTop: "auto" }}>
           <div style={styles.qrWrap}>
           <div style={styles.qrBox}>
-            {label.qrImageUrl ? <img src={label.qrImageUrl} alt={`QR ${label.batchId || ""}`} style={styles.qrImage} /> : null}
+            {label.qrImageUrl ? <img src={label.qrImageUrl} alt="QR-koodi erälle" style={styles.qrImage} /> : null}
           </div>
 
           <div style={styles.supplierBox}>

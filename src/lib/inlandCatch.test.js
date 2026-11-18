@@ -4,6 +4,8 @@ import {
   formatInlandGearPresetLabel,
   getInlandGearCode,
   getInlandGearValidationIssues,
+  getCrayfishAverageWeightGrams,
+  getEstimatedCrayfishKilos,
   isInlandDualQuantitySpecies,
   saveInlandGearPreset,
 } from "./inlandCatch.js";
@@ -30,6 +32,17 @@ describe("vuoden 2025 sisävesipyydykset", () => {
 
   it.each(["Jokirapu", "Täplärapu 10+ cm", "Nahkiainen", "Lohi"])("vaatii kilot ja kappaleet lajille %s", (species) => {
     expect(isInlandDualQuantitySpecies(species)).toBe(true);
+  });
+
+  it("laskee rapukokoluokalle Luken keskipainoon perustuvan kokonaispainon", () => {
+    expect(getCrayfishAverageWeightGrams("Täplärapu 10+ cm")).toBe(36.07);
+    expect(getCrayfishAverageWeightGrams("Täplärapu 11+ cm")).toBe(48.46);
+    expect(getCrayfishAverageWeightGrams("Täplärapu 12+ cm")).toBe(65.42);
+    expect(getCrayfishAverageWeightGrams("Jokirapu 10+ cm")).toBe(38.32);
+    expect(getCrayfishAverageWeightGrams("Jokirapu 11+ cm")).toBe(52.06);
+    expect(getCrayfishAverageWeightGrams("Jokirapu 12+ cm")).toBe(69.49);
+    expect(getEstimatedCrayfishKilos("Täplärapu 11+ cm", 200)).toBe(10);
+    expect(getEstimatedCrayfishKilos("Jokirapu 12+ cm", 100)).toBe(7);
   });
 
   it("muodostaa verkon teknisistä tiedoista uudelleenkäytettävän pyydysvalinnan", () => {

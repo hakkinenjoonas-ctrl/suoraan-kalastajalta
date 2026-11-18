@@ -1,3 +1,6 @@
+import { requireAuthenticatedProfileContext } from "../_shared/buyerAuth.ts";
+import { formatMixedAcceptedEmailSummary } from "../_shared/mixedCounterOffer.js";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -11,6 +14,15 @@ function jsonResponse(status: number, body: Record<string, unknown>) {
       "Content-Type": "application/json",
     },
   });
+}
+
+function offerIdFromLink(value: unknown) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return String(url.searchParams.get("offer") || "").trim();
+  } catch {
+    return "";
+  }
 }
 
 function buildDeliveryAddress(offer: Record<string, unknown>) {
@@ -114,6 +126,13 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") {
+    return jsonResponse(405, { error: "Method not allowed" });
+  }
+
+  const authContext = await requireAuthenticatedProfileContext(req);
+  if (!authContext.ok) return authContext.response;
+
   try {
     const resendApiKey = Deno.env.get("RESEND_API_KEY");
     const fromEmail =
@@ -125,17 +144,61 @@ Deno.serve(async (req) => {
       return jsonResponse(500, { error: "Missing RESEND_API_KEY" });
     }
 
-    const { buyerEmail, offerLink, offer } = await req.json();
-    if (!buyerEmail || !offer) {
-      return jsonResponse(400, { error: "Missing buyerEmail or offer" });
+    const {
+      buyerEmail: requestedBuyerEmail,
+      offerId: requestedOfferId,
+      offer,
+      offerLink: requestedOfferLink,
+    } = await req.json();
+    // iOS build 1.0.19 and earlier did not send offerId separately, but did
+    // include it in offerLink. Keep those installed TestFlight builds working
+    // while still authorizing against the stored offer below.
+    const offerId = String(requestedOfferId || offerIdFromLink(requestedOfferLink)).trim();
+    if (!offerId || !offer) {
+      return jsonResponse(400, { error: "Missing offerId or offer" });
+    }
+
+    const { data: ownedOffer, error: ownedOfferError } = await authContext.adminClient
+      .from("buyer_offers")
+      .select("id, seller_user_id, buyer_email, buyer_billing_email, status, species_summary, buyer_message, counter_price_per_kg")
+      .eq("id", String(offerId))
+      .maybeSingle();
+    const callerIsActiveOwner = authContext.profile?.role === "owner" && authContext.profile?.is_active !== false;
+    const callerIsOfferSeller = String(ownedOffer?.seller_user_id || "") === authContext.callerUserId;
+    if (ownedOfferError || !ownedOffer || (!callerIsOfferSeller && !callerIsActiveOwner)) {
+      return jsonResponse(403, { error: "Offer does not belong to the signed-in seller" });
+    }
+    if (ownedOffer.status !== "accepted") {
+      return jsonResponse(409, { error: "Offer has not been accepted" });
+    }
+    const allowedBuyerEmails = [ownedOffer.buyer_email, ownedOffer.buyer_billing_email]
+      .map((value) => String(value || "").trim().toLowerCase()).filter(Boolean);
+    const normalizedRequestedEmail = String(requestedBuyerEmail || "").trim().toLowerCase();
+    if (normalizedRequestedEmail && !allowedBuyerEmails.includes(normalizedRequestedEmail)) {
+      return jsonResponse(403, { error: "Buyer email is not linked to this offer" });
+    }
+    const buyerEmail = normalizedRequestedEmail || allowedBuyerEmails[0];
+    if (!buyerEmail) return jsonResponse(400, { error: "Buyer email is missing" });
+    let offerLink = "";
+    try {
+      const parsedOfferLink = new URL(String(requestedOfferLink || "").trim());
+      if (parsedOfferLink.protocol === "https:" || parsedOfferLink.protocol === "http:") {
+        offerLink = parsedOfferLink.toString();
+      }
+    } catch {
+      // Linkki on viestissä valinnainen; virheellinen osoite jätetään pois.
     }
 
     const sellerName = String(offer.sellerName || "Myyja");
     const sellerEmail = String(offer.sellerEmail || "").trim();
     const sellerPhone = String(offer.sellerPhone || "").trim();
     const sellerCommercialFishingId = String(offer.sellerCommercialFishingId || "").trim();
-    const acceptedCounterPrice = offer.counter_price_per_kg;
-    const speciesSummary = buildAcceptedSpeciesSummary(offer.species_summary, acceptedCounterPrice, isCrayfishOffer(offer.species_summary) ? "kpl" : "kg");
+    const acceptedCounterPrice = ownedOffer.counter_price_per_kg;
+    const storedSummary = String(ownedOffer.species_summary || "");
+    const isMixed = storedSummary.split(/\r?\n/).filter((line: string) => line.trim()).length > 1;
+    const speciesSummary = isMixed
+      ? formatMixedAcceptedEmailSummary(ownedOffer)
+      : buildAcceptedSpeciesSummary(storedSummary, acceptedCounterPrice, isCrayfishOffer(storedSummary) ? "kpl" : "kg");
     const priceUnit = isCrayfishOffer(speciesSummary) ? "EUR/kpl" : "EUR/kg";
     const scientificNames = extractScientificNames(speciesSummary);
     const catchDates = extractCatchDates(speciesSummary);
@@ -144,13 +207,11 @@ Deno.serve(async (req) => {
     const deliveryMethod = String(offer.delivery_method || "").trim();
     const deliveryCost = offer.delivery_cost == null || offer.delivery_cost === "" ? "-" : `${offer.delivery_cost} €`;
     const earliestDeliveryDate = String(offer.earliest_delivery_date || "").trim();
-    const coldTransport = offer.cold_transport ? "Kyllä" : "Ei";
     const kilos = String(offer.accepted_kilos || offer.reserved_kilos || offer.total_kilos || "-");
     const pricePerKg = acceptedCounterPrice == null || acceptedCounterPrice === ""
       ? "-"
       : `${acceptedCounterPrice} ${priceUnit}`;
     const tradeValue = String(offer.trade_value || "-");
-    const batchId = String(offer.batch_id || "").trim();
     const deliveryAddress = buildDeliveryAddress(offer);
     const billingAddress = buildBillingAddress(offer);
     const billingEmail = String(offer.buyer_billing_email || "").trim();
@@ -165,7 +226,6 @@ Deno.serve(async (req) => {
       scientificNames ? `Tieteellinen nimi: ${scientificNames}` : null,
       catchDates ? `Pyyntipäivämäärä: ${catchDates}` : null,
       `Määrä: ${kilos} kg`,
-      batchId ? `Erätunnus: ${batchId}` : null,
       `Alue: ${area}${spot ? ` / ${spot}` : ""}`,
       sellerEmail ? `Kalastajan sähköposti: ${sellerEmail}` : null,
       sellerPhone ? `Kalastajan puhelin: ${sellerPhone}` : null,
@@ -174,8 +234,7 @@ Deno.serve(async (req) => {
       deliveryMethod ? `Toimitustapa: ${deliveryMethod}` : null,
       `Toimituskulu: ${deliveryCost}`,
       `Aikaisin toimitus: ${earliestDeliveryDate || "-"}`,
-      `Kylmäkuljetus: ${coldTransport}`,
-      `Hinta: ${pricePerKg}`,
+      !isMixed ? `Hinta: ${pricePerKg}` : null,
       `Kaupan arvo: ${tradeValue}`,
       deliveryAddress ? `Toimitusosoite: ${deliveryAddress}` : null,
       billingAddress ? `Laskutusosoite: ${billingAddress}` : null,
@@ -192,7 +251,6 @@ Deno.serve(async (req) => {
         ${catchDates ? `<p><strong>Pyyntipäivämäärä:</strong><br />${catchDates}</p>` : ""}
         <p>
           <strong>Määrä:</strong> ${kilos} kg<br />
-          ${batchId ? `<strong>Erätunnus:</strong> ${batchId}<br />` : ""}
           <strong>Alue:</strong> ${area}${spot ? ` / ${spot}` : ""}<br />
           ${sellerEmail ? `<strong>Kalastajan sähköposti:</strong> ${sellerEmail}<br />` : ""}
           ${sellerPhone ? `<strong>Kalastajan puhelin:</strong> ${sellerPhone}<br />` : ""}
@@ -201,8 +259,7 @@ Deno.serve(async (req) => {
           ${deliveryMethod ? `<strong>Toimitustapa:</strong> ${deliveryMethod}<br />` : ""}
           <strong>Toimituskulu:</strong> ${deliveryCost}<br />
           <strong>Aikaisin toimitus:</strong> ${earliestDeliveryDate || "-"}<br />
-          <strong>Kylmäkuljetus:</strong> ${coldTransport}<br />
-          <strong>Hinta:</strong> ${pricePerKg}<br />
+          ${!isMixed ? `<strong>Hinta:</strong> ${pricePerKg}<br />` : ""}
           <strong>Kaupan arvo:</strong> ${tradeValue}
         </p>
         ${deliveryAddress ? `<p><strong>Toimitusosoite:</strong> ${deliveryAddress}</p>` : ""}
@@ -227,9 +284,24 @@ Deno.serve(async (req) => {
       }),
     });
 
-    const resendData = await resendResponse.json();
+    const resendBody = await resendResponse.text();
+    let resendData: unknown = {};
+    try {
+      resendData = resendBody ? JSON.parse(resendBody) : {};
+    } catch {
+      resendData = resendBody;
+    }
     if (!resendResponse.ok) {
-      return jsonResponse(500, { error: resendData });
+      // Keep the detailed provider answer in Edge Function logs. The client
+      // receives a concise message that is useful without exposing internals.
+      console.error("send-buyer-accepted-email:resend-error", {
+        offerId,
+        status: resendResponse.status,
+        resendData,
+      });
+      return jsonResponse(502, {
+        error: `Sähköpostipalvelu hylkäsi viestin (HTTP ${resendResponse.status}).`,
+      });
     }
 
     return jsonResponse(200, { ok: true, resend: resendData });

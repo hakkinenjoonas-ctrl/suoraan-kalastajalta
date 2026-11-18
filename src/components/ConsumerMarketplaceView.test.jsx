@@ -73,6 +73,47 @@ describe("ConsumerMarketplaceView", () => {
     expect(html).toContain("9863FB85");
   });
 
+  it("keeps cancelled purchases in the consumer order history", () => {
+    const html = renderToStaticMarkup(
+      <ConsumerMarketplaceView
+        listings={[]}
+        soldListings={[]}
+        orders={[{
+          id: "cancelled-order-1",
+          reservation_group_id: "cancelled-0000-0000-0000-000000000000",
+          status: "cancelled",
+          product_name: "Ahven",
+          unit_count: 2,
+          variant_label: "1 kg pakkaus",
+          total_including_vat: 18,
+          created_at: "2026-10-17T10:00:00.000Z",
+          pickup_location: "Satama",
+          seller_name: "Testi Kalastaja Oy",
+        }]}
+        loading={false}
+        error=""
+        user={{ email: "kuluttaja@example.fi", user_metadata: { display_name: "Testikuluttaja" } }}
+        consumerProfile={{ displayName: "Testikuluttaja", phone: "" }}
+        busy={false}
+        message=""
+        onOpenAuth={() => {}}
+        onSignOut={() => {}}
+        onSaveOwnDetails={() => true}
+        onDeleteOwnAccount={() => true}
+        onRefresh={() => {}}
+        onReserve={() => true}
+        onCancelReservation={() => true}
+        onSubscribe={() => true}
+        onUnsubscribe={() => true}
+      />,
+    );
+
+    expect(html).toContain("Tilaushistoria");
+    expect(html).toContain("Peruttu");
+    expect(html).toContain("cancelled");
+    expect(html).toContain("Ahven");
+  });
+
   it("shows piece-priced crayfish stock and price", () => {
     const html = renderToStaticMarkup(
       <ConsumerMarketplaceView

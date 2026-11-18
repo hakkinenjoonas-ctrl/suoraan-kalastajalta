@@ -187,6 +187,7 @@ export const defaultAreas = [
   "Keitele",
   "Konnevesi",
   "Päijänne",
+  "Roine",
   "Puula",
   "Jääsjärvi",
   "Vesijärvi (Lahti)",

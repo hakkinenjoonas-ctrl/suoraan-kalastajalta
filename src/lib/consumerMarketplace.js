@@ -1,4 +1,5 @@
 import { FISH_VAT_RATE } from "./pricing.js";
+import { getSpeciesMetadata } from "./species.js";
 
 export const CONSUMER_MARKET_QUERY_VALUE = "consumer";
 export const CONSUMER_MARKET_PATH = "/kuluttaja";
@@ -94,10 +95,16 @@ export function normalizeConsumerListing(row = {}) {
         unit_price_including_vat: row.package_price_including_vat,
         available_units: row.available_packages,
       }, 0)];
+  const species = String(row.species || "Kalaerä");
   return {
     id: String(row.id || ""),
     batchId: String(row.batch_id || row.batchId || ""),
-    species: String(row.species || "Kalaerä"),
+    species,
+    scientificName: String(row.scientific_name || row.scientificName || getSpeciesMetadata(species)?.scientific || ""),
+    productionMethod: String(row.production_method || row.productionMethod || "Luonnonvarainen, pyydetty kala"),
+    catchArea: String(row.catch_area || row.catchArea || ""),
+    fishingGear: String(row.fishing_gear || row.fishingGear || ""),
+    isThawed: row.is_thawed === true || row.isThawed === true,
     productName: String(row.product_name || row.productName || row.species || "Kalaerä"),
     description: String(row.description || ""),
     sellerName: String(row.seller_name || row.sellerName || "Paikallinen kalastaja"),

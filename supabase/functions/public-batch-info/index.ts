@@ -27,11 +27,6 @@ function isCrayfishSpecies(value: unknown) {
     text.includes("astacus astacus");
 }
 
-function parseCrayfishCount(value: unknown) {
-  const match = safeString(value).match(/([0-9]+(?:[.,][0-9]+)?)\s*kpl/i);
-  return match ? Number(String(match[1]).replace(",", ".")) : 0;
-}
-
 function getCatchQuantity(entry: Record<string, unknown>) {
   if (isCrayfishSpecies(entry.species)) {
     return { quantity: Number(entry.count || 0), unit: "kpl" };
@@ -39,48 +34,16 @@ function getCatchQuantity(entry: Record<string, unknown>) {
   return { quantity: Number(entry.kilos || 0), unit: "kg" };
 }
 
-function getBatchPublicUrl(batchId: string) {
-  if (!batchId) return "";
-  return `https://suoraan-kalastajalta.vercel.app/?batch=${encodeURIComponent(batchId)}`;
-}
-
-function getBatchQrImageUrl(batchId: string) {
-  const publicUrl = getBatchPublicUrl(batchId);
-  return publicUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=160x160&format=png&qzone=1&data=${encodeURIComponent(publicUrl)}&cache=${encodeURIComponent(batchId)}`
-    : "";
-}
-
-function deriveSaleInfo(offers: Array<Record<string, unknown>>) {
-  const statuses = offers.map((offer) => safeString(offer.status).toLowerCase()).filter(Boolean);
-  const updatedAt = offers
-    .map((offer) => safeString(offer.updated_at || offer.created_at))
-    .filter(Boolean)
-    .sort()
-    .at(-1) || "";
-
-  let status = "Tallennettu";
-  if (statuses.some((item) => item === "accepted" || item === "sold")) {
-    status = "Myyty";
-  } else if (statuses.some((item) => item === "reserved")) {
-    status = "Varattu";
-  } else if (statuses.some((item) => ["sent", "viewed", "countered"].includes(item))) {
-    status = "Tarjottu";
-  }
-
-  return {
-    status,
-    offer_count: offers.length,
-    updated_at: updatedAt || null,
-  };
+function publicSpeciesSummary(rows: Array<Record<string, unknown>>) {
+  return [...new Set(rows.map((row) => safeString(row.species)).filter(Boolean))].join("\n");
 }
 
 function buildCatchPayload(entry: Record<string, unknown>, offers: Array<Record<string, unknown>>) {
-  const saleInfo = deriveSaleInfo(offers);
-  const quantity = getCatchQuantity(entry);
   return {
+    // The QR view contains the traceability identifiers, but not the lot
+    // quantity nor operational effort details such as gear count or duration.
     batch_id: safeString(entry.batch_id),
-    status: saleInfo.status,
+    status: "",
     species: safeString(entry.species),
     species_summary: safeString(entry.species),
     product_name: "",
@@ -98,41 +61,25 @@ function buildCatchPayload(entry: Record<string, unknown>, offers: Array<Record<
     municipality: safeString(entry.municipality),
     spot: safeString(entry.spot),
     gear: safeString(entry.gear),
-    quantity: quantity.quantity,
-    unit: quantity.unit,
+    quantity: "",
+    unit: "",
     seller_name: safeString(entry.owner_name),
-    notes: safeString(entry.notes),
-    created_at: safeString(entry.created_at),
+    notes: "",
+    created_at: "",
     related_processing: null,
-    sale_info: saleInfo,
+    sale_info: null,
   };
 }
 
 function buildCatchPayloadFromRows(rows: Array<Record<string, unknown>>, offers: Array<Record<string, unknown>>) {
-  const saleInfo = deriveSaleInfo(offers);
   const first = rows[0] || {};
-  const speciesRows = rows
-    .map((row) => {
-      const species = safeString(row.species);
-      const rowQuantity = getCatchQuantity(row);
-      const quantityText = `${rowQuantity.quantity} ${rowQuantity.unit}`;
-      return [species, quantityText].filter(Boolean).join(": ");
-    })
-    .filter(Boolean);
-  const allCrayfish = rows.every((row) => isCrayfishSpecies(row.species));
-  const noCrayfish = rows.every((row) => !isCrayfishSpecies(row.species));
-  const totalQuantity = allCrayfish
-    ? rows.reduce((sum, row) => sum + Number(row.count || 0), 0)
-    : noCrayfish
-      ? rows.reduce((sum, row) => sum + Number(row.kilos || 0), 0)
-      : "";
-  const quantityUnit = allCrayfish ? "kpl" : noCrayfish ? "kg" : "";
+  const speciesRows = publicSpeciesSummary(rows).split("\n").filter(Boolean);
 
   return {
     batch_id: safeString(first.batch_id),
-    status: saleInfo.status,
+    status: "",
     species: speciesRows.length === 1 ? safeString(first.species) : `${speciesRows.length} lajia`,
-    species_summary: speciesRows.join("\n"),
+    species_summary: publicSpeciesSummary(rows),
     product_name: "",
     processing_method: "",
     catch_date: safeString(first.date),
@@ -148,13 +95,13 @@ function buildCatchPayloadFromRows(rows: Array<Record<string, unknown>>, offers:
     municipality: safeString(first.municipality),
     spot: safeString(first.spot),
     gear: safeString(first.gear),
-    quantity: totalQuantity,
-    unit: quantityUnit,
+    quantity: "",
+    unit: "",
     seller_name: safeString(first.owner_name),
-    notes: rows.map((row) => safeString(row.notes)).filter(Boolean).join("\n\n"),
-    created_at: safeString(first.created_at),
+    notes: "",
+    created_at: "",
     related_processing: null,
-    sale_info: saleInfo,
+    sale_info: null,
   };
 }
 
@@ -163,10 +110,9 @@ function buildProcessedPayload(
   offers: Array<Record<string, unknown>>,
   sourceBatches: Array<Record<string, unknown>>,
 ) {
-  const saleInfo = deriveSaleInfo(offers);
   return {
     batch_id: safeString(entry.batch_id),
-    status: saleInfo.status,
+    status: "",
     species: safeString(entry.species_summary).split("\n").filter(Boolean)[0] || safeString(entry.product_name),
     species_summary: safeString(entry.species_summary),
     product_name: safeString(entry.product_name),
@@ -178,39 +124,26 @@ function buildProcessedPayload(
     municipality: safeString(entry.municipality),
     spot: safeString(entry.spot),
     gear: "",
-    quantity: entry.kilos ?? "",
-    unit: "kg",
+    quantity: "",
+    unit: "",
     seller_name: safeString(entry.owner_name),
-    notes: safeString(entry.notes),
-    created_at: safeString(entry.created_at),
+    notes: "",
+    created_at: "",
     related_processing: {
       product_type: safeString(entry.product_type),
       package_size_g: entry.package_size_g ?? "",
       package_count: entry.package_count ?? "",
     },
-    source_batches: sourceBatches.map((source) => ({
-      source_entry_id: safeString(source.source_entry_id),
-      batch_id: safeString(source.source_batch_id),
-      species: safeString(source.source_species),
-      kilos: source.source_kilos ?? "",
-      count: source.source_count ?? "",
-      quantity: source.source_quantity ?? source.source_kilos ?? "",
-      unit: safeString(source.source_unit) || "kg",
-      catch_date: safeString(source.catch_date),
-      public_url: getBatchPublicUrl(safeString(source.source_batch_id)),
-      qr_image_url: getBatchQrImageUrl(safeString(source.source_batch_id)),
-    })),
-    sale_info: saleInfo,
+    source_batches: [],
+    sale_info: null,
   };
 }
 
 function buildOfferFallbackPayload(offer: Record<string, unknown>, offers: Array<Record<string, unknown>>) {
-  const saleInfo = deriveSaleInfo(offers);
   const speciesSummary = safeString(offer.species_summary);
-  const isCrayfish = isCrayfishSpecies(speciesSummary);
   return {
     batch_id: safeString(offer.batch_id),
-    status: saleInfo.status,
+    status: "",
     species: speciesSummary.split("\n").filter(Boolean)[0] || "Kalaerä",
     species_summary: speciesSummary,
     product_name: "",
@@ -222,13 +155,13 @@ function buildOfferFallbackPayload(offer: Record<string, unknown>, offers: Array
     municipality: "",
     spot: safeString(offer.spot),
     gear: safeString(offer.gear),
-    quantity: isCrayfish ? parseCrayfishCount(speciesSummary) : (offer.total_kilos ?? ""),
-    unit: isCrayfish ? "kpl" : "kg",
+    quantity: "",
+    unit: "",
     seller_name: safeString(offer.seller_name),
-    notes: safeString(offer.notes),
-    created_at: safeString(offer.created_at),
+    notes: "",
+    created_at: "",
     related_processing: null,
-    sale_info: saleInfo,
+    sale_info: null,
     traceability_notice: "Erän tiedot näytetään tarjoukselta, koska alkuperäistä eräriviä ei löytynyt suoraan tietokannasta.",
   };
 }

@@ -5,6 +5,8 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const safe = (value: unknown) => String(value || "").trim();
 const htmlEscapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escapeHtml = (value: unknown) => safe(value).replace(/[&<>"']/g, (character) => htmlEscapes[character] || character);
+const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const sha256 = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -43,6 +45,8 @@ Deno.serve(async (request) => {
       if (requestedItems.length < 1 || requestedItems.some((item) => !item.variantId || !Number.isInteger(item.unitCount) || item.unitCount < 1)) {
         return json(400, { error: "Valitse vähintään yksi pakkauskoko ja määrä" });
       }
+      const cancellationToken = randomToken();
+      const cancellationTokenHash = await sha256(cancellationToken);
       const { data: reservationResult, error } = await admin.rpc("reserve_consumer_listing_multiple", {
         p_listing_id: safe(body.listingId),
         p_items: requestedItems,
@@ -56,6 +60,11 @@ Deno.serve(async (request) => {
       const orders = Array.isArray(reservationResult?.orders) ? reservationResult.orders : [];
       const data = orders[0] || null;
       if (!data) return json(500, { error: "Varauksen tallennus epäonnistui" });
+      const { error: tokenError } = await admin
+        .from("consumer_orders")
+        .update({ cancellation_token_hash: cancellationTokenHash })
+        .eq("reservation_group_id", reservationResult?.reservationGroupId);
+      if (tokenError) console.error("consumer-order-action:cancellation-token-save-failed", tokenError.message);
       const itemSummary = orders.map((order: Record<string, unknown>) => `${Number(order.unit_count || 0)} × ${safe(order.variant_label)}`).join(", ");
       const grossTotal = orders.reduce((sum: number, order: Record<string, unknown>) => sum + Number(order.total_including_vat || 0), 0);
       const hasWholeFish = orders.some((order: Record<string, unknown>) => order.sale_unit_type === "whole_fish");
@@ -106,6 +115,8 @@ Deno.serve(async (request) => {
           const sellerEmail = safe(sellerProfile?.contact_email || sellerProfile?.email);
           const sellerDetailsText = `${sellerName}${sellerProfile?.business_id ? ` (Y-tunnus ${safe(sellerProfile.business_id)})` : ""}${sellerEmail ? `, ${sellerEmail}` : ""}${sellerProfile?.phone ? `, ${safe(sellerProfile.phone)}` : ""}`;
           const termsUrl = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
+          const publicAppUrl = safe(Deno.env.get("PUBLIC_APP_URL")) || "https://suoraan-kalastajalta.vercel.app";
+          const cancellationUrl = tokenError ? "" : `${publicAppUrl.replace(/\/$/, "")}/kuluttaja?cancelReservation=${encodeURIComponent(safe(reservationResult?.reservationGroupId))}&cancelToken=${encodeURIComponent(cancellationToken)}`;
           try {
             const emailResponse = await fetch("https://api.resend.com/emails", {
               method: "POST",
@@ -114,8 +125,8 @@ Deno.serve(async (request) => {
                 from: fromEmail,
                 to: [recipientEmail],
                 subject: `Varausvahvistus: ${safe(listing?.product_name) || "kalaerä"}`,
-                html: `<h2>Varaus meni perille</h2><p>Hei ${escapeHtml(data.consumer_name)},</p><p>Varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p><p><strong>Myyjä:</strong> ${escapeHtml(sellerDetailsText)}<br><strong>Tuote:</strong> ${escapeHtml(listing?.product_name || "Kalaerä")}<br><strong>Määrät:</strong> ${escapeHtml(itemSummary)}<br><strong>${totalLabel}:</strong> ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €<br><strong>Nouto:</strong> ${escapeHtml(listing?.pickup_location || "Sovitaan kalastajan kanssa")}<br><strong>Noudettavissa:</strong> ${escapeHtml(`${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}`)}<br><strong>Maksutavat:</strong> ${escapeHtml(paymentMethodText)}<br><strong>Varaustunnus:</strong> ${escapeHtml(safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase())}</p>${finalPriceNotice ? `<p><strong>Huomaa:</strong> ${escapeHtml(finalPriceNotice)}</p>` : ""}<p>Maksu suoritetaan suoraan kalastajalle.</p><p>Tuore kala on nopeasti pilaantuva elintarvike, jolla ei ole lakisääteistä 14 päivän peruuttamisoikeutta. Katso peruutus-, reklamaatio- ja muut sopimusehdot: <a href="${termsUrl}">${termsUrl}</a>.</p>`,
-                text: `Varaus meni perille\n\nHei ${safe(data.consumer_name)}, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.\n\nMyyjä: ${sellerDetailsText}\nTuote: ${safe(listing?.product_name) || "Kalaerä"}\nMäärät: ${itemSummary}\n${totalLabel}: ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €\nNouto: ${safe(listing?.pickup_location) || "Sovitaan kalastajan kanssa"}\nNoudettavissa: ${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}\nMaksutavat: ${paymentMethodText}\nVaraustunnus: ${safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase()}${finalPriceNotice ? `\n\nHuomaa: ${finalPriceNotice}` : ""}\n\nMaksu suoritetaan suoraan kalastajalle.\n\nTuore kala on nopeasti pilaantuva elintarvike, jolla ei ole lakisääteistä 14 päivän peruuttamisoikeutta. Peruutus-, reklamaatio- ja muut ehdot: ${termsUrl}`,
+                html: `<h2>Varaus meni perille</h2><p>Hei ${escapeHtml(data.consumer_name)},</p><p>Varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p><p><strong>Myyjä:</strong> ${escapeHtml(sellerDetailsText)}<br><strong>Tuote:</strong> ${escapeHtml(listing?.product_name || "Kalaerä")}<br><strong>Määrät:</strong> ${escapeHtml(itemSummary)}<br><strong>${totalLabel}:</strong> ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €<br><strong>Nouto:</strong> ${escapeHtml(listing?.pickup_location || "Sovitaan kalastajan kanssa")}<br><strong>Noudettavissa:</strong> ${escapeHtml(`${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}`)}<br><strong>Maksutavat:</strong> ${escapeHtml(paymentMethodText)}<br><strong>Varaustunnus:</strong> ${escapeHtml(safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase())}</p>${finalPriceNotice ? `<p><strong>Huomaa:</strong> ${escapeHtml(finalPriceNotice)}</p>` : ""}<p>Maksu suoritetaan suoraan kalastajalle.</p>${cancellationUrl ? `<p><a href="${escapeHtml(cancellationUrl)}">Peru varaus ennen tilausajan päättymistä</a></p>` : ""}<p>Tuore kala on nopeasti pilaantuva elintarvike, jolla ei ole lakisääteistä 14 päivän peruuttamisoikeutta. Katso peruutus-, reklamaatio- ja muut sopimusehdot: <a href="${termsUrl}">${termsUrl}</a>.</p>`,
+                text: `Varaus meni perille\n\nHei ${safe(data.consumer_name)}, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.\n\nMyyjä: ${sellerDetailsText}\nTuote: ${safe(listing?.product_name) || "Kalaerä"}\nMäärät: ${itemSummary}\n${totalLabel}: ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €\nNouto: ${safe(listing?.pickup_location) || "Sovitaan kalastajan kanssa"}\nNoudettavissa: ${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}\nMaksutavat: ${paymentMethodText}\nVaraustunnus: ${safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase()}${finalPriceNotice ? `\n\nHuomaa: ${finalPriceNotice}` : ""}\n\nMaksu suoritetaan suoraan kalastajalle.${cancellationUrl ? `\n\nPeru varaus ennen tilausajan päättymistä: ${cancellationUrl}` : ""}\n\nTuore kala on nopeasti pilaantuva elintarvike, jolla ei ole lakisääteistä 14 päivän peruuttamisoikeutta. Peruutus-, reklamaatio- ja muut ehdot: ${termsUrl}`,
               }),
             });
             confirmationEmailSent = emailResponse.ok;
@@ -126,6 +137,38 @@ Deno.serve(async (request) => {
         }
       }
       return json(200, { order: data, orders, reservationGroupId: reservationResult?.reservationGroupId, confirmationEmailSent });
+    }
+
+    if (action === "consumer_cancel_reservation") {
+      if (!admin) return json(500, { error: "Varauspalvelun määritys puuttuu" });
+      const reservationGroupId = safe(body.reservationGroupId);
+      const token = safe(body.cancellationToken);
+      if (!reservationGroupId) return json(400, { error: "Varaustunnus puuttuu" });
+      const tokenHash = token ? await sha256(token) : null;
+      const { data, error } = await admin.rpc("internal_cancel_consumer_reservation", {
+        p_reservation_group_id: reservationGroupId,
+        p_cancellation_token_hash: tokenHash,
+        p_consumer_user_id: authData.user?.id || null,
+      });
+      if (error) return json(400, { error: error.message });
+      if (data?.sellerUserId && serviceRoleKey) {
+        try {
+          await fetch(`${url}/functions/v1/send-push-notification`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", apikey: anonKey, Authorization: `Bearer ${serviceRoleKey}` },
+            body: JSON.stringify({
+              targetUserId: data.sellerUserId,
+              title: "Kuluttaja perui varauksen",
+              body: `${safe(data.productName) || "Kalaerä"} · varaus ${reservationGroupId.slice(0, 8).toUpperCase()}`,
+              eventType: "consumer_order_cancelled_by_customer",
+              data: { route: "consumer_sales", consumerListingId: data.listingId, reservationGroupId },
+            }),
+          });
+        } catch (pushError) {
+          console.error("consumer-order-action:seller-cancellation-push-failed", String(pushError));
+        }
+      }
+      return json(200, { ok: true, cancellation: data });
     }
 
     if (!authData.user) return json(401, { error: "Kirjautuminen vaaditaan" });

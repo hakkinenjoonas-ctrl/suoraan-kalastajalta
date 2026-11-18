@@ -54,6 +54,7 @@ function initialDraft(entry, defaultPickupLocation, defaultPickupMunicipality) {
   return {
     productName: formatSpeciesForSale(entry?.species) || "Kalaerä",
     description: "",
+    isThawed: false,
     pickupMunicipality: defaultPickupMunicipality || "",
     pickupLocation: defaultPickupLocation || "",
     pickupDate: localDateAfter(1),
@@ -226,19 +227,20 @@ export default function SavedCatchConsumerSaleDialog({ entry, profile, accessTok
       });
       if (listingError) throw listingError;
 
-      if (uploadedImagePath) {
-        const imageUrl = supabase.storage.from(CONSUMER_LISTING_IMAGE_BUCKET).getPublicUrl(uploadedImagePath).data.publicUrl;
+      {
+        const listingUpdates = { is_thawed: Boolean(draft.isThawed) };
+        if (uploadedImagePath) listingUpdates.image_url = supabase.storage.from(CONSUMER_LISTING_IMAGE_BUCKET).getPublicUrl(uploadedImagePath).data.publicUrl;
         const { data: attachedListing, error: attachError } = await supabase.from("consumer_listings")
-          .update({ image_url: imageUrl })
+          .update(listingUpdates)
           .eq("id", listingId)
           .eq("seller_user_id", profile.id)
           .select("id")
           .maybeSingle();
         if (attachError || !attachedListing) {
-          imageWarning = "Kuluttajaerä julkaistiin, mutta kuvaa ei voitu liittää ilmoitukseen.";
+          imageWarning = "Kuluttajaerä julkaistiin, mutta kuvaa tai tuotteen tilatietoa ei voitu liittää ilmoitukseen.";
           try { await supabase.storage.from(CONSUMER_LISTING_IMAGE_BUCKET).remove([uploadedImagePath]); } catch { /* Listing itself remains valid. */ }
           uploadedImagePath = "";
-        } else {
+        } else if (uploadedImagePath) {
           imageAttached = true;
         }
       }
@@ -250,6 +252,8 @@ export default function SavedCatchConsumerSaleDialog({ entry, profile, accessTok
         notificationError: notificationResult.error,
         recipients: Number(notificationResult.data?.recipients || 0),
         imageWarning,
+        pickupMunicipality,
+        pickupLocation,
       });
     } catch (publishError) {
       if (uploadedImagePath && !imageAttached) {
@@ -264,7 +268,7 @@ export default function SavedCatchConsumerSaleDialog({ entry, profile, accessTok
     <div style={{ position: "fixed", inset: 0, zIndex: 2700, padding: 16, background: "rgba(15, 23, 42, 0.55)", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={() => { if (!saving) onClose(); }}>
       <div style={{ ...styles.card, ...styles.sectionCard, width: "min(880px, calc(100vw - 32px))", maxHeight: "calc(100dvh - 32px)", overflowY: "auto", boxSizing: "border-box", background: "#fff" }} onClick={(event) => event.stopPropagation()}>
         <div style={styles.rowBetween}>
-          <div><div style={{ fontSize: 22, fontWeight: 800 }}>Myy suoraan kuluttajalle</div><div style={styles.muted}>{formatSpeciesForSale(entry.species)} · saalis {isCrayfish ? `${catchPieces.toLocaleString("fi-FI")} kpl` : `${catchKilos.toLocaleString("fi-FI")} kg`} · {entry.batchId || "Erätunnus puuttuu"}</div><div style={styles.muted}>{hasBusinessOffer ? "Erä on jo yritysmyynnissä" : availabilityLoading ? "Tarkistetaan vapaata määrää…" : isCrayfish ? `Vapaana muuhun myyntiin ${Number(availablePieces || 0).toLocaleString("fi-FI")} kpl` : `Vapaana muuhun myyntiin ${Number(availableKilos || 0).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg`}</div></div>
+          <div><div style={{ fontSize: 22, fontWeight: 800 }}>Myy suoraan kuluttajalle</div><div style={styles.muted}>{formatSpeciesForSale(entry.species)} · saalis {isCrayfish ? `${catchPieces.toLocaleString("fi-FI")} kpl` : `${catchKilos.toLocaleString("fi-FI")} kg`}</div><div style={styles.muted}>{hasBusinessOffer ? "Erä on jo yritysmyynnissä" : availabilityLoading ? "Tarkistetaan vapaata määrää…" : isCrayfish ? `Vapaana muuhun myyntiin ${Number(availablePieces || 0).toLocaleString("fi-FI")} kpl` : `Vapaana muuhun myyntiin ${Number(availableKilos || 0).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg`}</div></div>
           <button style={styles.button} type="button" onClick={onClose} disabled={saving}>Sulje</button>
         </div>
 
@@ -302,6 +306,7 @@ export default function SavedCatchConsumerSaleDialog({ entry, profile, accessTok
 
           <div style={styles.field}><label>Maksutavat (valitse vähintään yksi)</label><div style={{ ...styles.row, flexWrap: "wrap" }}>{CONSUMER_PAYMENT_METHOD_OPTIONS.map((method) => { const selected = draft.paymentMethods.includes(method); return <label key={method} style={{ ...styles.button, cursor: "pointer", background: selected ? "#dbeafe" : "#fff" }}><input type="checkbox" checked={selected} onChange={() => setDraft((current) => ({ ...current, paymentMethods: selected ? current.paymentMethods.filter((item) => item !== method) : [...current.paymentMethods, method] }))} />{method}</label>; })}</div></div>
           <div style={styles.field}><label>Kuluttajalle näkyvä kuvaus</label><textarea style={styles.textarea} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} placeholder="Kerro käsittelystä, tuoreudesta ja noudosta." /></div>
+          <label style={{ ...styles.field, display: "flex", flexDirection: "row", alignItems: "center", gap: 9 }}><input type="checkbox" checked={draft.isThawed} onChange={(event) => setDraft((current) => ({ ...current, isThawed: event.target.checked }))} /><span>Tuote on sulatettu ennen myyntiä</span></label>
           <div style={styles.noticeInfo}>Kuluttaja maksaa suoraan kalastajalle. Palvelu kirjaa jokaisesta tehdystä tilauksesta 8 % provision varaushetkellä.</div>
           {error ? <div style={styles.noticeError}>{error}</div> : null}
           <div style={{ ...styles.row, flexWrap: "wrap" }}><button type="button" style={{ ...styles.button, background: "linear-gradient(135deg, #059669, #16a34a)", borderColor: "#047857", color: "#fff", fontWeight: 800 }} onClick={publish} disabled={hasBusinessOffer || saving || availabilityLoading || !(draft.unitType === "piece" ? availablePieces > 0 : availableKilos > 0)}>{saving ? "Julkaistaan…" : hasBusinessOffer ? "Kuluttajamyynti estetty" : availabilityLoading ? "Tarkistetaan määrää…" : "Julkaise kuluttajamyyntiin"}</button><button type="button" style={styles.button} onClick={onClose} disabled={saving}>Peruuta</button></div>

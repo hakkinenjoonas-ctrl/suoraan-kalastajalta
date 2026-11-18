@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { formatFinnishDate } from "./dateFormat.js";
 
 export const DELIVERY_NOTE_FORMATS = {
   A4: "a4",
@@ -8,8 +9,8 @@ export const DELIVERY_NOTE_FORMATS = {
 
 export const DELIVERY_NOTE_FORMAT_OPTIONS = [
   { value: DELIVERY_NOTE_FORMATS.A4, label: "A4" },
-  { value: DELIVERY_NOTE_FORMATS.MUNBYN_4X3, label: "MUNBYN 4x3" },
-  { value: DELIVERY_NOTE_FORMATS.MUNBYN_4X6, label: "MUNBYN 4x6" },
+  { value: DELIVERY_NOTE_FORMATS.MUNBYN_4X3, label: "Lämpötarra 4x3" },
+  { value: DELIVERY_NOTE_FORMATS.MUNBYN_4X6, label: "Lämpötarra 4x6" },
 ];
 
 export function getDeliveryNotePageSpec(format) {
@@ -99,8 +100,7 @@ function buildProductHeadline(product) {
 function buildTraceabilityLines(product) {
   return [
     `Määrä: ${clean(product?.quantity)}`,
-    `Erätunnus: ${clean(product?.batchId)}`,
-    product?.catchDate ? `Pyyntipäivä: ${product.catchDate}` : "",
+    product?.catchDate ? `Pyyntipäivä: ${formatFinnishDate(product.catchDate)}` : "",
     product?.catchArea ? `Pyyntialue: ${product.catchArea}` : "",
     product?.vesselId ? `Alus/tunnus: ${product.vesselId}` : "",
     product?.productionMethod ? product.productionMethod : "",
@@ -122,7 +122,7 @@ function drawA4(doc, payload) {
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.text(`Numero: ${clean(payload.number)}`, 195, y + 1, { align: "right" });
-  doc.text(`Lähetyspäivä: ${clean(payload.shipmentDate)}`, 195, y + 7, { align: "right" });
+  doc.text(`Lähetyspäivä: ${formatFinnishDate(payload.shipmentDate, "-")}`, 195, y + 7, { align: "right" });
   doc.text("Kalastustuotteen kaupallinen asiakirja", margin, y + 16);
 
   y = 47;
@@ -182,9 +182,8 @@ function drawA4(doc, payload) {
 
   const deliveryLines = [
     `Toimitustapa: ${clean(payload.delivery?.method)}`,
-    `Kylmäkuljetus: ${payload.delivery?.coldTransport ? "Kyllä" : "Ei / ei ilmoitettu"}`,
     payload.delivery?.storage ? `Säilytys ja kuljetus: ${payload.delivery.storage}` : "",
-    payload.delivery?.earliestDate ? `Sovittu/aikaisin toimitus: ${payload.delivery.earliestDate}` : "",
+    payload.delivery?.earliestDate ? `Sovittu/aikaisin toimitus: ${formatFinnishDate(payload.delivery.earliestDate)}` : "",
     payload.delivery?.notes ? `Lisätiedot: ${payload.delivery.notes}` : "",
   ].filter(Boolean);
   if (y > 250) {
@@ -220,7 +219,7 @@ function drawMunbyn4x6(doc, payload) {
   doc.text("LÄHETYSLISTA", margin, y);
   doc.setFontSize(6.5);
   doc.setFont("helvetica", "normal");
-  doc.text(`${clean(payload.number)} / ${clean(payload.shipmentDate)}`, 97.5, y, { align: "right" });
+  doc.text(`${clean(payload.number)} / ${formatFinnishDate(payload.shipmentDate, "-")}`, 97.5, y, { align: "right" });
 
   y = 12;
   drawPartyBox(doc, {
@@ -261,8 +260,8 @@ function drawMunbyn4x6(doc, payload) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.2);
     const compact = [
-      `${clean(product.quantity)} / erä ${clean(product.batchId)}`,
-      [product.catchDate, product.catchArea, product.vesselId].filter(Boolean).join(" / "),
+      `${clean(product.quantity)}`,
+      [formatFinnishDate(product.catchDate), product.catchArea, product.vesselId].filter(Boolean).join(" / "),
     ].filter(Boolean);
     compact.forEach((line) => {
       y = drawWrapped(doc, line, margin + 2, y + 0.5, 91, 2.7, 2);
@@ -274,7 +273,7 @@ function drawMunbyn4x6(doc, payload) {
   doc.line(margin, 135, 97.5, 135);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.2);
-  doc.text(`Toimitus: ${clean(payload.delivery?.method)} / Kylmäkuljetus: ${payload.delivery?.coldTransport ? "kyllä" : "ei"}`, margin, 139);
+  doc.text(`Toimitus: ${clean(payload.delivery?.method)}`, margin, 139);
   doc.text(clean(payload.delivery?.storage, "Tuore kala lähellä sulavan jään lämpötilaa (0–+2 °C)."), margin, 143);
   doc.setFontSize(5.5);
   doc.setTextColor(100, 116, 139);
@@ -290,7 +289,7 @@ function drawMunbyn4x3(doc, payload) {
   doc.text("LÄHETYSLISTA", margin, y);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(5.3);
-  doc.text(`${clean(payload.number)} / ${clean(payload.shipmentDate)}`, 98, y, { align: "right" });
+  doc.text(`${clean(payload.number)} / ${formatFinnishDate(payload.shipmentDate, "-")}`, 98, y, { align: "right" });
 
   y = 9;
   drawPartyBox(doc, {
@@ -332,8 +331,8 @@ function drawMunbyn4x3(doc, payload) {
     y = drawWrapped(doc, headline, margin, y, 94.5, 2.4, 1);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(5.2);
-    const trace = `Erä ${clean(product.batchId)} / ${clean(product.catchDate)} / ${clean(product.catchArea)}${product.vesselId ? ` / ${product.vesselId}` : ""}`;
-    y = drawWrapped(doc, trace, margin + 1.5, y + 0.3, 93, 2.2, 2);
+    const trace = [formatFinnishDate(product.catchDate), product.catchArea, product.vesselId].filter(Boolean).join(" / ");
+    if (trace) y = drawWrapped(doc, trace, margin + 1.5, y + 0.3, 93, 2.2, 2);
     y += 1.1;
   });
   if ((payload.products || []).length > 3) {
@@ -346,7 +345,7 @@ function drawMunbyn4x3(doc, payload) {
   doc.line(margin, 67, 98, 67);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(5.1);
-  doc.text(`Toimitus: ${clean(payload.delivery?.method)} / Kylmä: ${payload.delivery?.coldTransport ? "kyllä" : "ei"}`, margin, 70.3);
+  doc.text(`Toimitus: ${clean(payload.delivery?.method)}`, margin, 70.3);
   doc.setTextColor(100, 116, 139);
   doc.text("Kalastustuotteen jäljitettävyysasiakirja", 98, 74, { align: "right" });
 }
@@ -371,8 +370,8 @@ export function createDeliveryNotePdf(payload, format = DELIVERY_NOTE_FORMATS.A4
   const suffix = format === DELIVERY_NOTE_FORMATS.A4
     ? "A4"
     : format === DELIVERY_NOTE_FORMATS.MUNBYN_4X3
-      ? "MUNBYN-4x3"
-      : "MUNBYN-4x6";
+      ? "lampotarra-4x3"
+      : "lampotarra-4x6";
   return {
     doc,
     fileName: `${clean(payload.number, "LAHETYSLISTA")}-${suffix}.pdf`,

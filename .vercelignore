@@ -4,7 +4,12 @@
 .openai
 .vercel
 android
-supabase
+supabase/*
+!supabase/functions
+supabase/functions/*
+!supabase/functions/_shared
+supabase/functions/_shared/*
+!supabase/functions/_shared/offerExpiry.js
 dist
 node_modules
 coverage
