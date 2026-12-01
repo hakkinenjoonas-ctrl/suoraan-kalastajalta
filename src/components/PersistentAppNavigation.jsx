@@ -1,13 +1,15 @@
 import React from "react";
+import { useI18n } from "../lib/i18n.jsx";
 
 export default function PersistentAppNavigation({ onHome, viewportWidth, hidden = false }) {
+  const { t } = useI18n();
   if (hidden) return null;
   const compact = viewportWidth < 560;
   return (
     <button
       type="button"
       onClick={onHome}
-      aria-label="Siirry aloitusnäkymään"
+      aria-label={t("navigation.goHome")}
       style={{
         position: "fixed",
         left: "max(12px, env(safe-area-inset-left))",
@@ -26,7 +28,7 @@ export default function PersistentAppNavigation({ onHome, viewportWidth, hidden 
         boxShadow: "0 14px 30px rgba(37, 99, 235, 0.34)",
       }}
     >
-      ⌂ Aloitus
+      ⌂ {t("navigation.home")}
     </button>
   );
 }

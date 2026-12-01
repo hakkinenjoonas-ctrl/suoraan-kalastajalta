@@ -100,6 +100,7 @@ export function normalizeConsumerListing(row = {}) {
     id: String(row.id || ""),
     batchId: String(row.batch_id || row.batchId || ""),
     species,
+    productCategory: String(row.product_category || row.productCategory || "catch"),
     scientificName: String(row.scientific_name || row.scientificName || getSpeciesMetadata(species)?.scientific || ""),
     productionMethod: String(row.production_method || row.productionMethod || "Luonnonvarainen, pyydetty kala"),
     catchArea: String(row.catch_area || row.catchArea || ""),

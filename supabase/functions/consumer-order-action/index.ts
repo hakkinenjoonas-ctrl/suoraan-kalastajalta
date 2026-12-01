@@ -47,7 +47,13 @@ Deno.serve(async (request) => {
       }
       const cancellationToken = randomToken();
       const cancellationTokenHash = await sha256(cancellationToken);
-      const { data: reservationResult, error } = await admin.rpc("reserve_consumer_listing_multiple", {
+      const termsVersion = safe(body.consumerTermsVersion) || "2026-11-22";
+      const receivedTermsAcceptedAt = safe(body.consumerTermsAcceptedAt);
+      const parsedTermsAcceptedAt = Date.parse(receivedTermsAcceptedAt);
+      const termsAcceptedAt = Number.isFinite(parsedTermsAcceptedAt)
+        ? new Date(parsedTermsAcceptedAt).toISOString()
+        : new Date().toISOString();
+      const { data: reservationResult, error } = await admin.rpc("reserve_consumer_listing_multiple_with_terms", {
         p_listing_id: safe(body.listingId),
         p_items: requestedItems,
         p_consumer_user_id: isActiveConsumer ? authData.user?.id : null,
@@ -55,6 +61,8 @@ Deno.serve(async (request) => {
         p_email: email,
         p_phone: phone,
         p_note: safe(body.note),
+        p_consumer_terms_version: termsVersion,
+        p_consumer_terms_accepted_at: termsAcceptedAt,
       });
       if (error) return json(400, { error: error.message });
       const orders = Array.isArray(reservationResult?.orders) ? reservationResult.orders : [];
@@ -125,8 +133,8 @@ Deno.serve(async (request) => {
                 from: fromEmail,
                 to: [recipientEmail],
                 subject: `Varausvahvistus: ${safe(listing?.product_name) || "kalaerä"}`,
-                html: `<h2>Varaus meni perille</h2><p>Hei ${escapeHtml(data.consumer_name)},</p><p>Varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p><p><strong>Myyjä:</strong> ${escapeHtml(sellerDetailsText)}<br><strong>Tuote:</strong> ${escapeHtml(listing?.product_name || "Kalaerä")}<br><strong>Määrät:</strong> ${escapeHtml(itemSummary)}<br><strong>${totalLabel}:</strong> ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €<br><strong>Nouto:</strong> ${escapeHtml(listing?.pickup_location || "Sovitaan kalastajan kanssa")}<br><strong>Noudettavissa:</strong> ${escapeHtml(`${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}`)}<br><strong>Maksutavat:</strong> ${escapeHtml(paymentMethodText)}<br><strong>Varaustunnus:</strong> ${escapeHtml(safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase())}</p>${finalPriceNotice ? `<p><strong>Huomaa:</strong> ${escapeHtml(finalPriceNotice)}</p>` : ""}<p>Maksu suoritetaan suoraan kalastajalle.</p>${cancellationUrl ? `<p><a href="${escapeHtml(cancellationUrl)}">Peru varaus ennen tilausajan päättymistä</a></p>` : ""}<p>Tuore kala on nopeasti pilaantuva elintarvike, jolla ei ole lakisääteistä 14 päivän peruuttamisoikeutta. Katso peruutus-, reklamaatio- ja muut sopimusehdot: <a href="${termsUrl}">${termsUrl}</a>.</p>`,
-                text: `Varaus meni perille\n\nHei ${safe(data.consumer_name)}, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.\n\nMyyjä: ${sellerDetailsText}\nTuote: ${safe(listing?.product_name) || "Kalaerä"}\nMäärät: ${itemSummary}\n${totalLabel}: ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €\nNouto: ${safe(listing?.pickup_location) || "Sovitaan kalastajan kanssa"}\nNoudettavissa: ${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}\nMaksutavat: ${paymentMethodText}\nVaraustunnus: ${safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase()}${finalPriceNotice ? `\n\nHuomaa: ${finalPriceNotice}` : ""}\n\nMaksu suoritetaan suoraan kalastajalle.${cancellationUrl ? `\n\nPeru varaus ennen tilausajan päättymistä: ${cancellationUrl}` : ""}\n\nTuore kala on nopeasti pilaantuva elintarvike, jolla ei ole lakisääteistä 14 päivän peruuttamisoikeutta. Peruutus-, reklamaatio- ja muut ehdot: ${termsUrl}`,
+                html: `<h2>Varaus meni perille</h2><p>Hei ${escapeHtml(data.consumer_name)},</p><p>Varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p><p><strong>Myyjä:</strong> ${escapeHtml(sellerDetailsText)}<br><strong>Tuote:</strong> ${escapeHtml(listing?.product_name || "Kalaerä")}<br><strong>Määrät:</strong> ${escapeHtml(itemSummary)}<br><strong>${totalLabel}:</strong> ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €<br><strong>Nouto:</strong> ${escapeHtml(listing?.pickup_location || "Sovitaan kalastajan kanssa")}<br><strong>Noudettavissa:</strong> ${escapeHtml(`${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}`)}<br><strong>Maksutavat:</strong> ${escapeHtml(paymentMethodText)}<br><strong>Varaustunnus:</strong> ${escapeHtml(safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase())}</p>${finalPriceNotice ? `<p><strong>Huomaa:</strong> ${escapeHtml(finalPriceNotice)}</p>` : ""}<p>Maksu suoritetaan suoraan kalastajalle.</p>${cancellationUrl ? `<p><a href="${escapeHtml(cancellationUrl)}">Peru varaus ennen tilausajan päättymistä</a></p>` : ""}<p>Tuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden osalta lakisääteinen peruuttamisoikeus voi olla voimassa. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Katso ehdot: <a href="${termsUrl}">${termsUrl}</a>.</p>`,
+                text: `Varaus meni perille\n\nHei ${safe(data.consumer_name)}, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.\n\nMyyjä: ${sellerDetailsText}\nTuote: ${safe(listing?.product_name) || "Kalaerä"}\nMäärät: ${itemSummary}\n${totalLabel}: ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €\nNouto: ${safe(listing?.pickup_location) || "Sovitaan kalastajan kanssa"}\nNoudettavissa: ${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}\nMaksutavat: ${paymentMethodText}\nVaraustunnus: ${safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase()}${finalPriceNotice ? `\n\nHuomaa: ${finalPriceNotice}` : ""}\n\nMaksu suoritetaan suoraan kalastajalle.${cancellationUrl ? `\n\nPeru varaus ennen tilausajan päättymistä: ${cancellationUrl}` : ""}\n\nTuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden osalta lakisääteinen peruuttamisoikeus voi olla voimassa. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Peruutus-, reklamaatio- ja muut ehdot: ${termsUrl}`,
               }),
             });
             confirmationEmailSent = emailResponse.ok;

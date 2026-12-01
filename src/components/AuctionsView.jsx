@@ -26,6 +26,7 @@ import {
   getMissingSellerSaleFields,
 } from "../lib/tradeProfile.js";
 import { formatFinnishDate } from "../lib/dateFormat.js";
+import { displayCatchText, displayGearName, displaySpeciesName, useI18n } from "../lib/i18n.jsx";
 
 const panel = { background: "#fff", border: "1px solid #dbe4ee", borderRadius: 18, padding: 18, boxShadow: "0 8px 24px rgba(15,23,42,0.05)" };
 const field = { display: "flex", flexDirection: "column", gap: 6 };
@@ -99,13 +100,13 @@ function pickupCityFromAuction(auction) {
   return String(auction?.municipality || auction?.area || "").trim();
 }
 
-function auctionDeliveryLabel(auction) {
+function auctionDeliveryLabel(auction, locale) {
   const method = String(auction?.delivery_method || "Nouto").trim() || "Nouto";
   if (method.toLocaleLowerCase("fi-FI") === "nouto") {
     const pickupCity = pickupCityFromAuction(auction);
-    return pickupCity ? `Nouto · ${pickupCity}` : "Nouto";
+    return pickupCity ? `${displayCatchText("Nouto", locale)} · ${pickupCity}` : displayCatchText("Nouto", locale);
   }
-  return `${method}${auction?.delivery_area ? ` · ${auction.delivery_area}` : ""}`;
+  return `${displayCatchText(method, locale)}${auction?.delivery_area ? ` · ${auction.delivery_area}` : ""}`;
 }
 
 function formatAuctionDeliveryDate(value) {
@@ -125,6 +126,7 @@ function auctionImageUrl(imagePath) {
 }
 
 function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateDeliveryNote, busy, isFocused }) {
+  const { locale } = useI18n();
   const [bid, setBid] = useState("");
   const remaining = getAuctionRemainingMs(auction);
   const nextBid = minimumNextBid(auction);
@@ -150,15 +152,15 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
     <div id={`auction-card-${auction.id}`} style={{ ...panel, display: "flex", flexDirection: "column", gap: 12, ...(isFocused ? { border: "2px solid #2563eb", boxShadow: "0 0 0 4px rgba(37, 99, 235, 0.16), 0 10px 28px rgba(15,23,42,0.10)" } : {}) }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
-          <div style={{ fontSize: 22, fontWeight: 850, color: "#0f172a" }}>{auction.species || "Kalaerä"}</div>
+          <div style={{ fontSize: 22, fontWeight: 850, color: "#0f172a" }}>{displaySpeciesName(auction.species, locale) || displayCatchText("Kalaerä", locale)}</div>
           <div style={{ color: "#0f172a", marginTop: 5, fontSize: 24, lineHeight: 1.15, fontWeight: 850 }}>
-            {quantity.toLocaleString("fi-FI")} {unit}
+            {quantity.toLocaleString("fi-FI")} {displayCatchText(unit, locale)}
           </div>
           <div style={{ color: "#475569", marginTop: 3, fontSize: 15 }}>
             {auction.area || "-"}{auction.municipality ? ` / ${auction.municipality}` : ""}
           </div>
         </div>
-        <span style={statusBadgeStyle}>{awaitingFinalization || buyerLostAuction ? "Päättynyt" : auctionStatusLabel(auction.status)}</span>
+        <span style={statusBadgeStyle}>{displayCatchText(awaitingFinalization || buyerLostAuction ? "Päättynyt" : auctionStatusLabel(auction.status), locale)}</span>
       </div>
       {auction.image_path ? (
         <img
@@ -169,114 +171,114 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
         />
       ) : null}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10 }}>
-        <div><div style={{ color: "#64748b", fontSize: 13 }}>Korkein huuto (ALV 0 %)</div><strong style={{ fontSize: 20 }}>{euro(auction.current_price_per_kg)} / {unit}</strong></div>
-        <div><div style={{ color: "#64748b", fontSize: 13 }}>Erän tämänhetkinen arvo (ALV 0 %)</div><strong style={{ fontSize: 20 }}>{euro(Number(auction.current_price_per_kg || 0) * quantity)}</strong></div>
-        <div><div style={{ color: "#64748b", fontSize: 13 }}>Huutoja</div><strong style={{ fontSize: 20 }}>{auction.bid_count || 0}</strong></div>
-        <div><div style={{ color: "#64748b", fontSize: 13 }}>{open ? "Aikaa jäljellä" : "Päättynyt"}</div><strong style={{ fontSize: 20 }}>{open ? formatAuctionRemaining(remaining) : new Date(auction.effective_end_at || auction.ends_at).toLocaleString("fi-FI")}</strong></div>
+        <div><div style={{ color: "#64748b", fontSize: 13 }}>{displayCatchText("Korkein huuto (ALV 0 %)", locale)}</div><strong style={{ fontSize: 20 }}>{euro(auction.current_price_per_kg)} / {displayCatchText(unit, locale)}</strong></div>
+        <div><div style={{ color: "#64748b", fontSize: 13 }}>{displayCatchText("Erän tämänhetkinen arvo (ALV 0 %)", locale)}</div><strong style={{ fontSize: 20 }}>{euro(Number(auction.current_price_per_kg || 0) * quantity)}</strong></div>
+        <div><div style={{ color: "#64748b", fontSize: 13 }}>{displayCatchText("Huutoja", locale)}</div><strong style={{ fontSize: 20 }}>{auction.bid_count || 0}</strong></div>
+        <div><div style={{ color: "#64748b", fontSize: 13 }}>{displayCatchText(open ? "Aikaa jäljellä" : "Päättynyt", locale)}</div><strong style={{ fontSize: 20 }}>{open ? formatAuctionRemaining(remaining) : new Date(auction.effective_end_at || auction.ends_at).toLocaleString("fi-FI")}</strong></div>
       </div>
-      <div style={{ color: "#475569", fontSize: 14 }}>Pyyntipäivä: {formatFinnishDate(auction.catch_date, "-")} · Pyydys: {auction.gear || "-"}</div>
-      {packaging ? <div style={{ color: "#334155", fontSize: 15 }}><strong>Pakkaustapa:</strong> {packaging}</div> : null}
-      <div style={{ color: "#475569", fontSize: 14 }}><strong>Toimitus:</strong> {auctionDeliveryLabel(auction)}</div>
-      {auction.earliest_delivery_date ? <div style={{ color: "#475569", fontSize: 14 }}><strong>Aikaisin toimituspäivä:</strong> {formatAuctionDeliveryDate(auction.earliest_delivery_date)}</div> : null}
-      {hasAuctionDeliveryCost(auction) ? <div style={{ color: "#475569", fontSize: 14 }}><strong>Toimituksen hinta:</strong> {euro(auction.delivery_cost)}</div> : null}
+      <div style={{ color: "#475569", fontSize: 14 }}>{displayCatchText("Pyyntipäivä:", locale)} {formatFinnishDate(auction.catch_date, "-")} · {displayCatchText("Pyydys:", locale)} {displayGearName(auction.gear, locale) || "-"}</div>
+      {packaging ? <div style={{ color: "#334155", fontSize: 15 }}><strong>{displayCatchText("Pakkaustapa:", locale)}</strong> {displayCatchText(packaging, locale)}</div> : null}
+      <div style={{ color: "#475569", fontSize: 14 }}><strong>{displayCatchText("Toimitus:", locale)}</strong> {auctionDeliveryLabel(auction, locale)}</div>
+      {auction.earliest_delivery_date ? <div style={{ color: "#475569", fontSize: 14 }}><strong>{displayCatchText("Aikaisin toimituspäivä:", locale)}</strong> {formatAuctionDeliveryDate(auction.earliest_delivery_date)}</div> : null}
+      {hasAuctionDeliveryCost(auction) ? <div style={{ color: "#475569", fontSize: 14 }}><strong>{displayCatchText("Toimituksen hinta:", locale)}</strong> {euro(auction.delivery_cost)}</div> : null}
       {additionalNotes ? (
         <div style={{ padding: 12, borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0", color: "#334155", fontSize: 14 }}>
-          <strong>Lisätiedot:</strong>
+          <strong>{displayCatchText("Lisätiedot:", locale)}</strong>
           <div style={{ marginTop: 5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{additionalNotes}</div>
         </div>
       ) : null}
-      {open && auction.my_is_leading ? <div style={{ padding: 10, borderRadius: 10, background: "#dcfce7", color: "#166534", fontWeight: 750 }}>Olet tällä hetkellä johdossa.</div> : null}
+      {open && auction.my_is_leading ? <div style={{ padding: 10, borderRadius: 10, background: "#dcfce7", color: "#166534", fontWeight: 750 }}>{displayCatchText("Olet tällä hetkellä johdossa.", locale)}</div> : null}
       {auction.status === "sold" ? (
         <div style={{ padding: 10, borderRadius: 10, background: buyerLostAuction ? "#fef2f2" : "#ecfdf5", border: buyerLostAuction ? "1px solid #fecaca" : "none", color: buyerLostAuction ? "#b91c1c" : "#166534" }}>
-          {auction.my_is_winner
+          {displayCatchText(auction.my_is_winner
             ? "Voitit huutokaupan. Kalastajan yhteystiedot näkyvät alla."
             : buyerLostAuction
               ? "Huutokauppa on päättynyt. Et voittanut tätä huutokauppaa."
-              : "Huutokauppa päättyi kauppaan. Voittaja ja toimitustiedot näkyvät alla."}
+              : "Huutokauppa päättyi kauppaan. Voittaja ja toimitustiedot näkyvät alla.", locale)}
         </div>
       ) : null}
       {reserveNotMetForLeadingBuyer ? (
         <div style={{ padding: 12, borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontWeight: 700 }}>
-          Huutokauppa päättyi ilman kauppaa. Korkein huutosi ei saavuttanut myyjän asettamaa pohjahintaa, joten kalaerää ei myyty.
+          {displayCatchText("Huutokauppa päättyi ilman kauppaa. Korkein huutosi ei saavuttanut myyjän asettamaa pohjahintaa, joten kalaerää ei myyty.", locale)}
         </div>
       ) : null}
       {auction.status === "sold" && auction.winner_details ? (
         <div style={{ padding: 14, borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "flex", flexDirection: "column", gap: 5, color: "#334155" }}>
-          <strong style={{ color: "#0f172a" }}>Huutokaupan voittaja</strong>
-          <div>Yritys: {auction.winner_details.company_name || "-"}</div>
-          <div>Yhteyshenkilö: {auction.winner_details.contact_name || "-"}</div>
-          <div>Sähköposti: {auction.winner_details.email || "-"}</div>
-          <div>Puhelin: {auction.winner_details.phone || "-"}</div>
-          {auction.winner_details.business_id ? <div>Y-tunnus: {auction.winner_details.business_id}</div> : null}
-          <div><strong>Toimitusosoite:</strong> {addressLine(auction.winner_details.delivery_address, auction.winner_details.delivery_postcode, auction.winner_details.delivery_city) || "-"}</div>
+          <strong style={{ color: "#0f172a" }}>{displayCatchText("Huutokaupan voittaja", locale)}</strong>
+          <div>{displayCatchText("Yritys", locale)}: {auction.winner_details.company_name || "-"}</div>
+          <div>{displayCatchText("Yhteyshenkilö", locale)}: {auction.winner_details.contact_name || "-"}</div>
+          <div>{displayCatchText("Sähköposti", locale)}: {auction.winner_details.email || "-"}</div>
+          <div>{displayCatchText("Puhelin", locale)}: {auction.winner_details.phone || "-"}</div>
+          {auction.winner_details.business_id ? <div>{displayCatchText("Y-tunnus", locale)}: {auction.winner_details.business_id}</div> : null}
+          <div><strong>{displayCatchText("Toimitusosoite:", locale)}</strong> {addressLine(auction.winner_details.delivery_address, auction.winner_details.delivery_postcode, auction.winner_details.delivery_city) || "-"}</div>
           {!isBuyer ? (
             <>
-              <div><strong>Laskutusosoite:</strong> {addressLine(tradeOffer?.buyer_billing_address, tradeOffer?.buyer_billing_postcode, tradeOffer?.buyer_billing_city) || "-"}</div>
-              <div><strong>Laskutussähköposti:</strong> {tradeOffer?.buyer_billing_email || "-"}</div>
+              <div><strong>{displayCatchText("Laskutusosoite:", locale)}</strong> {addressLine(tradeOffer?.buyer_billing_address, tradeOffer?.buyer_billing_postcode, tradeOffer?.buyer_billing_city) || "-"}</div>
+              <div><strong>{displayCatchText("Laskutussähköposti:", locale)}</strong> {tradeOffer?.buyer_billing_email || "-"}</div>
             </>
           ) : null}
-          <div>Toimitustapa: {auctionDeliveryLabel(auction)}</div>
+          <div>{displayCatchText("Toimitustapa", locale)}: {auctionDeliveryLabel(auction, locale)}</div>
         </div>
       ) : null}
       {auction.status === "sold" && !isBuyer && auction.winner_details ? (
         <div style={{ padding: 14, borderRadius: 12, background: "#eff6ff", border: "1px solid #93c5fd", display: "flex", flexDirection: "column", gap: 10 }}>
-          <strong style={{ color: "#0f172a", fontSize: 18 }}>Luo lähetyslista</strong>
-          <div style={{ color: "#475569", fontSize: 14 }}>Tulosta täydet jäljitettävyystiedot A4:lle tai osoitetarra lämpötulostimelle.</div>
+          <strong style={{ color: "#0f172a", fontSize: 18 }}>{displayCatchText("Luo lähetyslista", locale)}</strong>
+          <div style={{ color: "#475569", fontSize: 14 }}>{displayCatchText("Tulosta täydet jäljitettävyystiedot A4:lle tai osoitetarra lämpötulostimelle.", locale)}</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" style={primaryButton} onClick={() => onCreateDeliveryNote(auction, "a4")}>A4</button>
-            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x3")}>Lämpötarra 4×3</button>
-            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x6")}>Lämpötarra 4×6</button>
+            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x3")}>{displayCatchText("Lämpötarra 4×3", locale)}</button>
+            <button type="button" style={button} onClick={() => onCreateDeliveryNote(auction, "munbyn_4x6")}>{displayCatchText("Lämpötarra 4×6", locale)}</button>
           </div>
         </div>
       ) : null}
       {auction.status === "sold" && auction.my_is_winner && auction.seller_details ? (
         <div style={{ padding: 14, borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "flex", flexDirection: "column", gap: 5, color: "#334155" }}>
-          <strong style={{ color: "#0f172a" }}>Kalastajan tiedot</strong>
-          <div>Nimi / yritys: {auction.seller_details.company_name || auction.seller_details.display_name || "-"}</div>
-          {auction.seller_details.business_id ? <div>Y-tunnus: {auction.seller_details.business_id}</div> : null}
-          <div>Osoite: {addressLine(auction.seller_details.address, auction.seller_details.postcode, auction.seller_details.city) || "-"}</div>
-          <div>Sähköposti: {auction.seller_details.contact_email || auction.seller_details.email || "-"}</div>
-          <div>Puhelin: {auction.seller_details.phone || "-"}</div>
-          {auction.seller_details.commercial_fishing_id ? <div>Kaupallisen kalastajan tunnus: {auction.seller_details.commercial_fishing_id}</div> : null}
+          <strong style={{ color: "#0f172a" }}>{displayCatchText("Kalastajan tiedot", locale)}</strong>
+          <div>{displayCatchText("Nimi / yritys:", locale)} {auction.seller_details.company_name || auction.seller_details.display_name || "-"}</div>
+          {auction.seller_details.business_id ? <div>{displayCatchText("Y-tunnus", locale)}: {auction.seller_details.business_id}</div> : null}
+          <div>{displayCatchText("Osoite", locale)}: {addressLine(auction.seller_details.address, auction.seller_details.postcode, auction.seller_details.city) || "-"}</div>
+          <div>{displayCatchText("Sähköposti", locale)}: {auction.seller_details.contact_email || auction.seller_details.email || "-"}</div>
+          <div>{displayCatchText("Puhelin", locale)}: {auction.seller_details.phone || "-"}</div>
+          {auction.seller_details.commercial_fishing_id ? <div>{displayCatchText("Kaupallisen kalastajan tunnus:", locale)} {auction.seller_details.commercial_fishing_id}</div> : null}
         </div>
       ) : null}
       {auction.status === "sold" && auction.my_is_winner ? (
         <div style={{ padding: 14, borderRadius: 12, background: "#eff6ff", border: "1px solid #93c5fd", display: "flex", flexDirection: "column", gap: 10, color: "#334155" }}>
-          <strong style={{ color: "#0f172a", fontSize: 18 }}>Vastaanotettava kalaerä</strong>
-          <div><strong>Laji:</strong> {auction.species || "-"}</div>
-          <div><strong>Määrä:</strong> {quantity.toLocaleString("fi-FI")} {unit}</div>
-          <div><strong>Voittanut hinta:</strong> {euro(auction.current_price_per_kg)} / {unit} (ALV 0 %)</div>
-          <div><strong>Kaupan arvo:</strong> {euro(Number(auction.current_price_per_kg || 0) * quantity)} (ALV 0 %)</div>
-          <div><strong>Pyyntipäivä:</strong> {formatFinnishDate(auction.catch_date, "-")}</div>
-          <div><strong>Pyyntialue:</strong> {auction.area || "-"}{auction.municipality ? ` / ${auction.municipality}` : ""}{auction.spot ? ` · ${auction.spot}` : ""}</div>
-          <div><strong>Pyydys:</strong> {auction.gear || "-"}</div>
-          <div><strong>Toimitus:</strong> {auctionDeliveryLabel(auction)}</div>
-          {auction.earliest_delivery_date ? <div><strong>Aikaisin toimituspäivä:</strong> {formatAuctionDeliveryDate(auction.earliest_delivery_date)}</div> : null}
-          {hasAuctionDeliveryCost(auction) ? <div><strong>Toimituksen hinta:</strong> {euro(auction.delivery_cost)}</div> : null}
-          <div><strong>Toimituksen tila:</strong> {fulfillmentStatusLabel(tradeOffer?.fulfillment_status)}</div>
-          {additionalNotes ? <div style={{ whiteSpace: "pre-wrap" }}><strong>Lisätiedot:</strong> {additionalNotes}</div> : null}
+          <strong style={{ color: "#0f172a", fontSize: 18 }}>{displayCatchText("Vastaanotettava kalaerä", locale)}</strong>
+          <div><strong>{displayCatchText("Laji:", locale)}</strong> {displaySpeciesName(auction.species, locale) || "-"}</div>
+          <div><strong>{displayCatchText("Määrä:", locale)}</strong> {quantity.toLocaleString("fi-FI")} {displayCatchText(unit, locale)}</div>
+          <div><strong>{displayCatchText("Voittanut hinta:", locale)}</strong> {euro(auction.current_price_per_kg)} / {displayCatchText(unit, locale)} ({displayCatchText("ALV", locale)} 0 %)</div>
+          <div><strong>{displayCatchText("Kaupan arvo:", locale)}</strong> {euro(Number(auction.current_price_per_kg || 0) * quantity)} ({displayCatchText("ALV", locale)} 0 %)</div>
+          <div><strong>{displayCatchText("Pyyntipäivä:", locale)}</strong> {formatFinnishDate(auction.catch_date, "-")}</div>
+          <div><strong>{displayCatchText("Pyyntialue:", locale)}</strong> {auction.area || "-"}{auction.municipality ? ` / ${auction.municipality}` : ""}{auction.spot ? ` · ${auction.spot}` : ""}</div>
+          <div><strong>{displayCatchText("Pyydys:", locale)}</strong> {displayGearName(auction.gear, locale) || "-"}</div>
+          <div><strong>{displayCatchText("Toimitus:", locale)}</strong> {auctionDeliveryLabel(auction, locale)}</div>
+          {auction.earliest_delivery_date ? <div><strong>{displayCatchText("Aikaisin toimituspäivä:", locale)}</strong> {formatAuctionDeliveryDate(auction.earliest_delivery_date)}</div> : null}
+          {hasAuctionDeliveryCost(auction) ? <div><strong>{displayCatchText("Toimituksen hinta:", locale)}</strong> {euro(auction.delivery_cost)}</div> : null}
+          <div><strong>{displayCatchText("Toimituksen tila:", locale)}</strong> {displayCatchText(fulfillmentStatusLabel(tradeOffer?.fulfillment_status), locale)}</div>
+          {additionalNotes ? <div style={{ whiteSpace: "pre-wrap" }}><strong>{displayCatchText("Lisätiedot:", locale)}</strong> {additionalNotes}</div> : null}
           {auction.batch_id ? (
             <div style={{ display: "flex", gap: 14, alignItems: "stretch", flexWrap: "wrap" }}>
               <div style={{ padding: 10, borderRadius: 12, background: "#fff", border: "1px solid #bfdbfe", textAlign: "center" }}>
                 <img src={getBatchQrImageUrl(auction.batch_id)} alt="QR-koodi erälle" style={{ display: "block", width: 132, height: 132 }} />
-                <div style={{ marginTop: 5, fontSize: 12, color: "#64748b" }}>QR-koodi erälle</div>
+                <div style={{ marginTop: 5, fontSize: 12, color: "#64748b" }}>{displayCatchText("QR-koodi erälle", locale)}</div>
               </div>
               {isBuyer && tradeOffer?.id && !["delivered", "received"].includes(String(tradeOffer.fulfillment_status || "")) ? (
                 <button type="button" style={{ ...primaryButton, minWidth: 170, minHeight: 96, whiteSpace: "normal" }} disabled={busy} onClick={() => onReceive(auction, tradeOffer)}>
-                  {busy ? "Tallennetaan…" : "Kuittaa erä vastaanotetuksi"}
+                  {displayCatchText(busy ? "Tallennetaan…" : "Kuittaa erä vastaanotetuksi", locale)}
                 </button>
               ) : null}
             </div>
           ) : null}
           {["delivered", "received"].includes(String(tradeOffer?.fulfillment_status || "")) ? (
-            <div style={{ padding: 10, borderRadius: 10, background: "#dcfce7", color: "#166534", fontWeight: 750 }}>Kalaerä on kuitattu vastaanotetuksi.</div>
+            <div style={{ padding: 10, borderRadius: 10, background: "#dcfce7", color: "#166534", fontWeight: 750 }}>{displayCatchText("Kalaerä on kuitattu vastaanotetuksi.", locale)}</div>
           ) : null}
         </div>
       ) : null}
       {isBuyer && open ? (
         <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
-          <label style={{ ...field, flex: "1 1 180px" }}><span>Huutosi ALV 0 % €/{unit} (vähintään {euro(nextBid)})</span><input style={input} inputMode="decimal" value={bid} onChange={(event) => setBid(event.target.value)} /></label>
-          <button type="button" style={primaryButton} disabled={busy} onClick={() => onBid(auction, bid)}>{busy ? "Tallennetaan…" : "Tee sitova huuto"}</button>
+          <label style={{ ...field, flex: "1 1 180px" }}><span>{displayCatchText("Huutosi ALV 0 %", locale)} €/{displayCatchText(unit, locale)} ({displayCatchText("vähintään", locale)} {euro(nextBid)})</span><input style={input} inputMode="decimal" value={bid} onChange={(event) => setBid(event.target.value)} /></label>
+          <button type="button" style={primaryButton} disabled={busy} onClick={() => onBid(auction, bid)}>{displayCatchText(busy ? "Tallennetaan…" : "Tee sitova huuto", locale)}</button>
         </div>
       ) : null}
     </div>
@@ -284,6 +286,7 @@ function AuctionCard({ auction, tradeOffer, isBuyer, onBid, onReceive, onCreateD
 }
 
 export default function AuctionsView({ profile, buyerRecord = null, entries = [], onTradeCreated, notificationTarget = null, onNotificationTargetHandled, onCreateDeliveryNote, onOpenAccountDetails, createRequestKey = 0 }) {
+  const { locale } = useI18n();
   const isBuyer = profile?.role === "buyer";
   const canCreate = profile?.role === "member" || profile?.role === "owner";
   const [auctions, setAuctions] = useState([]);
@@ -428,7 +431,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
     }
     const confirmed = typeof window === "undefined"
       ? true
-      : window.confirm("Vahvistatko, että olet vastaanottanut tämän kalaerän?");
+      : window.confirm(locale === "sv" ? "Bekräftar du att du har tagit emot fiskpartiet?" : locale === "en" ? "Do you confirm that you have received this fish batch?" : "Vahvistatko, että olet vastaanottanut tämän kalaerän?");
     if (!confirmed) return;
 
     setBusy(true);
@@ -484,7 +487,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
     const missingSellerFields = getMissingSellerSaleFields(profile);
     if (missingSellerFields.length > 0) {
       setProfileCompletionRequired(true);
-      setError(`Täytä omat tiedot ennen kuin voit avata huutokaupan. Puuttuu: ${missingSellerFields.join(", ")}.`);
+      setError(locale === "sv" ? `Fyll i dina uppgifter innan du öppnar en auktion. Saknas: ${missingSellerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before starting an auction. Missing: ${missingSellerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit avata huutokaupan. Puuttuu: ${missingSellerFields.join(", ")}.`);
       return;
     }
     const validationError = validateAuctionDraft(draft);
@@ -512,7 +515,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
       })
       .eq("id", draft.entryId);
     if (entryUpdateError) {
-      setError(`Huutokaupan toimitustietoja ei voitu tallentaa: ${entryUpdateError.message}`);
+      setError(`${locale === "sv" ? "Auktionens leveransuppgifter kunde inte sparas" : locale === "en" ? "Auction delivery details could not be saved" : "Huutokaupan toimitustietoja ei voitu tallentaa"}: ${entryUpdateError.message}`);
       setBusy(false);
       return;
     }
@@ -527,7 +530,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
         upsert: false,
       });
       if (uploadError) {
-        setError(`Kuvan tallennus epäonnistui: ${uploadError.message}`);
+        setError(`${locale === "sv" ? "Bilden kunde inte sparas" : locale === "en" ? "The photo could not be saved" : "Kuvan tallennus epäonnistui"}: ${uploadError.message}`);
         setBusy(false);
         return;
       }
@@ -552,7 +555,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
         const { error: attachError } = await supabase.rpc("set_auction_image", { p_auction_id: auctionId, p_image_path: uploadedImagePath });
         if (attachError) {
           await supabase.storage.from(AUCTION_IMAGE_BUCKET).remove([uploadedImagePath]);
-          setError(`Huutokauppa avattiin, mutta kuvaa ei voitu liittää: ${attachError.message}`);
+          setError(`${locale === "sv" ? "Auktionen öppnades, men bilden kunde inte bifogas" : locale === "en" ? "The auction started, but the photo could not be attached" : "Huutokauppa avattiin, mutta kuvaa ei voitu liittää"}: ${attachError.message}`);
           await loadAuctions();
           setBusy(false);
           return;
@@ -597,17 +600,17 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
     const missingBuyerFields = getMissingBuyerPurchaseFields(buyerRecord, profile);
     if (missingBuyerFields.length > 0) {
       setProfileCompletionRequired(true);
-      setError(`Täytä omat tiedot ennen kuin voit tehdä sitovan huudon. Puuttuu: ${missingBuyerFields.join(", ")}.`);
+      setError(locale === "sv" ? `Fyll i dina uppgifter innan du lägger ett bindande bud. Saknas: ${missingBuyerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before placing a binding bid. Missing: ${missingBuyerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit tehdä sitovan huudon. Puuttuu: ${missingBuyerFields.join(", ")}.`);
       return;
     }
     const amount = normalizeAuctionMoney(value);
-    if (amount == null || amount < minimumNextBid(auction)) { setError(`Huudon on oltava vähintään ${euro(minimumNextBid(auction))} / kg.`); return; }
-    const confirmed = window.confirm(`Vahvistatko sitovan huudon ${euro(amount)} / kg?`);
+    if (amount == null || amount < minimumNextBid(auction)) { setError(locale === "sv" ? `Budet måste vara minst ${euro(minimumNextBid(auction))} / kg.` : locale === "en" ? `The bid must be at least ${euro(minimumNextBid(auction))} / kg.` : `Huudon on oltava vähintään ${euro(minimumNextBid(auction))} / kg.`); return; }
+    const confirmed = window.confirm(locale === "sv" ? `Bekräftar du det bindande budet ${euro(amount)} / kg?` : locale === "en" ? `Confirm your binding bid of ${euro(amount)} / kg?` : `Vahvistatko sitovan huudon ${euro(amount)} / kg?`);
     if (!confirmed) return;
     setBusy(true); setError(""); setMessage("");
     const { error: bidError } = await supabase.rpc("place_auction_bid", { p_auction_id: auction.id, p_amount_per_kg: amount, p_request_id: crypto.randomUUID() });
     if (bidError) setError(bidError.message);
-    else { setMessage(`Huuto ${euro(amount)} / kg hyväksyttiin.`); await loadAuctions(); }
+    else { setMessage(locale === "sv" ? `Budet ${euro(amount)} / kg godkändes.` : locale === "en" ? `The bid of ${euro(amount)} / kg was accepted.` : `Huuto ${euro(amount)} / kg hyväksyttiin.`); await loadAuctions(); }
     setBusy(false);
   };
 
@@ -616,19 +619,19 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ ...panel, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <h2 style={{ margin: 0 }}>Huutokaupat</h2>
+          <h2 style={{ margin: 0 }}>{displayCatchText("Huutokaupat", locale)}</h2>
           <label style={{ ...field, minWidth: 190 }}>
-            <span>Näytä huutokaupat</span>
+            <span>{displayCatchText("Näytä huutokaupat", locale)}</span>
             <select style={input} value={auctionFilter} onChange={(event) => setAuctionFilter(event.target.value)}>
-              <option value="all">Kaikki</option>
-              <option value="active">Käynnissä olevat</option>
-              {isBuyer ? <option value="won">Voitetut</option> : <option value="sold">Myydyt</option>}
-              <option value="ended">Kaikki päättyneet</option>
-              <option value="unsold">Myymättä päättyneet</option>
+              <option value="all">{displayCatchText("Kaikki", locale)}</option>
+              <option value="active">{displayCatchText("Käynnissä olevat", locale)}</option>
+              {isBuyer ? <option value="won">{displayCatchText("Voitetut", locale)}</option> : <option value="sold">{displayCatchText("Myydyt", locale)}</option>}
+              <option value="ended">{displayCatchText("Kaikki päättyneet", locale)}</option>
+              <option value="unsold">{displayCatchText("Myymättä päättyneet", locale)}</option>
             </select>
           </label>
         </div>
-        <p style={{ margin: 0, color: "#475569" }}>Viimeisten {AUCTION_EXTENSION_MINUTES} minuutin aikana hyväksytty huuto siirtää päättymisen aina {AUCTION_EXTENSION_MINUTES} minuutin päähän viimeisestä huudosta.</p>
+        <p style={{ margin: 0, color: "#475569" }}>{locale === "sv" ? `Ett bud som godkänns under de sista ${AUCTION_EXTENSION_MINUTES} minuterna flyttar sluttiden till ${AUCTION_EXTENSION_MINUTES} minuter efter det senaste budet.` : locale === "en" ? `A bid accepted during the final ${AUCTION_EXTENSION_MINUTES} minutes extends the end time to ${AUCTION_EXTENSION_MINUTES} minutes after that bid.` : `Viimeisten ${AUCTION_EXTENSION_MINUTES} minuutin aikana hyväksytty huuto siirtää päättymisen aina ${AUCTION_EXTENSION_MINUTES} minuutin päähän viimeisestä huudosta.`}</p>
       </div>
       {error ? (
         <div
@@ -654,15 +657,15 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
             gap: 10,
           }}
         >
-          <div style={{ fontWeight: 800 }}>{error}</div>
+          <div style={{ fontWeight: 800 }}>{displayCatchText(error, locale)}</div>
           {profileCompletionRequired && onOpenAccountDetails ? (
             <button type="button" style={{ ...primaryButton, background: "#b91c1c", borderColor: "#b91c1c" }} onClick={onOpenAccountDetails}>
-              Täydennä omat tiedot
+              {displayCatchText("Täydennä omat tiedot", locale)}
             </button>
           ) : null}
           <button
             type="button"
-            aria-label="Sulje virheilmoitus"
+            aria-label={displayCatchText("Sulje virheilmoitus", locale)}
             onClick={() => setError("")}
             style={{
               position: "absolute",
@@ -683,18 +686,18 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
           </button>
         </div>
       ) : null}
-      {message ? <div style={{ padding: 12, borderRadius: 10, background: "#ecfdf5", color: "#166534" }}>{message}</div> : null}
+      {message ? <div style={{ padding: 12, borderRadius: 10, background: "#ecfdf5", color: "#166534" }}>{displayCatchText(message, locale)}</div> : null}
       {canCreate ? (
         <div id="auction-create-panel" style={{ ...panel, display: "flex", flexDirection: "column", gap: 14 }}>
-          <strong style={{ fontSize: 18 }}>Avaa uusi huutokauppa</strong>
+          <strong style={{ fontSize: 18 }}>{displayCatchText("Avaa uusi huutokauppa", locale)}</strong>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, alignItems: "end" }}>
-            <label style={field}><span>Kalaerä</span><select style={input} value={draft.entryId} onChange={(event) => setDraft({ ...draft, entryId: event.target.value })}><option value="">Valitse erä</option>{availableEntries.map((entry) => <option key={entry.id} value={entry.id}>{entry.species} · {isCrayfishLabel(entry.species) ? `${entry.count || 0} kpl` : `${entry.kilos || 0} kg`} · {formatFinnishDate(entry.date)}</option>)}</select></label>
-            <label style={field}><span>Kesto</span><select style={input} value={draft.durationMinutes} onChange={(event) => setDraft({ ...draft, durationMinutes: Number(event.target.value) })}>{AUCTION_DURATION_OPTIONS.map((option) => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}</select></label>
-            <label style={field}><span>Lähtöhinta ALV 0 % €/{selectedUnit}</span><input style={input} inputMode="decimal" value={draft.startingPrice} onChange={(event) => setDraft({ ...draft, startingPrice: event.target.value })} /></label>
-            <label style={field}><span>Minimikorotus €/{selectedUnit}</span><input style={input} inputMode="decimal" value={draft.minimumIncrement} onChange={(event) => setDraft({ ...draft, minimumIncrement: event.target.value })} /></label>
-            <label style={field}><span>Pohjahinta €/{selectedUnit} (valinnainen)</span><input style={input} inputMode="decimal" value={draft.reservePrice} onChange={(event) => setDraft({ ...draft, reservePrice: event.target.value })} /></label>
+            <label style={field}><span>{displayCatchText("Kalaerä", locale)}</span><select style={input} value={draft.entryId} onChange={(event) => setDraft({ ...draft, entryId: event.target.value })}><option value="">{displayCatchText("Valitse erä", locale)}</option>{availableEntries.map((entry) => <option key={entry.id} value={entry.id}>{displaySpeciesName(entry.species, locale)} · {isCrayfishLabel(entry.species) ? `${entry.count || 0} ${displayCatchText("kpl", locale)}` : `${entry.kilos || 0} kg`} · {formatFinnishDate(entry.date)}</option>)}</select></label>
+            <label style={field}><span>{displayCatchText("Kesto", locale)}</span><select style={input} value={draft.durationMinutes} onChange={(event) => setDraft({ ...draft, durationMinutes: Number(event.target.value) })}>{AUCTION_DURATION_OPTIONS.map((option) => <option key={option.minutes} value={option.minutes}>{displayCatchText(option.label, locale)}</option>)}</select></label>
+            <label style={field}><span>{displayCatchText("Lähtöhinta ALV 0 %", locale)} €/{displayCatchText(selectedUnit, locale)}</span><input style={input} inputMode="decimal" value={draft.startingPrice} onChange={(event) => setDraft({ ...draft, startingPrice: event.target.value })} /></label>
+            <label style={field}><span>{displayCatchText("Minimikorotus", locale)} €/{displayCatchText(selectedUnit, locale)}</span><input style={input} inputMode="decimal" value={draft.minimumIncrement} onChange={(event) => setDraft({ ...draft, minimumIncrement: event.target.value })} /></label>
+            <label style={field}><span>{displayCatchText("Pohjahinta", locale)} €/{displayCatchText(selectedUnit, locale)} ({displayCatchText("valinnainen", locale)})</span><input style={input} inputMode="decimal" value={draft.reservePrice} onChange={(event) => setDraft({ ...draft, reservePrice: event.target.value })} /></label>
             <label style={field}>
-              <span>Aikaisin toimituspäivä</span>
+              <span>{displayCatchText("Aikaisin toimituspäivä", locale)}</span>
               <input
                 style={input}
                 type="date"
@@ -703,34 +706,34 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
               />
             </label>
             <label style={field}>
-              <span>Pakkaustapa</span>
+              <span>{displayCatchText("Pakkaustapa", locale)}</span>
               <select style={input} value={draft.packaging} onChange={(event) => setDraft({ ...draft, packaging: event.target.value })}>
-                <option value="">Valitse, miten kalaerä on pakattu</option>
-                {FISH_PACKAGING_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                <option value="">{displayCatchText("Valitse, miten kalaerä on pakattu", locale)}</option>
+                {FISH_PACKAGING_OPTIONS.map((option) => <option key={option} value={option}>{displayCatchText(option, locale)}</option>)}
               </select>
             </label>
           </div>
           <div style={{ ...field, padding: 14, borderRadius: 12, border: "1px solid #bfdbfe", background: "#eff6ff" }}>
-            <strong>Huutokaupan kuva (valinnainen)</strong>
-            <span style={{ color: "#475569", fontSize: 14 }}>Kuva näkyy ostajille huutokaupan yhteydessä. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.</span>
+            <strong>{displayCatchText("Huutokaupan kuva (valinnainen)", locale)}</strong>
+            <span style={{ color: "#475569", fontSize: 14 }}>{displayCatchText("Kuva näkyy ostajille huutokaupan yhteydessä. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.", locale)}</span>
             <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
               <label style={{ ...button, display: "inline-flex", alignItems: "center" }}>
-                {imageFile ? "Vaihda kuva" : "Valitse kuva"}
+                {displayCatchText(imageFile ? "Vaihda kuva" : "Valitse kuva", locale)}
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={selectAuctionImage} style={{ display: "none" }} />
               </label>
               <label style={{ ...button, display: "inline-flex", alignItems: "center", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
-                Ota kuva
+                {displayCatchText("Ota kuva", locale)}
                 <input type="file" accept="image/*" capture="environment" onChange={selectAuctionImage} style={{ display: "none" }} />
               </label>
               {imageFile ? <span style={{ color: "#334155", overflowWrap: "anywhere" }}>{imageFile.name}</span> : null}
-              {imageFile ? <button type="button" style={{ ...button, color: "#b91c1c", borderColor: "#fecaca", background: "#fff" }} onClick={() => { setImageFile(null); setImagePreviewUrl(""); }}>Poista kuva</button> : null}
+              {imageFile ? <button type="button" style={{ ...button, color: "#b91c1c", borderColor: "#fecaca", background: "#fff" }} onClick={() => { setImageFile(null); setImagePreviewUrl(""); }}>{displayCatchText("Poista kuva", locale)}</button> : null}
             </div>
             {imagePreviewUrl ? <img src={imagePreviewUrl} alt="Huutokauppakuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, objectFit: "cover", borderRadius: 12, border: "1px solid #bfdbfe" }} /> : null}
           </div>
-          <div><button type="button" style={primaryButton} disabled={busy || availableEntries.length === 0} onClick={createAuction}>{busy ? "Avataan…" : "Avaa huutokauppa"}</button></div>
+          <div><button type="button" style={primaryButton} disabled={busy || availableEntries.length === 0} onClick={createAuction}>{displayCatchText(busy ? "Avataan…" : "Avaa huutokauppa", locale)}</button></div>
         </div>
       ) : null}
-      {loading ? <div style={panel}>Ladataan huutokauppoja…</div> : auctions.length === 0 ? <div style={panel}>Ei vielä huutokauppoja.</div> : filteredAuctions.length === 0 ? <div style={panel}>Valitulla suodattimella ei löytynyt huutokauppoja.</div> : filteredAuctions.map((auction) => <AuctionCard key={auction.id} auction={auction} tradeOffer={tradeOffersById[auction.resulting_buyer_offer_id] || null} isBuyer={isBuyer} onBid={placeBid} onReceive={receiveAuctionTrade} onCreateDeliveryNote={onCreateDeliveryNote} busy={busy} isFocused={String(auction.id) === focusedAuctionId} />)}
+      {loading ? <div style={panel}>{displayCatchText("Ladataan huutokauppoja…", locale)}</div> : auctions.length === 0 ? <div style={panel}>{displayCatchText("Ei vielä huutokauppoja.", locale)}</div> : filteredAuctions.length === 0 ? <div style={panel}>{displayCatchText("Valitulla suodattimella ei löytynyt huutokauppoja.", locale)}</div> : filteredAuctions.map((auction) => <AuctionCard key={auction.id} auction={auction} tradeOffer={tradeOffersById[auction.resulting_buyer_offer_id] || null} isBuyer={isBuyer} onBid={placeBid} onReceive={receiveAuctionTrade} onCreateDeliveryNote={onCreateDeliveryNote} busy={busy} isFocused={String(auction.id) === focusedAuctionId} />)}
     </div>
   );
 }

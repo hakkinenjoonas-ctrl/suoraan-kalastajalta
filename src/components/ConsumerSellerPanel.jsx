@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { displayCatchText, useI18n } from "../lib/i18n.jsx";
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
@@ -8,6 +9,8 @@ import { invokeConsumerOrderAction } from "../services/edgeFunctions.js";
 import { CONSUMER_PAYMENT_METHOD_OPTIONS, formatConsumerListingSellerTitle, formatConsumerPaymentMethods, getConsumerListingUrl, isConsumerListingPickupEnded, normalizeConsumerPaymentMethods } from "../lib/consumerMarketplace.js";
 import { buildConsumerCustomerCardsPdf, groupConsumerOrdersForCustomerCards } from "../lib/consumerCustomerCards.js";
 import { DEFAULT_PUBLIC_APP_URL } from "../lib/supabase.js";
+import ConsumerProductDialog from "./ConsumerProductDialog.jsx";
+import "./consumer-seller-panel.css";
 
 const money = (value) => `${Number(value || 0).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const statusLabel = { reserved: "Varattu", confirmed: "Varattu", ready: "Varattu", collected: "Noudettu", cancelled: "Peruttu", expired: "Vanhentunut" };
@@ -31,6 +34,7 @@ const blobToBase64 = (blob) => new Promise((resolve, reject) => {
 });
 
 export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
+  const { locale } = useI18n();
   const [orders, setOrders] = useState([]);
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -40,6 +44,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
   const [errorMessage, setErrorMessage] = useState("");
   const [finalWeights, setFinalWeights] = useState({});
   const [editingListing, setEditingListing] = useState(null);
+  const [creatingProduct, setCreatingProduct] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
 
   const load = useCallback(async () => {
@@ -48,7 +53,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     const [ordersResult, listingsResult] = await Promise.all([
       supabase
         .from("consumer_orders")
-        .select("id, reservation_group_id, listing_id, status, consumer_name, consumer_email, consumer_phone, consumer_note, sale_unit_type, variant_label, unit_count, package_count, estimated_weight_kg, final_weight_kg, total_including_vat, commission_amount, commission_status, created_at, consumer_listings(product_name, species, pickup_location, batch_id)")
+        .select("id, reservation_group_id, listing_id, variant_id, status, consumer_name, consumer_email, consumer_phone, consumer_note, sale_unit_type, variant_label, unit_count, package_count, estimated_weight_kg, final_weight_kg, total_including_vat, commission_amount, commission_status, created_at, consumer_listings(product_name, species, pickup_location, batch_id)")
         .eq("seller_user_id", profile.id)
         .order("created_at", { ascending: false }),
       supabase
@@ -126,7 +131,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         const opened = window.open(pdfUrl, "_blank", "noopener,noreferrer");
         if (!opened) throw new Error("Salli ponnahdusikkunat asiakaskortin avaamista varten.");
       }
-      setMessage(`${reservations.length === 1 ? "Asiakaskortti" : `${reservations.length} asiakaskorttia`} muodostettiin tulostettavaksi.`);
+      setMessage(locale === "sv" ? (reservations.length === 1 ? "Kundkortet är klart för utskrift." : `${reservations.length} kundkort är klara för utskrift.`) : locale === "en" ? (reservations.length === 1 ? "The customer card is ready to print." : `${reservations.length} customer cards are ready to print.`) : `${reservations.length === 1 ? "Asiakaskortti" : `${reservations.length} asiakaskorttia`} muodostettiin tulostettavaksi.`);
     } catch (error) {
       if (!String(error?.message || error || "").toLowerCase().includes("cancel")) {
         setErrorMessage(String(error?.message || error || "Asiakaskorttien muodostaminen epäonnistui."));
@@ -135,6 +140,36 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
       setBusyId("");
     }
   };
+
+  const getOrderFinalPrice = (order) => {
+    if (order.sale_unit_type !== "whole_fish") return null;
+    const typedFinalWeight = Number(numericValue(finalWeights[order.id]));
+    const savedFinalWeight = Number(order.final_weight_kg || 0);
+    const finalWeightKg = typedFinalWeight > 0 ? typedFinalWeight : savedFinalWeight;
+    if (!(finalWeightKg > 0)) return null;
+
+    const listing = listings.find((candidate) => candidate.id === order.listing_id);
+    const variant = (listing?.variants || []).find((candidate) => candidate.id === order.variant_id);
+    const pricePerKg = Number(variant?.price_per_kg_including_vat || 0);
+    if (!(pricePerKg > 0)) return null;
+
+    return {
+      finalWeightKg,
+      pricePerKg,
+      totalIncludingVat: Number((finalWeightKg * pricePerKg).toFixed(2)),
+      isTyped: typedFinalWeight > 0,
+    };
+  };
+
+  const withFinalPricesForCustomerCards = (sourceOrders) => sourceOrders.map((order) => {
+    const finalPrice = getOrderFinalPrice(order);
+    if (!finalPrice) return order;
+    return {
+      ...order,
+      final_weight_kg: finalPrice.finalWeightKg,
+      total_including_vat: finalPrice.totalIncludingVat,
+    };
+  });
 
   const startEditingListing = (listing) => {
     setMessage("");
@@ -247,43 +282,45 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
 
   const renderOrderCard = (order, listingOrders) => {
     const unitCount = Number(order.unit_count || order.package_count || 0);
-    const unitLabel = order.variant_label || (order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus");
+    const unitLabel = order.variant_label || displayCatchText(order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus", locale);
     const reservationOrders = listingOrders.filter((candidate) => (candidate.reservation_group_id || candidate.id) === (order.reservation_group_id || order.id));
     const isFirstReservationLine = reservationOrders[0]?.id === order.id;
-    const reservation = groupConsumerOrdersForCustomerCards(reservationOrders)[0];
+    const reservation = groupConsumerOrdersForCustomerCards(withFinalPricesForCustomerCards(reservationOrders))[0];
     const isCancelled = order.status === "cancelled";
+    const finalPrice = getOrderFinalPrice(order);
     return (
-      <div key={order.id} style={{ border: "1px solid #86cfa5", borderRadius: 14, padding: 14, background: "#fbfffc", display: "grid", gap: 11 }}>
+      <div key={order.id} className="seller-order-card" style={{ borderRadius: 14, padding: 14, display: "grid", gap: 11 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "start", flexWrap: "wrap" }}>
           <div>
-            <div style={{ color: "#47705c", fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>Tilattu tuote</div>
+            <div style={{ color: "#47705c", fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>{displayCatchText("Tilattu tuote", locale)}</div>
             <strong style={{ display: "block", marginTop: 3, fontSize: 18 }}>{order.product_name || order.species || "Kalaerä"}</strong>
             <div style={{ marginTop: 4, fontSize: 17, fontWeight: 800 }}>{unitCount} × {unitLabel}</div>
           </div>
-          <span style={{ borderRadius: 999, padding: "6px 10px", background: isCancelled ? "#fee2e2" : "#dcfce7", color: isCancelled ? "#b91c1c" : "#166534", fontSize: 13, fontWeight: 800 }}>{statusLabel[order.status] || order.status}</span>
+          <span style={{ borderRadius: 999, padding: "6px 10px", background: isCancelled ? "#fee2e2" : "#dcfce7", color: isCancelled ? "#b91c1c" : "#166534", fontSize: 13, fontWeight: 800 }}>{displayCatchText(statusLabel[order.status] || order.status, locale)}</span>
         </div>
-        <div style={{ border: "1px solid #d3e8dc", borderRadius: 12, padding: 12, background: "#f0fdf4" }}>
-          <div style={{ color: "#47705c", fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>Tilaaja</div>
-          <strong style={{ display: "block", marginTop: 3, fontSize: 18 }}>{order.consumer_name || "Nimi puuttuu"}</strong>
-          <div style={{ marginTop: 4, color: "#315b4a", fontWeight: 650 }}>{order.consumer_phone || "Puhelinnumero puuttuu"}</div>
-          <div style={{ marginTop: 2, color: "#526b60", overflowWrap: "anywhere" }}>{order.consumer_email || "Sähköposti puuttuu"}</div>
+        <div style={{ border: "1px solid #d1e2f3", borderRadius: 12, padding: 12, background: "#f2f8ff" }}>
+          <div style={{ color: "#47705c", fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>{displayCatchText("Tilaaja", locale)}</div>
+          <strong style={{ display: "block", marginTop: 3, fontSize: 18 }}>{order.consumer_name || displayCatchText("Nimi puuttuu", locale)}</strong>
+          <div style={{ marginTop: 4, color: "#315b4a", fontWeight: 650 }}>{order.consumer_phone || displayCatchText("Puhelinnumero puuttuu", locale)}</div>
+          <div style={{ marginTop: 2, color: "#526b60", overflowWrap: "anywhere" }}>{order.consumer_email || displayCatchText("Sähköposti puuttuu", locale)}</div>
         </div>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", color: "#315b4a" }}><span><strong>Tilauksen arvo:</strong> {money(order.total_including_vat)}</span><span>{order.pickup_location || "Noutopaikka puuttuu"}</span></div>
-        {order.sale_unit_type === "whole_fish" && order.estimated_weight_kg ? <div style={{ color: "#526b60" }}>Arvioitu paino {Number(order.estimated_weight_kg).toLocaleString("fi-FI")} kg · lopullinen paino vahvistetaan noudettaessa</div> : null}
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", color: "#315b4a" }}><span><strong>{displayCatchText("Tilauksen arvo:", locale)}</strong> {money(order.total_including_vat)}</span><span>{order.pickup_location || displayCatchText("Noutopaikka puuttuu", locale)}</span></div>
+        {order.sale_unit_type === "whole_fish" && order.estimated_weight_kg ? <div style={{ color: "#526b60" }}>{displayCatchText("Arvioitu paino", locale)} {Number(order.estimated_weight_kg).toLocaleString("fi-FI")} kg · {displayCatchText("lopullinen paino vahvistetaan noudettaessa", locale)}</div> : null}
         {order.sale_unit_type === "whole_fish" && !["collected", "cancelled", "expired"].includes(order.status) ? (
           <label style={{ display: "grid", gap: 5, maxWidth: 260 }}>
-            <span>Punnittu lopullinen paino (kg)</span>
+            <span>{displayCatchText("Punnittu lopullinen paino (kg)", locale)}</span>
             <input inputMode="decimal" value={finalWeights[order.id] || ""} onChange={(event) => setFinalWeights((current) => ({ ...current, [order.id]: event.target.value }))} placeholder="Esim. 2,65" />
           </label>
         ) : null}
-        {order.sale_unit_type === "whole_fish" && order.final_weight_kg ? <div style={{ color: "#526b60" }}>Lopullinen paino {Number(order.final_weight_kg).toLocaleString("fi-FI")} kg</div> : null}
-        {order.consumer_note ? <div style={{ borderLeft: "3px solid #86efac", paddingLeft: 10, color: "#526b60" }}><strong>Viesti:</strong> {order.consumer_note}</div> : null}
-        <div style={{ color: "#526b60", fontSize: 13 }}>Palvelukomissio: {money(order.commission_amount)} · {order.commission_status === "unbilled" ? "laskuttamatta" : order.commission_status}</div>
-        {order.reservation_group_id ? <div style={{ color: "#526b60", fontSize: 12 }}>Varaustunnus {String(order.reservation_group_id).slice(0, 8).toUpperCase()}</div> : null}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {isFirstReservationLine && reservation ? <button disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards([reservation], order)}>Tulosta asiakaskortti MUNBYN 4×3</button> : null}
-          {["reserved", "confirmed", "ready"].includes(order.status) ? <button disabled={busyId === order.id} onClick={() => updateStatus(order, "collected")}>Merkitse noudetuksi</button> : null}
-          {!['collected', 'cancelled'].includes(order.status) ? <button disabled={busyId === order.id} onClick={() => updateStatus(order, "cancelled")}>Peru varaus</button> : null}
+        {finalPrice?.isTyped ? <div style={{ color: "#166534", fontWeight: 750 }}>{displayCatchText("Lopullinen hinta asiakaskortille:", locale)} {money(finalPrice.totalIncludingVat)} ({finalPrice.finalWeightKg.toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg × {money(finalPrice.pricePerKg)}/kg)</div> : null}
+        {order.sale_unit_type === "whole_fish" && order.final_weight_kg ? <div style={{ color: "#526b60" }}>{displayCatchText("Lopullinen paino", locale)} {Number(order.final_weight_kg).toLocaleString("fi-FI")} kg</div> : null}
+        {order.consumer_note ? <div style={{ borderLeft: "3px solid #86efac", paddingLeft: 10, color: "#526b60" }}><strong>{displayCatchText("Viesti:", locale)}</strong> {order.consumer_note}</div> : null}
+        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Palvelukomissio:", locale)} {isCancelled ? (order.commission_status === "invoiced" || order.commission_status === "paid" ? (locale === "sv" ? "Avbokad – eventuell kreditering kontrolleras" : locale === "en" ? "Cancelled – credit to be reviewed" : "Peruttu – hyvitys tarkistetaan") : (locale === "sv" ? "Debiteras inte" : locale === "en" ? "Not charged" : "Ei veloiteta")) : <>{money(order.commission_amount)} · {order.commission_status === "unbilled" ? displayCatchText("laskuttamatta", locale) : order.commission_status}</>}</div>
+        {order.reservation_group_id ? <div style={{ color: "#526b60", fontSize: 12 }}>{displayCatchText("Varaustunnus", locale)} {String(order.reservation_group_id).slice(0, 8).toUpperCase()}</div> : null}
+        <div className="seller-card-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {isFirstReservationLine && reservation ? <button disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards([reservation], order)}>{displayCatchText("Tulosta asiakaskortti MUNBYN 4×3", locale)}</button> : null}
+          {["reserved", "confirmed", "ready"].includes(order.status) ? <button disabled={busyId === order.id} onClick={() => updateStatus(order, "collected")}>{displayCatchText("Merkitse noudetuksi", locale)}</button> : null}
+          {!['collected', 'cancelled'].includes(order.status) ? <button disabled={busyId === order.id} onClick={() => updateStatus(order, "cancelled")}>{displayCatchText("Peru varaus", locale)}</button> : null}
         </div>
       </div>
     );
@@ -299,37 +336,37 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     const maxKilos = wholeFish.reduce((sum, variant) => sum + Number(variant.max_weight_kg || 0) * Number(variant.available_units || 0), 0);
     const balanceLabel = wholeFish.length > 0 ? "Arvioitu saldo" : "Saldo";
     const balanceValue = pieceVariants.length > 0
-      ? `${pieceCount.toLocaleString("fi-FI")} rapua`
+      ? `${pieceCount.toLocaleString("fi-FI")} ${listing.product_category && listing.product_category !== "catch" ? (locale === "sv" ? "st" : locale === "en" ? "pcs" : "kpl") : (locale === "sv" ? "kräftor" : locale === "en" ? "crayfish" : "rapua")}`
       : wholeFish.length > 0
         ? `${minKilos.toLocaleString("fi-FI")}–${maxKilos.toLocaleString("fi-FI")} kg`
         : `${packageKilos.toLocaleString("fi-FI")} kg`;
     const listingOrders = orders.filter((order) => order.listing_id === listing.id);
     const printableOrders = listingOrders.filter((order) => !["cancelled", "expired"].includes(order.status));
-    const customerCards = groupConsumerOrdersForCustomerCards(printableOrders);
+    const customerCards = groupConsumerOrdersForCustomerCards(withFinalPricesForCustomerCards(printableOrders));
     return (
-      <div key={listing.id} style={{ border: ended ? "1px solid #cbd5e1" : "1px solid #9fd5b2", borderRadius: 16, padding: 13, background: ended ? "#f8fafc" : "white", display: "grid", gap: 8 }}>
+      <div key={listing.id} className="seller-listing-card" style={{ borderRadius: 16, padding: 13, display: "grid", gap: 8 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span><strong>{formatConsumerListingSellerTitle(listing)}</strong> · <strong style={{ color: listingStatusColor[listing.status] || "#475569" }}>{listingStatusLabel[listing.status] || listing.status}</strong></span>
-          {ended ? <span style={{ borderRadius: 999, padding: "4px 8px", background: "#e2e8f0", color: "#475569", fontSize: 12, fontWeight: 800 }}>Noutoaika päättynyt</span> : null}
+          <span><strong>{formatConsumerListingSellerTitle(listing)}</strong> · <strong style={{ color: listingStatusColor[listing.status] || "#475569" }}>{displayCatchText(listingStatusLabel[listing.status] || listing.status, locale)}</strong></span>
+          {ended ? <span style={{ borderRadius: 999, padding: "4px 8px", background: "#e2e8f0", color: "#475569", fontSize: 12, fontWeight: 800 }}>{displayCatchText("Noutoaika päättynyt", locale)}</span> : null}
         </div>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", border: ended ? "1px solid #cbd5e1" : "2px solid #86efac", borderRadius: 14, padding: "11px 14px", background: ended ? "#f1f5f9" : "linear-gradient(135deg, #ecfdf5, #dcfce7)", color: ended ? "#475569" : "#14532d" }}>
-          <span style={{ fontSize: 12, fontWeight: 900, letterSpacing: ".08em", textTransform: "uppercase" }}>{balanceLabel}</span>
+        <div className="seller-listing-balance" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderRadius: 14, padding: "11px 14px" }}>
+          <span style={{ fontSize: 12, fontWeight: 900, letterSpacing: ".08em", textTransform: "uppercase" }}>{displayCatchText(balanceLabel, locale)}</span>
           <strong style={{ fontSize: 21, lineHeight: 1.15 }}>{balanceValue}</strong>
         </div>
-        <div style={{ color: "#526b60", fontSize: 13 }}>Nouto {pickupTime(listing.pickup_start, listing.pickup_end)} · {listing.pickup_location}</div>
-        <div style={{ color: "#526b60", fontSize: 13 }}>Tilaukset viimeistään {listing.order_deadline ? new Date(listing.order_deadline).toLocaleString("fi-FI", { dateStyle: "short", timeStyle: "short" }) : "–"}</div>
-        <div style={{ color: "#315b4a", fontSize: 13 }}><strong>Maksutavat:</strong> {formatConsumerPaymentMethods(listing.payment_methods)}</div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button type="button" onClick={() => openExternal(link)}>Avaa julkinen linkki</button>
-          <button type="button" onClick={async () => { await navigator.clipboard.writeText(link); setMessage("Kalaerän julkinen linkki kopioitiin."); }}>Kopioi linkki</button>
-          <button type="button" disabled={busyId === listing.id} onClick={() => startEditingListing(listing)}>Muokkaa erää</button>
-          {customerCards.length > 0 ? <button type="button" disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards(customerCards, listing)}>Tulosta kaikki MUNBYN 4×3 ({customerCards.length})</button> : null}
-          {listing.status === "published" ? <button type="button" disabled={busyId === listing.id} onClick={() => setListingSaleStatus(listing, "paused")}>Keskeytä myynti</button> : null}
-          {listing.status === "paused" ? <button type="button" disabled={busyId === listing.id} onClick={() => setListingSaleStatus(listing, "published")}>Jatka myyntiä</button> : null}
+        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Nouto", locale)} {displayCatchText(pickupTime(listing.pickup_start, listing.pickup_end), locale)} · {listing.pickup_location}</div>
+        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Tilaukset viimeistään", locale)} {listing.order_deadline ? new Date(listing.order_deadline).toLocaleString("fi-FI", { dateStyle: "short", timeStyle: "short" }) : "–"}</div>
+        <div style={{ color: "#315b4a", fontSize: 13 }}><strong>{displayCatchText("Maksutavat:", locale)}</strong> {formatConsumerPaymentMethods(listing.payment_methods).split(", ").map((method) => displayCatchText(method, locale)).join(", ")}</div>
+        <div className="seller-card-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" onClick={() => openExternal(link)}>{displayCatchText("Avaa julkinen linkki", locale)}</button>
+          <button type="button" onClick={async () => { await navigator.clipboard.writeText(link); setMessage("Kalaerän julkinen linkki kopioitiin."); }}>{displayCatchText("Kopioi linkki", locale)}</button>
+          <button type="button" disabled={busyId === listing.id} onClick={() => startEditingListing(listing)}>{displayCatchText("Muokkaa erää", locale)}</button>
+          {customerCards.length > 0 ? <button type="button" disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards(customerCards, listing)}>{displayCatchText("Tulosta kaikki MUNBYN 4×3", locale)} ({customerCards.length})</button> : null}
+          {listing.status === "published" ? <button type="button" disabled={busyId === listing.id} onClick={() => setListingSaleStatus(listing, "paused")}>{displayCatchText("Keskeytä myynti", locale)}</button> : null}
+          {listing.status === "paused" ? <button type="button" disabled={busyId === listing.id} onClick={() => setListingSaleStatus(listing, "published")}>{displayCatchText("Jatka myyntiä", locale)}</button> : null}
         </div>
         <div style={{ borderTop: ended ? "2px solid #e2e8f0" : "2px solid #dcf2e4", marginTop: 5, paddingTop: 12, display: "grid", gap: 9 }}>
-          <strong style={{ fontSize: 17 }}>Tämän erän tilaukset ({listingOrders.length})</strong>
-          {listingOrders.length > 0 ? listingOrders.map((order) => renderOrderCard(order, listingOrders)) : <div style={{ color: "#647a70", fontSize: 13 }}>Ei tilauksia tähän kuluttajaerään.</div>}
+          <strong style={{ fontSize: 17 }}>{locale === "sv" ? "Beställningar för detta parti" : locale === "en" ? "Orders for this batch" : "Tämän erän tilaukset"} ({listingOrders.length})</strong>
+          {listingOrders.length > 0 ? listingOrders.map((order) => renderOrderCard(order, listingOrders)) : <div style={{ color: "#647a70", fontSize: 13 }}>{displayCatchText("Ei tilauksia tähän kuluttajaerään.", locale)}</div>}
         </div>
       </div>
     );
@@ -344,31 +381,33 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
   };
 
   if (unavailable) {
-    return <div style={{ border: "1px dashed #94a3b8", borderRadius: 18, padding: 16, color: "#64748b", background: "#f8fafc" }}><strong>Kuluttajamyynti</strong><div style={{ marginTop: 5 }}>Kuluttajatilauksia ei voitu hakea. Nykyinen B2B-myynti toimii normaalisti.</div></div>;
+    return <div style={{ border: "1px dashed #94a3b8", borderRadius: 18, padding: 16, color: "#64748b", background: "#f8fafc" }}><strong>{displayCatchText("Kuluttajamyynti", locale)}</strong><div style={{ marginTop: 5 }}>{displayCatchText("Kuluttajatilauksia ei voitu hakea. Nykyinen B2B-myynti toimii normaalisti.", locale)}</div></div>;
   }
 
   const activeListings = listings.filter((listing) => !isConsumerListingPickupEnded(listing, currentTime));
   const endedListings = listings.filter((listing) => isConsumerListingPickupEnded(listing, currentTime));
 
   return (
-    <div style={{ border: "1px solid #86efac", borderRadius: 20, padding: 18, background: "#f0fdf4", display: "grid", gap: 14 }}>
+    <div className="consumer-seller-panel" style={{ borderRadius: 20, padding: 18, display: "grid", gap: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "start", flexWrap: "wrap" }}>
-        <div><strong style={{ fontSize: 20 }}>Kuluttajatilaukset</strong><div style={{ color: "#47705c", marginTop: 4 }}>B2C-varaukset ovat erillään yritysostajien tarjouksista. Tilauksia yhteensä {orders.length}.</div></div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <button type="button" onClick={() => void load()} disabled={loading} style={{ color: "#166534", fontWeight: 800 }}>{loading ? "Päivitetään…" : "Päivitä tilaukset"}</button>
-          <button type="button" onClick={() => openExternal(getConsumerListingUrl("", DEFAULT_PUBLIC_APP_URL))} style={{ color: "#166534", fontWeight: 800 }}>Avaa kuluttajamarkkinapaikka</button>
+        <div><strong className="seller-panel-title">{displayCatchText("Kuluttajatilaukset", locale)}</strong><div className="seller-panel-subtitle">{locale === "sv" ? "Konsumentreservationerna är separata från företagskundernas erbjudanden. Totalt antal beställningar:" : locale === "en" ? "Consumer reservations are separate from offers to business buyers. Total orders:" : "B2C-varaukset ovat erillään yritysostajien tarjouksista. Tilauksia yhteensä"} {orders.length}.</div></div>
+        <div className="seller-panel-actions">
+          <button type="button" onClick={() => void load()} disabled={loading}>{locale === "sv" ? (loading ? "Uppdaterar…" : "Uppdatera beställningar") : locale === "en" ? (loading ? "Refreshing…" : "Refresh orders") : (loading ? "Päivitetään…" : "Päivitä tilaukset")}</button>
+          <button type="button" className="seller-primary-action" onClick={() => setCreatingProduct(true)}>Uusi myynti-ilmoitus</button>
+          <button type="button" onClick={() => openExternal(getConsumerListingUrl("", DEFAULT_PUBLIC_APP_URL))}>{displayCatchText("Avaa kuluttajamarkkinapaikka", locale)}</button>
         </div>
       </div>
-      {loading ? <div>Haetaan kuluttajaeriä ja tilauksia…</div> : null}
+      {creatingProduct ? <ConsumerProductDialog profile={profile} onClose={() => setCreatingProduct(false)} onPublished={async () => { setCreatingProduct(false); setMessage("Tuotteen myynti-ilmoitus julkaistiin."); await load(); }} /> : null}
+      {loading ? <div>{displayCatchText("Haetaan kuluttajaeriä ja tilauksia…", locale)}</div> : null}
       {listings.length > 0 ? (
         <div style={{ display: "grid", gap: 9 }}>
-          <strong>Aktiiviset ja tulevat kuluttajaerät ({activeListings.length})</strong>
+          <strong>{locale === "sv" ? "Aktiva och kommande konsumentpartier" : locale === "en" ? "Active and upcoming consumer listings" : "Aktiiviset ja tulevat kuluttajaerät"} ({activeListings.length})</strong>
           {activeListings.length > 0
             ? activeListings.map((listing) => renderListingCard(listing))
-            : <div style={{ color: "#647a70", fontSize: 13 }}>Ei aktiivisia tai tulevia kuluttajaeriä.</div>}
+            : <div style={{ color: "#647a70", fontSize: 13 }}>{displayCatchText("Ei aktiivisia tai tulevia kuluttajaeriä.", locale)}</div>}
           {endedListings.length > 0 ? (
             <details style={{ marginTop: 5, border: "1px solid #cbd5e1", borderRadius: 14, padding: "11px 13px", background: "rgba(248, 250, 252, 0.9)" }}>
-              <summary style={{ cursor: "pointer", color: "#334155", fontWeight: 800, userSelect: "none" }}>Päättyneet erät ({endedListings.length})</summary>
+              <summary style={{ cursor: "pointer", color: "#334155", fontWeight: 800, userSelect: "none" }}>{locale === "sv" ? "Avslutade partier" : locale === "en" ? "Ended listings" : "Päättyneet erät"} ({endedListings.length})</summary>
               <div style={{ display: "grid", gap: 9, marginTop: 12 }}>
                 {endedListings.map((listing) => renderListingCard(listing, { ended: true }))}
               </div>
@@ -376,25 +415,25 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
           ) : null}
         </div>
       ) : null}
-      {!loading && listings.length === 0 ? <div style={{ color: "#47705c" }}>Ei vielä kuluttajaeriä.</div> : null}
+      {!loading && listings.length === 0 ? <div style={{ color: "#47705c" }}>{displayCatchText("Ei vielä kuluttajaeriä.", locale)}</div> : null}
       {editingListing ? (
-        <div role="dialog" aria-modal="true" aria-label="Muokkaa kuluttajaerää" style={{ position: "fixed", inset: 0, zIndex: 4000, display: "grid", placeItems: "center", padding: 14, background: "rgba(15, 35, 27, 0.66)" }} onMouseDown={(event) => { if (event.target === event.currentTarget && busyId !== editingListing.id) setEditingListing(null); }}>
-          <form onSubmit={saveListing} style={{ width: "min(680px, 100%)", maxHeight: "calc(100dvh - 28px)", overflowY: "auto", borderRadius: 20, padding: 20, background: "white", display: "grid", gap: 14, boxShadow: "0 24px 80px rgba(0,0,0,.28)" }}>
+        <div role="dialog" aria-modal="true" aria-label={displayCatchText("Muokkaa kuluttajaerää", locale)} style={{ position: "fixed", inset: 0, zIndex: 4000, display: "grid", placeItems: "center", padding: 14, background: "rgba(15, 35, 27, 0.66)" }} onMouseDown={(event) => { if (event.target === event.currentTarget && busyId !== editingListing.id) setEditingListing(null); }}>
+          <form className="seller-edit-dialog" onSubmit={saveListing} style={{ width: "min(680px, 100%)", maxHeight: "calc(100dvh - 28px)", overflowY: "auto", borderRadius: 20, padding: 20, background: "white", display: "grid", gap: 14, boxShadow: "0 24px 80px rgba(0,0,0,.28)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <strong style={{ fontSize: 22 }}>Muokkaa kuluttajaerää</strong>
-              <button type="button" disabled={busyId === editingListing.id} onClick={() => setEditingListing(null)} aria-label="Sulje">×</button>
+              <strong style={{ fontSize: 22 }}>{displayCatchText("Muokkaa kuluttajaerää", locale)}</strong>
+              <button type="button" disabled={busyId === editingListing.id} onClick={() => setEditingListing(null)} aria-label={displayCatchText("Sulje", locale)}>×</button>
             </div>
-            <label style={{ display: "grid", gap: 5 }}><span>Tuotteen nimi</span><input required value={editingListing.productName} onChange={(event) => setEditingListing((current) => ({ ...current, productName: event.target.value }))} /></label>
-            <label style={{ display: "grid", gap: 5 }}><span>Kuvaus kuluttajalle</span><textarea rows="3" value={editingListing.description} onChange={(event) => setEditingListing((current) => ({ ...current, description: event.target.value }))} /></label>
-            <label style={{ display: "grid", gap: 5 }}><span>Noutopaikan paikkakunta</span><input required value={editingListing.pickupMunicipality} onChange={(event) => setEditingListing((current) => ({ ...current, pickupMunicipality: event.target.value }))} /></label>
-            <label style={{ display: "grid", gap: 5 }}><span>Noutopaikka</span><input required value={editingListing.pickupLocation} onChange={(event) => setEditingListing((current) => ({ ...current, pickupLocation: event.target.value }))} /></label>
+            <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Tuotteen nimi", locale)}</span><input required value={editingListing.productName} onChange={(event) => setEditingListing((current) => ({ ...current, productName: event.target.value }))} /></label>
+            <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Kuvaus kuluttajalle", locale)}</span><textarea rows="3" value={editingListing.description} onChange={(event) => setEditingListing((current) => ({ ...current, description: event.target.value }))} /></label>
+            <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Noutopaikan paikkakunta", locale)}</span><input required value={editingListing.pickupMunicipality} onChange={(event) => setEditingListing((current) => ({ ...current, pickupMunicipality: event.target.value }))} /></label>
+            <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Noutopaikka", locale)}</span><input required value={editingListing.pickupLocation} onChange={(event) => setEditingListing((current) => ({ ...current, pickupLocation: event.target.value }))} /></label>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10 }}>
-              <label style={{ display: "grid", gap: 5 }}><span>Noudettavissa alkaen</span><input required type="datetime-local" value={editingListing.pickupStart} onChange={(event) => setEditingListing((current) => ({ ...current, pickupStart: event.target.value }))} /></label>
-              <label style={{ display: "grid", gap: 5 }}><span>Noudettavissa asti</span><input required type="datetime-local" value={editingListing.pickupEnd} onChange={(event) => setEditingListing((current) => ({ ...current, pickupEnd: event.target.value }))} /></label>
-              <label style={{ display: "grid", gap: 5 }}><span>Tilaukset viimeistään</span><input required type="datetime-local" value={editingListing.orderDeadline} onChange={(event) => setEditingListing((current) => ({ ...current, orderDeadline: event.target.value }))} /></label>
+              <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Noudettavissa alkaen", locale)}</span><input required type="datetime-local" value={editingListing.pickupStart} onChange={(event) => setEditingListing((current) => ({ ...current, pickupStart: event.target.value }))} /></label>
+              <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Noudettavissa asti", locale)}</span><input required type="datetime-local" value={editingListing.pickupEnd} onChange={(event) => setEditingListing((current) => ({ ...current, pickupEnd: event.target.value }))} /></label>
+              <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Tilaukset viimeistään", locale)}</span><input required type="datetime-local" value={editingListing.orderDeadline} onChange={(event) => setEditingListing((current) => ({ ...current, orderDeadline: event.target.value }))} /></label>
             </div>
             <div style={{ display: "grid", gap: 7 }}>
-              <strong>Maksutavat</strong>
+              <strong>{displayCatchText("Maksutavat", locale)}</strong>
               <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
                 {CONSUMER_PAYMENT_METHOD_OPTIONS.map((method) => {
                   const selected = editingListing.paymentMethods.includes(method);
@@ -409,46 +448,46 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
                             ? current.paymentMethods.filter((item) => item !== method)
                             : [...current.paymentMethods, method],
                         }))}
-                      />{" "}{method}
+                      />{" "}{displayCatchText(method, locale)}
                     </label>
                   );
                 })}
               </div>
             </div>
-            <strong>Myyntivaihtoehdot</strong>
+            <strong>{displayCatchText("Myyntivaihtoehdot", locale)}</strong>
             {editingListing.variants.map((variant) => (
               <div key={variant.id} style={{ border: "1px solid #bbdec8", borderRadius: 14, padding: 12, display: "grid", gap: 10 }}>
-                <label style={{ display: "grid", gap: 5 }}><span>{variant.sale_unit_type === "piece" ? "Rapujen kokoluokka" : variant.sale_unit_type === "whole_fish" ? "Kokoluokan nimi" : "Pakkauksen nimi"}</span><input required value={variant.label} onChange={(event) => updateEditingVariant(variant.id, "label", event.target.value)} /></label>
+                <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText(variant.sale_unit_type === "piece" ? "Rapujen kokoluokka" : variant.sale_unit_type === "whole_fish" ? "Kokoluokan nimi" : "Pakkauksen nimi", locale)}</span><input required value={variant.label} onChange={(event) => updateEditingVariant(variant.id, "label", event.target.value)} /></label>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10 }}>
                   {variant.sale_unit_type === "package" ? (
                     <>
-                      <label style={{ display: "grid", gap: 5 }}><span>Pakkauksen koko kg</span><input required inputMode="decimal" value={variant.package_size_kg} onChange={(event) => updateEditingVariant(variant.id, "package_size_kg", event.target.value)} /></label>
-                      <label style={{ display: "grid", gap: 5 }}><span>Hinta / pakkaus (€)</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
+                      <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Pakkauksen koko kg", locale)}</span><input required inputMode="decimal" value={variant.package_size_kg} onChange={(event) => updateEditingVariant(variant.id, "package_size_kg", event.target.value)} /></label>
+                      <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Hinta / pakkaus (€)", locale)}</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
                     </>
                   ) : variant.sale_unit_type === "piece" ? (
-                    <label style={{ display: "grid", gap: 5 }}><span>Kappalehinta (€ / rapu)</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
+                    <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Kappalehinta (€ / rapu)", locale)}</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
                   ) : (
                     <>
-                      <label style={{ display: "grid", gap: 5 }}><span>Pienin paino kg</span><input required inputMode="decimal" value={variant.min_weight_kg} onChange={(event) => updateEditingVariant(variant.id, "min_weight_kg", event.target.value)} /></label>
-                      <label style={{ display: "grid", gap: 5 }}><span>Suurin paino kg</span><input required inputMode="decimal" value={variant.max_weight_kg} onChange={(event) => updateEditingVariant(variant.id, "max_weight_kg", event.target.value)} /></label>
-                      <label style={{ display: "grid", gap: 5 }}><span>Kilohinta (€ / kg)</span><input required inputMode="decimal" value={variant.price_per_kg_including_vat} onChange={(event) => updateEditingVariant(variant.id, "price_per_kg_including_vat", event.target.value)} /></label>
+                      <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Pienin paino kg", locale)}</span><input required inputMode="decimal" value={variant.min_weight_kg} onChange={(event) => updateEditingVariant(variant.id, "min_weight_kg", event.target.value)} /></label>
+                      <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Suurin paino kg", locale)}</span><input required inputMode="decimal" value={variant.max_weight_kg} onChange={(event) => updateEditingVariant(variant.id, "max_weight_kg", event.target.value)} /></label>
+                      <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Kilohinta (€ / kg)", locale)}</span><input required inputMode="decimal" value={variant.price_per_kg_including_vat} onChange={(event) => updateEditingVariant(variant.id, "price_per_kg_including_vat", event.target.value)} /></label>
                     </>
                   )}
-                  <label style={{ display: "grid", gap: 5 }}><span>Jäljellä (kpl)</span><input required type="number" min="0" step="1" value={variant.available_units} onChange={(event) => updateEditingVariant(variant.id, "available_units", event.target.value)} /></label>
+                  <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Jäljellä (kpl)", locale)}</span><input required type="number" min="0" step="1" value={variant.available_units} onChange={(event) => updateEditingVariant(variant.id, "available_units", event.target.value)} /></label>
                 </div>
               </div>
             ))}
-            <div style={{ color: "#526b60", fontSize: 13 }}>Aiemmat varaukset säilyvät ennallaan. Jäljellä oleva määrä ei sisällä jo varattuja tuotteita.</div>
-            {errorMessage ? <div style={{ color: "#b91c1c" }}>{errorMessage}</div> : null}
+            <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Aiemmat varaukset säilyvät ennallaan. Jäljellä oleva määrä ei sisällä jo varattuja tuotteita.", locale)}</div>
+            {errorMessage ? <div style={{ color: "#b91c1c" }}>{displayCatchText(errorMessage, locale)}</div> : null}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" disabled={busyId === editingListing.id} onClick={() => setEditingListing(null)}>Peruuta</button>
-              <button type="submit" disabled={busyId === editingListing.id}>{busyId === editingListing.id ? "Tallennetaan…" : "Tallenna muutokset"}</button>
+              <button type="button" disabled={busyId === editingListing.id} onClick={() => setEditingListing(null)}>{displayCatchText("Peruuta", locale)}</button>
+              <button type="submit" disabled={busyId === editingListing.id}>{displayCatchText(busyId === editingListing.id ? "Tallennetaan…" : "Tallenna muutokset", locale)}</button>
             </div>
           </form>
         </div>
       ) : null}
-      {message ? <div style={{ color: "#166534" }}>{message}</div> : null}
-      {!editingListing && errorMessage ? <div style={{ color: "#b91c1c" }}>{errorMessage}</div> : null}
+      {message ? <div style={{ color: "#166534" }}>{displayCatchText(message, locale)}</div> : null}
+      {!editingListing && errorMessage ? <div style={{ color: "#b91c1c" }}>{displayCatchText(errorMessage, locale)}</div> : null}
     </div>
   );
 }

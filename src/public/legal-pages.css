@@ -1,0 +1,58 @@
+.legal-page {
+  min-height: 100vh;
+  background: linear-gradient(180deg, #eaf5ff 0, #f8fbff 35%, #fff 100%);
+  color: #15213a;
+}
+
+.legal-header,
+.legal-footer {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 22px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.legal-header > a:last-child,
+.legal-footer a { color: #165fbd; font-weight: 700; text-decoration: none; }
+.legal-header > a:last-child:hover,
+.legal-footer a:hover { text-decoration: underline; }
+
+.legal-brand { display: inline-flex; align-items: center; gap: 10px; color: #102343; font-size: 20px; font-weight: 800; text-decoration: none; }
+.legal-brand img { width: 44px; height: 44px; object-fit: contain; }
+
+.legal-card {
+  max-width: 980px;
+  margin: 14px auto 28px;
+  padding: clamp(28px, 5vw, 58px);
+  background: #fff;
+  border: 1px solid #d5e3ef;
+  border-radius: 26px;
+  box-shadow: 0 18px 44px rgba(27, 78, 127, .12);
+}
+.legal-card-narrow { max-width: 760px; }
+.legal-card h1 { margin: 0 0 12px; font-size: clamp(32px, 5vw, 52px); letter-spacing: -.045em; line-height: 1.03; }
+.legal-card h2 { margin: 36px 0 12px; font-size: 24px; letter-spacing: -.025em; }
+.legal-card h3 { margin: 29px 0 10px; font-size: 19px; }
+.legal-card p, .legal-card li { color: #40506a; font-size: 16px; line-height: 1.68; }
+.legal-card a { color: #125fc2; }
+.legal-card section:first-of-type h2 { margin-top: 30px; }
+.legal-card hr { margin: 48px 0 0; border: 0; border-top: 1px solid #d8e4ee; }
+.legal-lead { max-width: 700px; margin: 0; font-size: 19px !important; }
+.legal-eyebrow { margin: 0 0 10px; color: #087c90 !important; font-size: 13px !important; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.legal-button { display: inline-block; margin-top: 8px; padding: 13px 20px; background: linear-gradient(135deg, #087bc5, #0da8d6); border-radius: 12px; color: white !important; font-weight: 800; text-decoration: none; }
+.legal-footer { color: #5c6c83; font-size: 13px; flex-wrap: wrap; justify-content: center; }
+.legal-footer span { margin-left: auto; }
+
+@media (max-width: 720px) {
+  .legal-header, .legal-footer { padding: 18px 20px; }
+  .legal-brand { font-size: 17px; }
+  .legal-brand img { width: 36px; height: 36px; }
+  .legal-card { margin: 0 12px 20px; border-radius: 20px; }
+  .legal-card h2 { font-size: 22px; }
+  .legal-card p, .legal-card li { font-size: 15px; }
+  .legal-footer { justify-content: flex-start; }
+  .legal-footer span { margin-left: 0; width: 100%; }
+}

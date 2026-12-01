@@ -1,4 +1,5 @@
 import React from "react";
+import { catchLabelHeading } from "../lib/catchLabelBilingual.js";
 
 // MUNBYN 4 × 6 -rulla on 102 mm leveä ja 152 mm pitkä. Kala-laatikossa
 // etiketti kiinnitetään vaakaan, joten tulostusalue on 152 × 102 mm.
@@ -44,7 +45,7 @@ function InfoLine({ label, value, emphasis = false, styleOverride }) {
 export default function ThermalLabel4x6Portrait({ label }) {
   if (!label) return null;
   const detailCount = [label.isCrayfish ? label.harvestSourceText : label.productionMethodText, label.catchArea, label.gearType, label.crayfishSize, label.catchDate, label.freezeDate, label.bestBeforeDate, label.useByDate, label.commercialFishingId, label.productStateText, label.storageText, label.refreezeWarningText].filter(Boolean).length;
-  const compact = detailCount >= 9;
+  const compact = label.bilingual || detailCount >= 9;
   const compactStyles = compact ? {
     species: { ...styles.species, fontSize: "21pt" }, scientific: { ...styles.scientific, fontSize: "8pt" }, infoGrid: { ...styles.infoGrid, marginTop: "1.2mm", gap: "0.3mm" }, line: { ...styles.line, fontSize: "7.1pt", lineHeight: 1.01 }, emphasis: { ...styles.emphasis, fontSize: "7.5pt", lineHeight: 1.01 },
   } : null;
@@ -62,23 +63,23 @@ export default function ThermalLabel4x6Portrait({ label }) {
           {label.scientificName ? <div style={compactStyles?.scientific || styles.scientific}>{label.scientificName}</div> : null}
           <div style={compactStyles?.infoGrid || styles.infoGrid}>
             <InfoLine value={label.isCrayfish ? label.harvestSourceText : label.productionMethodText} styleOverride={compactStyles} />
-            <InfoLine label="Pyyntialue" value={label.catchArea} styleOverride={compactStyles} />
-            <InfoLine label="Pyyntimenetelmä" value={label.gearType} styleOverride={compactStyles} />
-            <InfoLine label="Ravun koko" value={label.crayfishSize} styleOverride={compactStyles} />
-            <InfoLine label="Pyyntipäivä" value={label.catchDate} emphasis styleOverride={compactStyles} />
-            <InfoLine label="Pakastettu" value={label.freezeDate} emphasis styleOverride={compactStyles} />
-            <InfoLine label="Parasta ennen" value={label.bestBeforeDate} emphasis styleOverride={compactStyles} />
-            <InfoLine label="Viimeinen käyttöpäivä" value={label.useByDate} emphasis styleOverride={compactStyles} />
-            <InfoLine label="Kaupallisen kalastajan tunnus" value={label.commercialFishingId} styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Pyyntialue", label.bilingual)} value={label.catchArea} styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Pyyntimenetelmä", label.bilingual)} value={label.gearType} styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Ravun koko", label.bilingual)} value={label.crayfishSize} styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Pyyntipäivä", label.bilingual)} value={label.catchDate} emphasis styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Pakastettu", label.bilingual)} value={label.freezeDate} emphasis styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Parasta ennen", label.bilingual)} value={label.bestBeforeDate} emphasis styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Viimeinen käyttöpäivä", label.bilingual)} value={label.useByDate} emphasis styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Kaupallisen kalastajan tunnus", label.bilingual)} value={label.commercialFishingId} styleOverride={compactStyles} />
             <InfoLine value={label.productStateText} styleOverride={compactStyles} />
-            <InfoLine label="Säilytys" value={label.storageText} styleOverride={compactStyles} />
+            <InfoLine label={catchLabelHeading("Säilytys", label.bilingual)} value={label.storageText} styleOverride={compactStyles} />
             <InfoLine value={label.refreezeWarningText} styleOverride={compactStyles} />
           </div>
         </div>
         <aside style={styles.side}>
           <div style={styles.qrFrame}>{label.qrImageUrl ? <img src={label.qrImageUrl} alt="QR-koodi erälle" style={styles.qrImage} /> : null}</div>
-          <div style={styles.weight}>{amount || label.isCrayfish ? <span>{label.isCrayfish ? "Kpl:" : "Paino:"}</span> : null}{amount ? <strong style={{ ...styles.weightValue, borderBottom: "none" }}>{amount}</strong> : <span style={styles.weightValue} />}<span style={!amount && !label.isCrayfish ? styles.handwrittenWeightUnit : undefined}>{label.isCrayfish ? "kpl" : "kg"}</span></div>
-          <div style={styles.supplier}><div style={styles.supplierLine}><strong>Toimittaja:</strong> {label.supplier || "-"}</div>{label.supplierAddress ? <div style={styles.supplierLine}>{label.supplierAddress}</div> : null}{label.supplierContact ? <div style={styles.supplierLine}>{label.supplierContact}</div> : null}</div>
+          <div style={styles.weight}>{amount || label.isCrayfish ? <span>{`${catchLabelHeading(label.isCrayfish ? "Kpl" : "Paino", label.bilingual)}:`}</span> : null}{amount ? <strong style={{ ...styles.weightValue, borderBottom: "none" }}>{amount}</strong> : <span style={styles.weightValue} />}<span style={!amount && !label.isCrayfish ? styles.handwrittenWeightUnit : undefined}>{label.isCrayfish ? (label.bilingual === "sv" ? "st" : label.bilingual === "en" ? "pcs" : label.bilingual ? "kpl / st" : "kpl") : "kg"}</span></div>
+          <div style={styles.supplier}><div style={styles.supplierLine}><strong>{catchLabelHeading("Toimittaja", label.bilingual)}:</strong> {label.supplier || "-"}</div>{label.supplierAddress ? <div style={styles.supplierLine}>{label.supplierAddress}</div> : null}{label.supplierContact ? <div style={styles.supplierLine}>{label.supplierContact}</div> : null}</div>
         </aside>
       </section>
     </div>

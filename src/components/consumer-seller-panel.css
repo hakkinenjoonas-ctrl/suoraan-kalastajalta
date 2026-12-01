@@ -1,0 +1,13 @@
+.consumer-seller-panel { border: 1px solid #d2e4f4; background: #fff; color: #0f172a; box-shadow: 0 8px 28px rgba(30, 64, 175, .06); }
+.seller-panel-title { display: block; font-size: clamp(22px, 5vw, 27px); color: #101c3b; }
+.seller-panel-subtitle { color: #53637b; margin-top: 5px; line-height: 1.45; }
+.seller-panel-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.seller-panel-actions button, .seller-card-actions button, .seller-edit-dialog button { min-height: 42px; padding: 9px 14px; border: 1px solid #bcd8f0; border-radius: 12px; background: #fff; color: #1e3a8a; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+.seller-panel-actions .seller-primary-action { border-color: #2563eb; background: linear-gradient(120deg, #2563eb, #0ea5e9); color: #fff; }
+.seller-panel-actions button:disabled, .seller-card-actions button:disabled, .seller-edit-dialog button:disabled { opacity: .55; cursor: default; }
+.seller-panel-actions button:focus-visible, .seller-card-actions button:focus-visible, .seller-edit-dialog button:focus-visible { outline: 3px solid #60a5fa; outline-offset: 2px; }
+.seller-listing-card { border: 1px solid #d1e2f3; background: #f9fbff; }
+.seller-listing-balance { border: 1px solid #bcdaf3; background: #eef6ff; color: #1e3a8a; }
+.seller-order-card { border: 1px solid #cfe2f3; background: #fff; }
+.seller-order-card input:not([type="checkbox"]), .seller-edit-dialog input:not([type="checkbox"]), .seller-edit-dialog textarea { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid #bcd8f0; border-radius: 12px; font: inherit; color: #0f172a; background: #fff; }
+@media (max-width: 520px) { .seller-panel-actions { justify-content: flex-start; } .seller-panel-actions button { flex: 1 1 auto; } .seller-card-actions button { flex: 1 1 auto; } }

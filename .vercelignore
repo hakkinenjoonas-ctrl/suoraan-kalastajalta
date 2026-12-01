@@ -10,11 +10,14 @@ supabase/functions/*
 !supabase/functions/_shared
 supabase/functions/_shared/*
 !supabase/functions/_shared/offerExpiry.js
+!supabase/functions/_shared/mixedCounterOffer.js
 dist
 node_modules
 coverage
 output
 tools
 *.pdf
+!public/forms/elinvoimakeskus-sisavesikalastus-perustiedot.pdf
+!public/forms/elinvoimakeskus-sisavesikalastus-saalis-ja-pyyntitiedot.pdf
 *.pptx
 *.csv

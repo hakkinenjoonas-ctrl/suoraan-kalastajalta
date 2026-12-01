@@ -96,7 +96,7 @@ export default function ConsumerAdminBillingPanel({ billingFilter = "unbilled", 
     <section style={{ display: "grid", gap: 14, marginTop: 24 }}>
       <div style={{ ...card, background: "#eff6ff" }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "start", flexWrap: "wrap" }}>
-          <div><strong style={{ fontSize: 20 }}>Kuluttajamyynnin provisiot</strong><div style={{ color: "#475569", marginTop: 4 }}>Jokaisesta tehdystä kuluttajatilauksesta laskutetaan tilaukselle tallennettu provisio, myös jos tilaus myöhemmin perutaan tai jää noutamatta.</div></div>
+          <div><strong style={{ fontSize: 20 }}>Kuluttajamyynnin provisiot</strong><div style={{ color: "#475569", marginTop: 4 }}>Perutuista tilauksista ei laskuteta komissiota. Jos tilaus perutaan laskutuksen jälkeen, tarkista hyvityksen tarve.</div></div>
           <select value={monthFilter} onChange={(event) => setMonthFilter(event.target.value)} style={{ minHeight: 42, border: "1px solid #93c5fd", borderRadius: 12, padding: "8px 12px", background: "#fff" }}>
             <option value="latest">Uusin kuukausi</option>
             {months.length > 1 ? <option value="all">Kaikki kuukaudet</option> : null}
@@ -128,15 +128,16 @@ export default function ConsumerAdminBillingPanel({ billingFilter = "unbilled", 
             <div style={{ marginTop: 10 }}><button type="button" style={button} onClick={() => exportSeller(group)}>Vie laskutusaineisto Exceliin</button></div>
             <div style={{ display: "grid", gap: 9, marginTop: 12 }}>
               {group.reservations.map((reservation) => (
-                <div key={reservation.id} style={{ border: "1px solid #dbeafe", borderRadius: 14, padding: 12, display: "grid", gap: 7 }}>
+                <div key={reservation.displayKey} style={{ border: "1px solid #dbeafe", borderRadius: 14, padding: 12, display: "grid", gap: 7 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}><strong>{reservation.product_name || reservation.species || "Kalaerä"} · {reservation.lines.join(", ")}</strong><span style={badge}>{statusLabel[reservation.commission_status] || reservation.commission_status}</span></div>
                   <div style={{ color: "#475569", fontSize: 13 }}>Varaus {String(reservation.id).slice(0, 8).toUpperCase()} · {orderStatusLabel[reservation.order_status] || reservation.order_status}</div>
+                  {reservation.order_status === "cancelled" ? <div role="alert" style={{ color: "#991b1b" }}>Tilaus peruttiin laskutuksen jälkeen. Tarkista ja hyvitä aiemmin laskutettu komissio tarvittaessa.</div> : null}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><span style={badge}>{euro(reservation.netTradeValue)} veroton myynti</span><span style={{ ...badge, borderColor: "#86efac", background: "#ecfdf5" }}>{euro(reservation.commissionAmount)} provisio ({(Number(reservation.commission_rate || 0) * 100).toLocaleString("fi-FI")} %)</span></div>
-                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+                  {reservation.order_status !== "cancelled" ? <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
                     {reservation.commission_status !== "invoiced" ? <button type="button" style={button} disabled={busyId === reservation.id} onClick={() => updateStatus(reservation, "invoiced")}>Merkitse laskutetuksi</button> : null}
                     {reservation.commission_status !== "paid" ? <button type="button" style={{ ...button, background: "#2563eb", color: "#fff" }} disabled={busyId === reservation.id} onClick={() => updateStatus(reservation, "paid")}>Merkitse maksetuksi</button> : null}
                     {reservation.commission_status !== "unbilled" ? <button type="button" style={button} disabled={busyId === reservation.id} onClick={() => updateStatus(reservation, "unbilled")}>Palauta laskuttamattomaksi</button> : null}
-                  </div>
+                  </div> : null}
                 </div>
               ))}
             </div>

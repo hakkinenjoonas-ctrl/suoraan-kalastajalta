@@ -63,6 +63,9 @@ Deno.serve(async (req) => {
       dateRangeLabel,
       reportOwnerName,
       reportOwnerCompany,
+      emailSubject,
+      emailBody,
+      copyToReporter,
     } = await req.json();
 
     if (!toEmail || !fileName || !fileBase64 || !reportLabel) {
@@ -96,13 +99,28 @@ Deno.serve(async (req) => {
     const normalizedReportOwnerCompany = String(
       authContext.profile?.company_name || reportOwnerCompany || "",
     ).trim();
+    // A viranomaiselle lähetettävä ilmoitus tarvitsee kalastajan oman
+    // vastausosoitteen. Se johdetaan aina varmennetusta profiilista, ei
+    // selaimen lähettämästä arvosta, jotta funktiota ei voi käyttää
+    // mielivaltaisten kopioiden välittämiseen.
+    const reporterEmail = String(
+      authContext.profile?.email || authContext.profile?.contact_email || "",
+    ).trim().toLowerCase();
+    const hasReporterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reporterEmail);
+    if (Boolean(copyToReporter) && !hasReporterEmail) {
+      return jsonResponse(400, {
+        error: "Kalastajan omiin tietoihin tallennettu sähköpostiosoite puuttuu tai on virheellinen.",
+      });
+    }
     const safeReportOwnerName = escapeHtml(normalizedReportOwnerName);
     const safeReportOwnerCompany = escapeHtml(normalizedReportOwnerCompany);
     const subjectOwner = (normalizedReportOwnerName || normalizedReportOwnerCompany)
       .replace(/[\r\n]+/g, " ");
     const attachmentDescription = isPdfAttachment ? "PDF-tiedostona" : "Excel-tiedostona";
+    const customSubject = String(emailSubject || "").replace(/[\r\n]+/g, " ").trim();
+    const customBody = String(emailBody || "").trim();
 
-    const text = [
+    const defaultText = [
       `Hei,`,
       "",
       `${reportLabel} on liitetty tähän viestiin ${attachmentDescription}.`,
@@ -115,15 +133,19 @@ Deno.serve(async (req) => {
       "Ystävällisin terveisin",
       "Suoraan Kalastajalta",
     ].join("\n");
+    const text = customBody || defaultText;
+    const safeTextHtml = escapeHtml(text).replace(/\n/g, "<br />");
 
     const html = `
       <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.6;">
-        <h2 style="color: #1d4ed8; margin-bottom: 12px;">${safeReportLabel}</h2>
-        <p>Raportti on liitetty tähän viestiin ${attachmentDescription}.</p>
-        ${safeReportOwnerName ? `<p><strong>Kalastaja:</strong> ${safeReportOwnerName}</p>` : ""}
-        ${safeReportOwnerCompany && safeReportOwnerCompany !== safeReportOwnerName ? `<p><strong>Yritys:</strong> ${safeReportOwnerCompany}</p>` : ""}
-        <p><strong>Aikaväli:</strong> ${safeDateRangeLabel}</p>
-        <p style="margin-top: 16px;">Ystävällisin terveisin<br />Suoraan Kalastajalta</p>
+        ${customBody
+          ? `<p>${safeTextHtml}</p>`
+          : `<h2 style="color: #1d4ed8; margin-bottom: 12px;">${safeReportLabel}</h2>
+             <p>Raportti on liitetty tähän viestiin ${attachmentDescription}.</p>
+             ${safeReportOwnerName ? `<p><strong>Kalastaja:</strong> ${safeReportOwnerName}</p>` : ""}
+             ${safeReportOwnerCompany && safeReportOwnerCompany !== safeReportOwnerName ? `<p><strong>Yritys:</strong> ${safeReportOwnerCompany}</p>` : ""}
+             <p><strong>Aikaväli:</strong> ${safeDateRangeLabel}</p>
+             <p style="margin-top: 16px;">Ystävällisin terveisin<br />Suoraan Kalastajalta</p>`}
       </div>
     `;
 
@@ -136,7 +158,14 @@ Deno.serve(async (req) => {
       body: JSON.stringify({
         from: fromEmail,
         to: [normalizedToEmail],
-        subject: `${reportLabel}${subjectOwner ? ` – ${subjectOwner}` : ""} (${dateRangeLabel || "kaikki"})`,
+        ...(Boolean(copyToReporter) && hasReporterEmail ? {
+          // Viranomaisen vastaanottokuittaus ja mahdollinen vastaus ohjautuvat
+          // tähän osoitteeseen. Piilokopio antaa kalastajalle samalla arkistoon
+          // täsmälleen sen PDF-ilmoituksen, joka viranomaiselle lähetettiin.
+          reply_to: reporterEmail,
+          bcc: [reporterEmail],
+        } : {}),
+        subject: customSubject || `${reportLabel}${subjectOwner ? ` – ${subjectOwner}` : ""} (${dateRangeLabel || "kaikki"})`,
         text,
         html,
         attachments: [

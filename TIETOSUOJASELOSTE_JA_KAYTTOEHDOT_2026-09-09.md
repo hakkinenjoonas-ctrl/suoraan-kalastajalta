@@ -1,10 +1,10 @@
 # Suoraan Kalastajalta – tietosuojaseloste ja käyttöehdot
 
-Tämä teksti on 9.9.2026 julkaistavaksi tarkoitettu korvaava sisältö nykyiselle tietosuoja- ja käyttöehtosivulle.
+Tämä teksti on 21.11.2026 julkaistava korvaava sisältö nykyiselle tietosuoja- ja käyttöehtosivulle.
 
 # TIETOSUOJASELOSTE
 
-Päivitetty: 9.9.2026
+Päivitetty: 21.11.2026
 
 ## 1. Rekisterinpitäjä ja yhteystiedot
 
@@ -19,6 +19,8 @@ Suoraan Kalastajalta -palvelun käyttäjä-, asiakas-, markkinapaikka- ja viesti
 Seloste koskee Suoraan Kalastajalta -verkkopalvelua ja mobiilisovellusta sekä niihin liittyvää käyttäjä-, kuluttajamyynti-, yrityskauppa-, tarjous-, huutokauppa-, tilaus-, jäljitettävyys-, viestintä-, ilmoitus- ja laskutustoimintaa.
 
 Kun kuluttaja tekee kalastajalle varauksen, Blue Saimaa Oy käsittelee tietoja markkinapaikan ylläpitäjänä. Varauksen saanut kalastaja käsittelee hänelle luovutettuja tilaajan tietoja omana rekisterinpitäjänään kaupan, noudon, maksamisen, asiakaspalvelun ja lakisääteisten velvoitteidensa hoitamiseksi. Kalastajan henkilöllisyys ja yhteystiedot ilmoitetaan kuluttajalle varauksen yhteydessä.
+
+Kuluttajamyynnin julkisessa ilmoituksessa voidaan näyttää kala- tai rapuerän tiedot, tuotteen kuva, myyjän tai myyjäyrityksen nimi sekä myyntiä, noutoa ja saatavuutta koskevat tiedot. Myyntikuvan URL-osoite voi olla julkisesti saatavilla, jotta kuva voidaan näyttää ilmoituksen yhteydessä.
 
 ## 3. Käsittelyn tarkoitukset ja oikeusperusteet
 
@@ -54,6 +56,14 @@ Kuluttajan sähköpostiosoitetta ja puhelinnumeroa ei kerätä pelkän sivustoll
 - mahdollinen kuluttajatilin käyttäjätunniste
 - palvelukomission laskentaan ja laskutukseen tarvittavat tiedot.
 
+### Julkinen kuluttajamyynti-ilmoitus
+
+- kala- tai rapuerän tiedot, kuten laji, tuotemuoto, määrä, hinta, saatavuus, noutopaikka ja -aika
+- kalastajan tai myyjäyrityksen nimi sekä kuluttajalle ennen varausta annettavat myyjä- ja yhteystiedot
+- ilmoitukseen liitetty tuotteen kuva ja sen näyttämiseen tarvittava julkinen URL-osoite.
+
+Kuluttajan varaustietoja, kuten nimeä, sähköpostiosoitetta ja puhelinnumeroa, ei julkaista kuluttajamyynnin ilmoituksessa.
+
 ### Kalaeräilmoitukset ja viestintä
 
 - valitut kalalajit ja paikkakunnat
@@ -80,6 +90,8 @@ Tietoja saadaan rekisteröidyltä itseltään, hänen edustamaltaan organisaatio
 ## 6. Vastaanottajat ja tietojen luovutukset
 
 Kuluttajan nimi, sähköpostiosoite, puhelinnumero, viesti ja varausta koskevat tiedot luovutetaan sen kalaerän myyvälle kalastajalle, jolle kuluttaja tekee varauksen. Tietoja ei näytetä muille kuluttajille tai muille kalastajille.
+
+Julkisessa kuluttajamyynnin ilmoituksessa voidaan näyttää myynnin toteuttamiseksi tarpeelliset erä-, kuva-, myyjä- ja noutotiedot. Ilmoituksessa ei näytetä kuluttajan varaustietoja. Tuotekuvaa voidaan tarjota julkisesta osoitteesta, jotta se näkyy verkkosivulla ja sovelluksessa.
 
 Tietoja käsittelevät rekisterinpitäjän lukuun tarpeellisessa laajuudessa palvelun tekniset toimittajat, kuten:
 
@@ -109,6 +121,7 @@ Tietoja säilytetään vain niin kauan kuin ne ovat tarpeellisia ilmoitettuun ta
 - aktiivisia kalaeräilmoitustilauksia säilytetään suostumuksen peruuttamiseen tai tilin poistamiseen asti; suostumuksen antamis- ja peruuttamistietoa voidaan säilyttää kolme vuotta peruuttamisesta suostumuksen osoittamiseksi ja oikeusvaateisiin vastaamiseksi
 - varausten yhteystietoja ja vapaamuotoisia viestejä säilytetään lähtökohtaisesti kaksi vuotta noutoajasta, ellei pidempi säilytys ole tarpeen reklamaation, riidan, väärinkäytösepäilyn tai lakisääteisen velvoitteen vuoksi
 - kirjanpitoon, laskutukseen ja toteutuneisiin liiketapahtumiin kuuluvia tietoja säilytetään kirjanpitolain mukaisesti yleensä vähintään kuusi vuotta sen kalenterivuoden lopusta, jonka aikana tilikausi päättyi
+- saalis-, pyynti-, jäljitettävyys- ja viranomaisraportointitietoja säilytetään vähintään niin kauan kuin sovellettava lainsäädäntö, viranomaisvelvoite tai oikeusvaateeseen vastaaminen edellyttää
 - teknisiä turvallisuus- ja virhelokeja säilytetään lähtökohtaisesti enintään 12 kuukautta, ellei pidempi aika ole tarpeen tietoturvatapahtuman tai väärinkäytöksen selvittämiseksi
 - toimitettuihin ilmoituksiin liittyviä teknisiä toimitustietoja säilytetään lähtökohtaisesti enintään 12 kuukautta.
 
@@ -117,6 +130,8 @@ Kun tiedolle ei enää ole käsittelyperustetta, se poistetaan tai anonymisoidaa
 ## 9. Tietoturva
 
 Tietoja suojataan käyttöoikeuksien rajauksilla, tunnistautumisella, salatuilla yhteyksillä, lokituksella, varmuuskopioinnilla, ympäristöjen suojauksella ja muilla riskiin nähden asianmukaisilla teknisillä ja organisatorisilla toimilla. Tilaustiedot ovat vain rekisterinpitäjän, kyseisen kalastajan, tilaajan oman tilin ja tehtäviensä perusteella valtuutettujen käsittelijöiden saatavilla.
+
+Varmuuskopioita käytetään palvelun palauttamiseen häiriötilanteissa; niiden säilytys ja korvautuminen toteutetaan rajatun teknisen palautusajan mukaisesti.
 
 ## 10. Rekisteröidyn oikeudet
 
@@ -150,7 +165,7 @@ Selostetta päivitetään palvelun, käsittelytapojen tai lainsäädännön muut
 
 # KÄYTTÖEHDOT
 
-Voimassa 9.9.2026 alkaen
+Voimassa 21.11.2026 alkaen
 
 ## 1. Palveluntarjoaja ja soveltamisala
 
@@ -203,7 +218,7 @@ Palvelussa ilmoitettu hinta, määrä ja saatavuus ovat lähtökohtaisesti sitov
 
 Kuluttajan tulee noutaa varaus ilmoitettuna aikana ja noudattaa myyjän kohtuullisia nouto- ja kylmäsäilytysohjeita. Jos nouto estyy, kuluttajan tulee ottaa viipymättä yhteyttä myyjään.
 
-Tuore kala ja muu nopeasti pilaantuva elintarvike ei kuulu kuluttajansuojalain 14 päivän peruuttamisoikeuden piiriin. Kuluttaja voi kuitenkin pyytää varauksen peruuttamista ennen noutoa. Varaus voidaan perua ilman maksua viimeistään ilmoitettuun tilausmääräaikaan asti, jollei ilmoituksessa ole kuluttajalle edullisempaa ehtoa. Määräajan jälkeen peruuttamisesta sovitaan myyjän kanssa. Tämä ei rajoita kuluttajan pakottavaan lainsäädäntöön perustuvia oikeuksia virhe- tai viivästystilanteessa.
+Tuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden etämyynnissä kuluttajalla voi olla lakisääteinen 14 päivän peruuttamisoikeus. Sen soveltuminen riippuu tuotteesta ja kaupasta. Peruuttamisesta voi ilmoittaa myyjälle tämän yhteystiedoilla tai käyttää KKV:n peruuttamislomaketta. Sovelluksen varauksen perumisen määräaika ei rajoita lakisääteistä peruuttamisoikeutta. Kuluttaja voi kuitenkin pyytää varauksen peruuttamista ennen noutoa. Varaus voidaan perua ilman maksua viimeistään ilmoitettuun tilausmääräaikaan asti, jollei ilmoituksessa ole kuluttajalle edullisempaa ehtoa. Määräajan jälkeen peruuttamisesta sovitaan myyjän kanssa. Tämä ei rajoita kuluttajan pakottavaan lainsäädäntöön perustuvia oikeuksia virhe- tai viivästystilanteessa.
 
 Myyjä ei voi perua sitovaa varausta pelkän tavanomaisen saatavuusongelman perusteella. Jos sopimuksen täyttäminen estyy ylivoimaisen esteen, tuoteturvallisuusriskin, viranomaismääräyksen tai muun lain mukaan hyväksyttävän syyn vuoksi, myyjän tulee ilmoittaa siitä kuluttajalle viipymättä. Perutusta varauksesta ei peritä maksua, ja jo maksettu määrä palautetaan ilman aiheetonta viivytystä. Peruminen ei poista kuluttajan mahdollista oikeutta vahingonkorvaukseen tai muuhun seuraamukseen, jos sen edellytykset lain mukaan täyttyvät.
 
@@ -219,13 +234,15 @@ Varausvahvistuksia ja muita varauksen toteuttamiseksi tarpeellisia palveluvieste
 
 Uusia kalaeriä koskevia sähköposti- ja push-ilmoituksia lähetetään kuluttajalle vain hänen etukäteen antamansa vapaaehtoisen suostumuksen perusteella. Ilmoitukset voi lopettaa milloin tahansa jokaisen sähköpostin lopetusohjeella, kirjautuneena Kalaeräilmoitukset-näkymässä tai pyytämällä lopettamista osoitteesta info@suoraankalastajalta.fi. Peruuttaminen on maksutonta eikä vaikuta muuhun palvelun käyttöön.
 
-## 9. Kalastajan velvollisuudet kuluttajamyynnissä
+## 9. Kalastajan velvollisuudet kuluttajamyynnissä ja kuluttajamyynnin ehdot
 
 Kalastaja vakuuttaa toimivansa ilmoituksessa ilmoittamallaan tavalla elinkeinonharjoittajana ja antaa palvelulle oikeat yritys-, rekisteri- ja yhteystiedot. Kalastaja vastaa kaikista suoramyyntiä, elintarviketoimintaa, tuoteturvallisuutta, myyntimääriä, pakkausmerkintöjä, jäljitettävyyttä, verotusta, kuitteja ja kuluttajansuojaa koskevista velvoitteistaan.
 
 Kalastaja saa käyttää kuluttajan yhteystietoja vain varauksen, noudon, maksun, reklamaation ja lakisääteisten velvoitteiden hoitamiseen. Tietoja ei saa käyttää kalastajan omaan suoramarkkinointiin ilman erillistä lainmukaista perustetta.
 
-Kuluttajamyynnistä peritään kalastajalta palvelussa ennen julkaisemista ilmoitettu komissio. Tämän version voimaantullessa komissio on 8 prosenttia toteutuneen kuluttajakaupan arvonlisäverottomasta myyntihinnasta, ja komissioon lisätään sovellettava arvonlisävero. Peruste ja mahdolliset oikaisut eritellään laskulla.
+Kuluttajamyynnistä perittävä palvelukomissio määräytyy kalastajan palvelutason mukaan kohdassa 10 kerrotulla tavalla. Komissio lasketaan palvelun kautta syntyneen kuluttajakaupan arvonlisäverottomasta myyntihinnasta, ja komissioon lisätään sovellettava arvonlisävero. Peruste ja mahdolliset oikaisut eritellään laskulla.
+
+Kuluttajamyyntiä voidaan käyttää sisävesi- ja rannikkokalastuksen tuotteiden myyntiin, kun kalastaja täyttää tuotteeseen, myyntiin ja omaan toimintaansa soveltuvat velvoitteet. Kuluttaja voi tehdä samalle kalastajalle enintään 30 kilogramman varauksen tai samaan varausryhmään kuuluvia varauksia yhteensä enintään 30 kilogrammaa. Rajoitus on kuluttajakohtainen eikä rajoita kalastajan kokonaismyyntiä eri kuluttajille.
 
 ## 10. Yritysmyynti, tarjoukset ja huutokaupat
 
@@ -261,19 +278,21 @@ Palveluntarjoaja voi keskeyttää tai peruuttaa käynnissä olevan huutokaupan p
 
 Palvelu tarjoaa työkaluja saaliskirjanpitoon, saaliserien hallintaan, erätunnuksiin, QR-koodeihin, etiketteihin, raportointiin ja jäljitettävyystietojen käsittelyyn. Palvelu on käyttäjän apuväline. Kalastaja vastaa saalis-, pyynti-, alkuperä-, käsittely-, etiketti- ja jäljitettävyystietojen oikeellisuudesta ja lainmukaisuudesta. Ostaja vastaa vastaanottoon, kaupankäyntiin, laskutukseen ja mahdolliseen jatkokäsittelyyn liittyvien tietojensa oikeellisuudesta.
 
-### Kalastaja Premium ja yrityskaupan komissio
+### Ilmaisversio, Kalastaja Premium ja palvelukomissiot
 
-Palvelun käyttö on ostajille maksutonta. Kalastaja Premium maksaa 12,99 euroa kuukaudessa. Hinta sisältää sovellettavan arvonlisäveron. Premium antaa oikeuden asettaa kala- ja rapueriä myyntiin sekä käyttää palvelun jäljitettävyys-, etiketti-, saalisilmoitus-, huutokauppa- ja laskutustoimintoja kulloinkin ilmoitetussa laajuudessa.
+Palvelun käyttö on ostajille maksutonta. Kalastaja voi luoda ja ylläpitää käyttäjätiliä sekä kirjata saalista maksutta. Maksuton versio sisältää kuluttajamyynnin ja kuluttajamyynnin asiakaskortin tulostamisen. Maksuttomaan versioon eivät sisälly kalaetikettien tulostus, virallisen saalisilmoituksen muodostaminen tai lähettäminen, yritysmyynti, tarjoukset, huutokaupat tai yritysmyynnin laskutus.
+
+Kalastaja Premium maksaa 12,99 euroa kuukaudessa. Hinta sisältää sovellettavan arvonlisäveron. Premium avaa kuluttajamyynnin alhaisemman komission lisäksi käyttöoikeuden jäljitettävyyteen, kalaetiketteihin, viralliseen saalisilmoitukseen, yritysmyyntiin, tarjouksiin, huutokauppoihin, yrityslaskutukseen ja muihin sovelluksessa kulloinkin ilmoitettuihin Premium-ominaisuuksiin. Premium voidaan hankkia maksuttoman version lataamisen jälkeen sovelluksen sisältä.
 
 Sovelluskaupan kautta hankittu Premium-tilaus laskutetaan kyseisen sovelluskaupan kautta ja uusiutuu automaattisesti kuukausittain, kunnes käyttäjä irtisanoo sen sovelluskaupan tilausasetuksissa. Irtisanominen tulee voimaan kuluvan maksetun tilauskauden päättyessä. Sovelluskauppa vastaa maksujen käsittelystä, uusimisesta ja omien ehtojensa mukaisista hyvityksistä. Muulla laskutustavalla tarjotun tilauksen hinta sekä laskutus-, uusimis- ja irtisanomisehdot ilmoitetaan tilauksen yhteydessä.
 
-Palvelu perii kalastajalta yritysmyynnistä 3 prosentin komission palvelun kautta toteutuneen kala- tai rapuerän arvonlisäverottomasta myyntihinnasta. Erikseen ilmoitettu toimitusmaksu ei kuulu komission perusteeseen. Komissioon lisätään kulloinkin voimassa oleva arvonlisävero.
+Maksuttomassa versiossa palvelu perii kuluttajamyynnistä 8 prosentin komission. Premiumissa kuluttajamyynnin komissio on 5 prosenttia ja yritysmyynnin sekä huutokauppakaupan komissio 3 prosenttia. Komissiot lasketaan palvelun kautta syntyneen tuotteen arvonlisäverottomasta myyntihinnasta. Erikseen ilmoitettu toimitusmaksu ei kuulu komission perusteeseen. Komissioon lisätään kulloinkin voimassa oleva arvonlisävero.
 
-Yrityskauppa katsotaan komission kannalta toteutuneeksi, kun kalastaja hyväksyy ostajan varauksen tai vastatarjouksen tai kun huutokauppa päättyy sitovan kaupan syntymiseen. Maksun, laskutuksen, toimituksen tai muun täytäntöönpanon hoitaminen palvelun ulkopuolella ei poista komissiota.
+Kuluttajamyynnin komissioprosentti määräytyy varauksen tai tilauksen syntyhetkellä. Perutusta kuluttajatilauksesta ei peritä komissiota; jos komissio on jo laskutettu, se hyvitetään. Yritysmyynnin komissio lukitaan, kun kalastaja hyväksyy ostajan varauksen tai vastatarjouksen, tai kun huutokauppa päättyy sitovan kaupan syntymiseen. Maksun, laskutuksen, toimituksen tai muun täytäntöönpanon hoitaminen palvelun ulkopuolella ei poista syntynyttä komissiota.
 
-Jos kauppa peruutetaan osapuolista riippumattomasta hyväksyttävästä syystä tai kauppahinta hyvitetään kokonaan tai osittain, komissio voidaan oikaista vastaavasti seuraavalla laskulla. Käyttäjän tulee ilmoittaa peruutuksesta tai hyvityksestä ja toimittaa pyydettäessä luotettava selvitys. Palvelumaksujen kiertämiseksi tehty peruutus, kauppa-arvon virheellinen ilmoittaminen tai kaupankäynnin siirtäminen palvelun ulkopuolelle ei poista komissiota.
+Jos yrityskauppa peruutetaan osapuolista riippumattomasta hyväksyttävästä syystä tai kauppahinta hyvitetään kokonaan tai osittain, komissio voidaan oikaista vastaavasti seuraavalla laskulla. Käyttäjän tulee ilmoittaa peruutuksesta tai hyvityksestä ja toimittaa pyydettäessä luotettava selvitys. Kauppa-arvon virheellinen ilmoittaminen tai kaupankäynnin siirtäminen palvelun ulkopuolelle palvelumaksujen kiertämiseksi ei poista syntynyttä komissiota.
 
-Palveluntarjoaja kokoaa kalastajan kalenterikuukauden aikana syntyneet yritysmyynnin komissiot ja laskuttaa ne kuukausittain. Laskun yhteydessä annetaan kauppakohtainen erittely. Maksuaika on 14 päivää laskun päiväyksestä. Viivästyneelle maksulle voidaan periä korkolain mukainen viivästyskorko ja lain sallimat perintäkulut.
+Palveluntarjoaja kokoaa kalastajan kalenterikuukauden aikana syntyneet kuluttajamyynnin, yritysmyynnin ja huutokauppakaupan komissiot yhdelle koontilaskulle. Laskun yhteydessä annetaan kauppakohtainen erittely. Jos kalastajan laskutettava komissiosumma on alle 20 euroa, summa siirtyy seuraavaan laskutusjaksoon. Kertynyt laskuttamaton komissio voidaan laskuttaa vuoden vaihteessa tai käyttäjätilin päättyessä. Maksuaika on 14 päivää laskun päiväyksestä. Viivästyneelle maksulle voidaan periä korkolain mukainen viivästyskorko ja lain sallimat perintäkulut.
 
 Palveluntarjoaja voi muuttaa hinnoittelua, komissiota, maksuehtoja ja palvelumaksuja sekä ottaa käyttöön uusia maksullisia ominaisuuksia. Muutoksista ilmoitetaan kohtuullista aikaa ennen niiden voimaantuloa. Sovelluskaupan kautta tehtyjen tilausten hinnanmuutoksiin sovelletaan lisäksi kyseisen sovelluskaupan ehtoja ja menettelyjä.
 

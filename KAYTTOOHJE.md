@@ -59,6 +59,12 @@ Täytä ennen saaliin kirjaamista ja myyntiä:
 
 Jos käytössäsi on useampi kaupallinen kalastusalus, kirjoita jokaisen aluksen tunnus omalle rivilleen. Kaikkien pakollisten kalastaja-, alus- ja laskutustietojen on oltava täytettyinä ennen kaupankäyntiä.
 
+### Ilmaisversio ja Kalastajan Premium
+
+Sovellusta voi käyttää ensin **ilmaisversiona**. Ilmaisversiossa voit kirjata, selata ja muokata omia saaliita sekä myydä suoraan kuluttajille. Kuluttajamyynnissä voit käsitellä varauksia ja tulostaa kuluttajamyynnin asiakaskortin. Ilmaisversion kuluttajamyynnin palvelukomissio on **8 % + ALV** toteutuneesta myynnistä.
+
+**Kalastajan Premium** maksaa **12,99 €/kk (sis. ALV)** ja avaa yritysmyynnin, huutokaupat, myyntiin liittyvän laskutuksen, viralliset jäljitettävyystunnukset ja QR-koodit, kalaetikettien tulostuksen Bluetooth-tulostimella sekä virallisen sisävesikalastuksen saalisilmoituksen. Premiumissa kuluttajamyynnin palvelukomissio on **5 % + ALV** ja yritysmyynnin palvelukomissio **3 % + ALV**. Premium ostetaan sovelluksesta puhelimen sovelluskaupan kautta.
+
 ### Yhteenveto
 
 **Yhteenveto** näyttää nopeasti:
@@ -102,7 +108,7 @@ Kun teet myyntiin tarkoitetun erän, täytä hinta, aikaisin toimituspäivä, pa
 
 Kiinteähintaiseen yritystarjoukseen voi lisätä tuotteen kuvan tiedostoista tai ottaa uuden kuvan kameralla. Kuva näkyy ostajalle tarjouskortilla myös silloin, kun kauppa on hyväksytty. Huutokauppaan voi lisätä kuvan samalla tavoin.
 
-Kalastajalisenssi voi olla edellytys myyntiin tarjoamiselle, jäljitettävyystunnukselle, etiketeille ja saalisraporttiin liittyville toiminnoille.
+Yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetiketit ja virallinen saalisilmoitus edellyttävät Kalastajan Premiumia. Kuluttajamyynti ja kuluttajamyynnin asiakaskortti ovat käytettävissä myös ilmaisversiossa.
 
 ### Tallennettujen saaliiden käsittely
 
@@ -132,11 +138,11 @@ Kuluttajamyynti tehdään tallennetusta kalaerästä. Avaa **Saaliit**, valitse 
 4. Tarkista myyntiin varattu määrä ja julkaise ilmoitus.
 5. Jaa muodostunut julkinen linkki haluamillesi asiakkaille.
 
-Samaa kalaerää ei voi pitää samanaikaisesti yritysmyynnissä ja kuluttajamyynnissä. **Kuluttajamyynti**-välilehdellä näet julkaisut ja tilaukset, voit muokata julkaistua myyntiä, tulostaa asiakaskortit Bluetooth-tulostimelle sekä merkitä tilauksen noudetuksi tai perutuksi. Peruttu tilaus näkyy punaisena.
+Samaa kalaerää ei voi pitää samanaikaisesti yritysmyynnissä ja kuluttajamyynnissä. **Kuluttajamyynti**-välilehdellä näet julkaisut ja tilaukset, voit muokata julkaistua myyntiä, tulostaa asiakaskortit Bluetooth-tulostimelle sekä merkitä tilauksen noudetuksi tai perutuksi. Peruttu tilaus näkyy punaisena. Kuluttajamyynnin asiakaskortti kuuluu myös ilmaisversioon; kalaetikettien tulostus kuuluu Premiumiin.
 
 ### Kuluttajan tilaushistoria
 
-Kuluttaja avaa myyntilinkin, valitsee tuotteen ja tekee varauksen omilla yhteystiedoillaan. Kirjautunut kuluttaja näkee valikosta **Tilaushistoria** kaikki omat tilauksensa, niiden noutotiedot, summat ja tilat. Tilaus on sitova, ja maksu tehdään myyjän ilmoittamalla maksutavalla.
+Kuluttaja avaa myyntilinkin, valitsee tuotteen ja tekee varauksen omilla yhteystiedoillaan. Ennen varauksen lähettämistä kuluttaja hyväksyy kuluttajamyynnin käyttöehdot; hyväksytty ehtoversio ja hyväksynnän ajankohta tallentuvat varauksen yhteyteen. Kirjautunut kuluttaja näkee valikosta **Tilaushistoria** kaikki omat tilauksensa, niiden noutotiedot, summat ja tilat. Tilaus on sitova, ja maksu tehdään myyjän ilmoittamalla maksutavalla.
 
 ### Kiinteähintainen tarjous
 
@@ -183,7 +189,11 @@ Voit muodostaa hyväksytystä kaupasta myös **lähetyslistan**. Valitse A4-läh
 
 ### Saalisraportti
 
-**Saalisraportit**-näkymä kokoaa saaliskirjanpidosta raporttiin tarvittavat tiedot. Sisävesien saalisraportti voidaan muodostaa Exceliin tai lähettää omaan sähköpostiin, mutta sovellus ei lähetä ilmoitusta viranomaiselle. Tarkista tiedot ja tee tarvittava ilmoitus kulloinkin käytössä olevassa palvelussa. Raportissa painot pyöristetään täysiin kiloihin ohjeen mukaisesti, mutta sovelluksen kaupalliset tiedot säilyvät alkuperäisinä.
+**Saalisraportit**-näkymä kokoaa saaliskirjanpidosta raporttiin tarvittavat tiedot. Virallinen sisävesikalastuksen saalisilmoitus tehdään aina päättyneeltä kalenterivuodelta. Voit muodostaa ilmoituksesta PDF-tiedoston tarkistettavaksi milloin tahansa, kun raportin puuttuvat tiedot on täydennetty.
+
+Kun vuosi on vaihtunut, Premium-käyttäjä voi lähettää raportin suoraan viranomaiselle painikkeella **Lähetä virallinen sisävesikalastuksen saalisilmoitus viranomaiselle**. Sovellus lähettää PDF-liitteen osoitteeseen `saalisilmoitukset@elinvoimakeskus.fi` ja lähettää kopion raporttiin merkittyyn kalastajan sähköpostiosoitteeseen. Viranomaisen mahdollinen vastaanottokuittaus saapuu viranomaisen käytäntöjen mukaisesti samaan sähköpostiosoitteeseen. Sovellus varoittaa ennen saman vuoden ilmoituksen uutta lähetystä, mutta korjatun ilmoituksen voi lähettää uudelleen vahvistuksen jälkeen.
+
+Raportissa painot pyöristetään täysiin kiloihin ohjeen mukaisesti, mutta sovelluksen kaupalliset tiedot säilyvät alkuperäisinä.
 
 ## 4. Ostajan käyttöohje
 
@@ -290,13 +300,13 @@ Ostajien vastaukset käsitellään **Tarjoukset**-näkymässä samalla periaatte
 
 ## 6. Raportit
 
-Valitse **Raportit**, määritä haluttu aikaväli ja tarkista muodostettu yhteenveto. Sovellus näyttää raporttinäkymässä vain aktiiviseen käyttäjärooliisi kuuluvat raportit.
+**Virallinen sisävesikalastuksen saalisilmoitus** on Raportit-näkymän ensimmäinen osio. Se käyttää aina edellistä päättynyttä kalenterivuotta eikä vaadi alku- tai loppupäivän valintaa. Muut raportit voidaan muodostaa valitulta aikaväliltä.
 
-Raportin voi toiminnosta riippuen viedä Excel-tiedostoksi, jakaa tai lähettää sähköpostiin.
+**Rannikkokalastuksen saalisilmoitus** näkyy näkymässä tulevana toimintona. Se ei ole vielä käytettävissä, koska se odottaa viranomaisen rajapintaa. Sitä ei voi vielä ladata tai lähettää sovelluksesta.
 
 ## 7. Etiketit, erätunnus ja QR-koodi
 
-Tallennetulle erälle voidaan muodostaa etiketti ja QR-koodi. Erätunnus ei näy etiketissä tai muissa asiakirjoissa tekstinä, vaan se sisältyy QR-koodiin. QR-koodilla voidaan avata erän julkiset jäljitettävyystiedot ilman kirjautumista.
+Kalaetiketit, viralliset jäljitettävyystunnukset ja QR-koodit kuuluvat Kalastajan Premiumiin. Kuluttajamyynnin asiakaskortin tulostus on poikkeus: se kuuluu myös ilmaisversioon. Tallennetulle Premium-erälle voidaan muodostaa etiketti ja QR-koodi. Erätunnus ei näy etiketissä tai muissa asiakirjoissa tekstinä, vaan se sisältyy QR-koodiin. QR-koodilla voidaan avata erän julkiset jäljitettävyystiedot ilman kirjautumista.
 
 Ennen etiketin tulostamista:
 
@@ -356,7 +366,7 @@ Ilmoituksen avaaminen voi viedä suoraan siihen liittyvään tarjoukseen tai huu
 
 ### Myyntitoiminnot eivät ole käytettävissä
 
-Tarkista, että profiilin tiedot ovat valmiit ja että kalastajalisenssi tai roolin hyväksyntä on voimassa. Ota tarvittaessa yhteyttä ylläpitäjään.
+Tarkista, että profiilin tiedot ovat valmiit ja että aktiivinen käyttäjärooli on hyväksytty. Jos olet ilmaisversiossa, yritysmyynti, huutokaupat, jäljitettävyystoiminnot, kalaetiketit ja virallinen saalisilmoitus edellyttävät Kalastajan Premiumia. Ota tarvittaessa yhteyttä ylläpitäjään.
 
 ### Ilmoituksia ei tule
 

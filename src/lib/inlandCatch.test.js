@@ -61,6 +61,13 @@ describe("vuoden 2025 sisävesipyydykset", () => {
       gearLength: "30",
     });
     expect(formatInlandGearPresetLabel(preset)).toBe("Verkko (55 mm, 5 m, 30 m)");
+    expect(formatInlandGearPresetLabel(preset, () => "Nät")).toBe("Nät (55 mm, 5 m, 30 m)");
+    expect(preset.gearName).toBe("Verkko");
+  });
+
+  it("preserves a fisher's own gear name when localizing the gear type", () => {
+    const preset = createInlandGearPreset({ gear: "Muu pyydys", otherGearName: "Oma erikoispyydys", netMeshSize: "30", netHeight: "2", gearLength: "20" });
+    expect(formatInlandGearPresetLabel(preset, () => "Annat redskap")).toBe("Annat redskap: Oma erikoispyydys (30 mm, 2 m, 20 m)");
   });
 
   it("hyväksyy suomalaisen desimaalipilkun pyydyksen teknisissä tiedoissa", () => {

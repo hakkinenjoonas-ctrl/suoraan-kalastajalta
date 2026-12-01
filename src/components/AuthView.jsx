@@ -1,5 +1,6 @@
 import React from "react";
 import { styles } from "../lib/ui.js";
+import { useI18n } from "../lib/i18n.jsx";
 
 const LEGAL_TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
 
@@ -45,11 +46,12 @@ function getHeaderBrandStyles(viewportWidth) {
 }
 
 export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm, onSignIn, onSignUp, onForgotPassword, onResetRecoveredPassword, authError, authInfo, authSubmitting, viewportWidth }) {
+  const { t } = useI18n();
   const headerBrandStyles = getHeaderBrandStyles(viewportWidth);
   const isMobile = viewportWidth < 560;
   const isIosMobileApp = isMobile && isNativeIosApp();
   const requestedRole = authForm.requestedRole || "member";
-  const signupNameLabel = requestedRole === "buyer" ? "Yrityksen nimi" : "Nimi";
+  const signupNameLabel = requestedRole === "buyer" ? t("auth.companyName") : t("auth.name");
   const signupNamePlaceholder = requestedRole === "buyer"
     ? "Esim. Kala Yritys Oy"
     : requestedRole === "consumer"
@@ -85,10 +87,10 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
           </div>
           <p style={{ ...styles.subtitle, ...(isMobile ? { marginTop: 4, fontSize: 15 } : {}) }}>
             {authMode === "signup"
-              ? "Luo tunnus kalastajalle, yritysostajalle tai kuluttajalle."
+              ? t("auth.signupIntro")
               : authMode === "recovery"
-              ? "Aseta uusi salasana turvallisesti."
-              : "Kirjaudu sisään jatkaaksesi sovellukseen."}
+              ? t("auth.recoveryIntro")
+              : t("auth.signInIntro")}
           </p>
         </div>
         <form
@@ -106,35 +108,35 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
         >
           {authMode !== "recovery" ? (
             <div style={{ ...styles.tabs6, gridTemplateColumns: "1fr 1fr", marginBottom: 0, ...(isMobile ? { padding: 5, gap: 4, borderRadius: 16 } : {}) }}>
-              <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signin" ? styles.activeTab : {}) }} onClick={() => setAuthMode("signin")}>Kirjaudu</button>
-              <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signup" ? styles.activeTab : {}) }} onClick={() => setAuthMode("signup")}>Rekisteröidy</button>
+              <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signin" ? styles.activeTab : {}) }} onClick={() => setAuthMode("signin")}>{t("auth.signIn")}</button>
+              <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signup" ? styles.activeTab : {}) }} onClick={() => setAuthMode("signup")}>{t("auth.signUp")}</button>
             </div>
           ) : (
             <div style={{ ...styles.card, padding: "12px 16px", background: "#eff6ff", border: "1px solid #93c5fd" }}>
-              <strong>Aseta uusi salasana</strong>
-              <div style={styles.muted}>Avaa sähköpostista tullut palautuslinkki ja aseta tähän uusi salasana.</div>
+              <strong>{t("auth.setNewPassword")}</strong>
+              <div style={styles.muted}>{t("auth.recoveryHelp")}</div>
             </div>
           )}
 
           {authMode === "signup" ? (
             <div style={styles.field}>
-              <label>Rooli</label>
+              <label>{t("auth.role")}</label>
               <select style={styles.input} value={authForm.requestedRole} onChange={(e) => setAuthForm((prev) => ({ ...prev, requestedRole: e.target.value }))}>
-                <option value="member">Kalastaja</option>
-                <option value="buyer">Yritysostaja</option>
-                <option value="consumer">Kuluttaja</option>
+                <option value="member">{t("auth.fisher")}</option>
+                <option value="buyer">{t("auth.businessBuyer")}</option>
+                <option value="consumer">{t("auth.consumer")}</option>
               </select>
             </div>
           ) : null}
 
           <div style={styles.field}>
-            <label>Sähköposti</label>
-            <input style={authInputStyle} type="email" value={authForm.email} onChange={(e) => setAuthForm((prev) => ({ ...prev, email: e.target.value }))} placeholder={authMode === "signup" ? signupEmailPlaceholder : "esim. nimi@yritys.fi"} disabled={authMode === "recovery"} />
+            <label>{t("auth.email")}</label>
+            <input style={authInputStyle} type="email" value={authForm.email} onChange={(e) => setAuthForm((prev) => ({ ...prev, email: e.target.value }))} placeholder={authMode === "signup" ? signupEmailPlaceholder : t("auth.emailExample")} disabled={authMode === "recovery"} />
           </div>
 
           <div style={styles.field}>
-            <label>{authMode === "recovery" ? "Uusi salasana" : "Salasana"}</label>
-            <input style={authInputStyle} type="password" value={authForm.password} onChange={(e) => setAuthForm((prev) => ({ ...prev, password: e.target.value }))} placeholder={authMode === "recovery" ? "vähintään 8 merkkiä" : "salasana"} />
+            <label>{authMode === "recovery" ? t("auth.newPassword") : t("auth.password")}</label>
+            <input style={authInputStyle} type="password" value={authForm.password} onChange={(e) => setAuthForm((prev) => ({ ...prev, password: e.target.value }))} placeholder={authMode === "recovery" ? t("auth.passwordMinimum") : t("auth.password").toLowerCase()} />
           </div>
 
           {authMode === "signup" ? (
@@ -151,8 +153,8 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
                   style={{ width: 20, height: 20, marginTop: 1, flexShrink: 0 }}
                 />
                 <span>
-                  Hyväksyn palvelun{" "}
-                  <a href={LEGAL_TERMS_URL} target="_blank" rel="noreferrer">käyttöehdot</a> ja olen tutustunut samalla sivulla olevaan tietosuojaselosteeseen.
+                  {t("auth.acceptTermsPrefix")}{" "}
+                  <a href={LEGAL_TERMS_URL} target="_blank" rel="noreferrer">{t("auth.terms")}</a>{" "}{t("auth.acceptTermsSuffix")}
                 </span>
               </label>
             </>
@@ -160,8 +162,8 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
 
           {authMode === "recovery" ? (
             <div style={styles.field}>
-              <label>Uusi salasana uudelleen</label>
-              <input style={styles.input} type="password" value={authForm.confirmPassword} onChange={(e) => setAuthForm((prev) => ({ ...prev, confirmPassword: e.target.value }))} placeholder="kirjoita uusi salasana uudelleen" />
+              <label>{t("auth.repeatNewPassword")}</label>
+              <input style={styles.input} type="password" value={authForm.confirmPassword} onChange={(e) => setAuthForm((prev) => ({ ...prev, confirmPassword: e.target.value }))} placeholder={t("auth.repeatNewPasswordPlaceholder")} />
             </div>
           ) : null}
 
@@ -171,17 +173,17 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
           {authMode === "signin" ? (
             <>
               <button type="submit" style={{ ...authButtonStyle, ...styles.primaryButton }} disabled={authSubmitting}>
-                {authSubmitting ? "Kirjaudutaan..." : "Kirjaudu sisään"}
+                {authSubmitting ? t("auth.signingIn") : t("auth.signInButton")}
               </button>
-              <button type="button" style={authButtonStyle} onClick={onForgotPassword} disabled={authSubmitting}>Unohditko salasanan?</button>
+              <button type="button" style={authButtonStyle} onClick={onForgotPassword} disabled={authSubmitting}>{t("auth.forgotPassword")}</button>
             </>
           ) : authMode === "recovery" ? (
             <button type="submit" style={{ ...styles.button, ...styles.primaryButton }} disabled={authSubmitting}>
-              {authSubmitting ? "Tallennetaan..." : "Tallenna uusi salasana"}
+              {authSubmitting ? t("auth.saving") : t("auth.saveNewPassword")}
             </button>
           ) : (
             <button type="submit" style={{ ...styles.button, ...styles.primaryButton }} disabled={authSubmitting}>
-              {authSubmitting ? "Luodaan..." : "Luo tunnus"}
+              {authSubmitting ? t("auth.creating") : t("auth.createAccount")}
             </button>
           )}
 

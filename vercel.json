@@ -11,6 +11,26 @@
     {
       "source": "/kuluttaja/(.*)",
       "destination": "/index.html"
+    },
+    {
+      "source": "/esittely",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/esittely/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tietosuojaseloste-ja-käyttöehdot",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tilin-poisto",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }

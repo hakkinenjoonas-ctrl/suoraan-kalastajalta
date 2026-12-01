@@ -1,4 +1,5 @@
 import React from "react";
+import { catchLabelHeading } from "../lib/catchLabelBilingual.js";
 
 export const THERMAL_LABEL_4X3_SIZE_MM = {
   width: 101.6,
@@ -247,10 +248,10 @@ function renderOvalMark(establishmentNumber) {
   );
 }
 
-function InfoLine({ label, value, emphasis = false }) {
+function InfoLine({ label, value, emphasis = false, compact = false }) {
   if (!value) return null;
   return (
-    <div style={emphasis ? styles.catchDate : styles.line}>
+    <div style={{ ...(emphasis ? styles.catchDate : styles.line), ...(compact ? { fontSize: emphasis ? "7pt" : "6.5pt", lineHeight: 1 } : {}) }}>
       {label ? <strong>{label}: </strong> : null}
       <span>{value}</span>
     </div>
@@ -270,27 +271,27 @@ export default function ThermalLabel4x3({ label }) {
     <div style={label.eviraFacilityId ? { ...styles.root, ...styles.rootWithFacility } : styles.root} data-label-root="true">
       <div style={styles.left}>
         <div>
-          <div style={styles.species}>{label.species || "-"}</div>
+          <div style={label.bilingual ? { ...styles.species, fontSize: "14pt" } : styles.species}>{label.species || "-"}</div>
           {label.scientificName ? <div style={styles.scientific}>{label.scientificName}</div> : null}
         </div>
 
         <div style={styles.infoBlock}>
-          <InfoLine label="Pyyntialue" value={label.catchArea} />
-          <InfoLine value={label.harvestSourceText || label.productionMethodText} />
-          <InfoLine label="Pyyntimenetelmä" value={label.gearType} />
-          <InfoLine label="Ravun koko" value={label.crayfishSize} />
-          <InfoLine value={label.productStateText} />
-          <InfoLine label="Pyyntipäivä" value={label.catchDate} emphasis />
-          <InfoLine label="Pakastettu" value={label.freezeDate} emphasis />
-          <InfoLine label="Parasta ennen" value={label.bestBeforeDate} emphasis />
-          <InfoLine label="Viimeinen käyttöpäivä" value={label.useByDate} emphasis />
-          <InfoLine label="Kaupallisen kalastajan tunnus" value={label.commercialFishingId} />
-          <InfoLine label="Säilytys" value={label.storageText} />
-          <InfoLine value={label.refreezeWarningText} />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Pyyntialue", label.bilingual)} value={label.catchArea} />
+          <InfoLine compact={label.bilingual} value={label.harvestSourceText || label.productionMethodText} />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Pyyntimenetelmä", label.bilingual)} value={label.gearType} />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Ravun koko", label.bilingual)} value={label.crayfishSize} />
+          <InfoLine compact={label.bilingual} value={label.productStateText} />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Pyyntipäivä", label.bilingual)} value={label.catchDate} emphasis />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Pakastettu", label.bilingual)} value={label.freezeDate} emphasis />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Parasta ennen", label.bilingual)} value={label.bestBeforeDate} emphasis />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Viimeinen käyttöpäivä", label.bilingual)} value={label.useByDate} emphasis />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Kaupallisen kalastajan tunnus", label.bilingual)} value={label.commercialFishingId} />
+          <InfoLine compact={label.bilingual} label={catchLabelHeading("Säilytys", label.bilingual)} value={label.storageText} />
+          <InfoLine compact={label.bilingual} value={label.refreezeWarningText} />
         </div>
 
         <div style={styles.supplierBlock}>
-          <div style={styles.supplierLine}>Toimittaja: {label.supplier || "-"}</div>
+          <div style={styles.supplierLine}>{catchLabelHeading("Toimittaja", label.bilingual)}: {label.supplier || "-"}</div>
           {label.supplierAddress ? <div style={styles.supplierLine}>{label.supplierAddress}</div> : null}
           {label.supplierContact ? <div style={styles.supplierLine}>{label.supplierContact}</div> : null}
         </div>
@@ -310,16 +311,16 @@ export default function ThermalLabel4x3({ label }) {
 
         <div style={styles.qrBottomBlock}>
           <div style={styles.crayfishQuantity}>
-            {hasPrintedQuantity || label.isCrayfish ? <span style={styles.crayfishQuantityLabel}>{label.isCrayfish ? "Määrä:" : "Paino:"}</span> : null}
+            {hasPrintedQuantity || label.isCrayfish ? <span style={styles.crayfishQuantityLabel}>{`${catchLabelHeading(label.isCrayfish ? "Määrä" : "Paino", label.bilingual)}:`}</span> : null}
             {hasPrintedQuantity ? (
               <span style={styles.quantityValue}>
                 <strong style={{ fontSize: quantityFontSize }}>{printedQuantity}</strong>
-                <span style={styles.crayfishQuantityUnit}>{label.isCrayfish ? "kpl" : "kg"}</span>
+                <span style={styles.crayfishQuantityUnit}>{label.isCrayfish ? (label.bilingual === "sv" ? "st" : label.bilingual === "en" ? "pcs" : label.bilingual ? "kpl / st" : "kpl") : "kg"}</span>
               </span>
             ) : (
               <>
                 <span style={styles.quantityWriteLine} />
-                <span style={label.isCrayfish ? styles.crayfishQuantityUnit : styles.handwrittenWeightUnit}>{label.isCrayfish ? "kpl" : "kg"}</span>
+                <span style={label.isCrayfish ? styles.crayfishQuantityUnit : styles.handwrittenWeightUnit}>{label.isCrayfish ? (label.bilingual === "sv" ? "st" : label.bilingual === "en" ? "pcs" : label.bilingual ? "kpl / st" : "kpl") : "kg"}</span>
               </>
             )}
           </div>

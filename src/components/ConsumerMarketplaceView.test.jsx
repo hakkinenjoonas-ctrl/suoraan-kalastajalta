@@ -1,15 +1,33 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import ConsumerMarketplaceView, { pickupPlace, reservationUnitLabel, variantOptionLabel } from "./ConsumerMarketplaceView.jsx";
+import { I18nProvider } from "../lib/i18n.jsx";
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("ConsumerMarketplaceView", () => {
+  it("shows a Swedish species name while retaining the Finnish filter value", () => {
+    vi.stubGlobal("navigator", { language: "sv-FI" });
+    const html = renderToStaticMarkup(
+      <I18nProvider>
+        <ConsumerMarketplaceView
+          listings={[{ id: "1", species: "Ahven", productName: "Ahven", municipality: "Lappeenranta", variants: [] }]}
+          orders={[]}
+          loading={false}
+          onRefresh={() => {}}
+        />
+      </I18nProvider>,
+    );
+    expect(html).toContain('value="Ahven">Abborre</option>');
+  });
   it("does not show kilograms for piece-priced crayfish", () => {
     const label = variantOptionLabel({ unitType: "piece", label: "11+ cm", unitPrice: 3.5, packageSizeKg: 0 });
 
     expect(label).toBe("11+ cm · 3,50 €/kpl");
     expect(label).not.toContain("kg");
     expect(reservationUnitLabel({ unitType: "piece" })).toBe("kpl");
+    expect(variantOptionLabel({ unitType: "piece", label: "11+ cm", unitPrice: 3.5 }, "sv")).toBe("11+ cm · 3,50 €/st");
   });
 
   it("adds the municipality to a street-only pickup location without duplicating it", () => {

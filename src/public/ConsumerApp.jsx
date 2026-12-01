@@ -7,6 +7,7 @@ import {
   normalizeConsumerListing,
 } from "../lib/consumerMarketplace.js";
 import { supabase } from "../lib/supabase.js";
+import { displayCatchText, useI18n } from "../lib/i18n.jsx";
 import { fetchPublicConsumerListings, fetchPublicConsumerSoldListings, invokeConsumerOrderAction, invokeDeleteOwnAccount } from "../services/edgeFunctions.js";
 
 const TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
@@ -14,17 +15,18 @@ const GOOGLE_PLAY_URL = String(import.meta.env?.VITE_GOOGLE_PLAY_URL || "https:/
 const CONFIGURED_APP_STORE_URL = String(import.meta.env?.VITE_APP_STORE_URL || "").trim();
 const APP_STORE_SEARCH_URL = "https://apps.apple.com/fi/search?term=Suoraan%20Kalastajalta";
 const money = (value) => `${Number(value || 0).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
-const pickupWindow = (start, end) => {
-  if (!start) return "Noutoaika sovitaan kalastajan kanssa";
+const pickupWindow = (start, end, locale = "fi") => {
+  if (!start) return displayCatchText("Noutoaika sovitaan kalastajan kanssa", locale);
   const startDate = new Date(start);
   const endDate = end ? new Date(end) : null;
-  const date = startDate.toLocaleDateString("fi-FI", { weekday: "long", day: "numeric", month: "numeric", year: "numeric" });
+  const date = startDate.toLocaleDateString(locale === "sv" ? "sv-FI" : "fi-FI", { weekday: "long", day: "numeric", month: "numeric", year: "numeric" });
   const startTime = startDate.toLocaleTimeString("fi-FI", { hour: "2-digit", minute: "2-digit" });
   const endTime = endDate?.toLocaleTimeString("fi-FI", { hour: "2-digit", minute: "2-digit" });
-  return `${date} klo ${startTime}${endTime ? `–${endTime}` : ""}`;
+  return `${date} ${locale === "sv" ? "kl." : "klo"} ${startTime}${endTime ? `–${endTime}` : ""}`;
 };
 
 export default function ConsumerApp({ initialListingId = "" }) {
+  const { locale } = useI18n();
   const requestedListingId = initialListingId || getRequestedConsumerListingId();
   const [session, setSession] = useState(null);
   const [accountRole, setAccountRole] = useState("");
@@ -202,7 +204,7 @@ export default function ConsumerApp({ initialListingId = "" }) {
         const { data, error: signUpError } = await supabase.auth.signUp({
           email,
           password: authForm.password,
-          options: { data: { display_name: authForm.name.trim(), requested_role: "consumer", legal_terms_version: "2026-09-09", legal_terms_accepted_at: new Date().toISOString() } },
+          options: { data: { display_name: authForm.name.trim(), requested_role: "consumer", legal_terms_version: "2026-11-21", legal_terms_accepted_at: new Date().toISOString() } },
         });
         if (signUpError) throw signUpError;
         if (data.session) {
@@ -273,7 +275,7 @@ export default function ConsumerApp({ initialListingId = "" }) {
     return true;
   };
 
-  const reserve = async ({ listing, lines, customerName, email, phone, note }) => {
+  const reserve = async ({ listing, lines, customerName, email, phone, note, consumerTermsVersion, consumerTermsAcceptedAt }) => {
     const normalizedCustomerName = String(customerName || "").trim();
     const normalizedEmail = String(email || "").trim().toLowerCase();
     if (normalizedCustomerName.length < 2) {
@@ -302,6 +304,8 @@ export default function ConsumerApp({ initialListingId = "" }) {
       email: normalizedEmail,
       phone,
       note,
+      consumerTermsVersion,
+      consumerTermsAcceptedAt,
     });
     setBusy(false);
     if (result.error) {
@@ -438,39 +442,39 @@ export default function ConsumerApp({ initialListingId = "" }) {
         onUnsubscribe={unsubscribe}
       />
       {authOpen ? (
-        <div className="consumer-overlay" role="dialog" aria-modal="true" aria-label="Kuluttajan kirjautuminen">
+        <div className="consumer-overlay" role="dialog" aria-modal="true" aria-label={displayCatchText("Kuluttajan kirjautuminen", locale)}>
           <form className="consumer-dialog consumer-form" onSubmit={submitAuth}>
-            <div className="consumer-dialog-head"><div><div className="consumer-kicker">{authPurpose === "post_reservation" ? "Vapaaehtoinen – varaus on jo tehty" : "Kuluttajatili"}</div><h2>{authMode === "signin" ? "Kirjaudu" : "Luo kuluttajatunnus"}</h2></div><button type="button" className="consumer-close" onClick={() => setAuthOpen(false)}>×</button></div>
-            {authPurpose === "post_reservation" ? <div className="consumer-notice consumer-success">Varauksesi on jo tallennettu. Tilin avulla voit tilata ilmoituksia uusista kalaeristä ja käyttää sovellusta tulevilla ostokerroilla.</div> : null}
-            <div className="consumer-field"><label>Sähköposti</label><input className="consumer-input" type="email" required value={authForm.email} onChange={(event) => setAuthForm((current) => ({ ...current, email: event.target.value }))} /></div>
-            {authMode === "signup" ? <div className="consumer-field"><label>Nimi</label><input className="consumer-input" required value={authForm.name} onChange={(event) => setAuthForm((current) => ({ ...current, name: event.target.value }))} /></div> : null}
-            <div className="consumer-field"><label>Salasana</label><input className="consumer-input" type="password" minLength="8" required value={authForm.password} onChange={(event) => setAuthForm((current) => ({ ...current, password: event.target.value }))} /></div>
-            {authMode === "signup" ? <label className="consumer-small"><input type="checkbox" checked={authForm.acceptedTerms} onChange={(event) => setAuthForm((current) => ({ ...current, acceptedTerms: event.target.checked }))} /> Hyväksyn <a href={TERMS_URL} target="_blank" rel="noreferrer">käyttöehdot</a> ja olen tutustunut samalla sivulla olevaan tietosuojaselosteeseen.</label> : null}
-            {authError ? <div className="consumer-notice">{authError}</div> : null}
-            <button className="consumer-button consumer-primary" disabled={busy}>{busy ? "Odota…" : authMode === "signin" ? "Kirjaudu" : "Luo tunnus"}</button>
-            <button type="button" className="consumer-button" onClick={() => { setAuthError(""); setAuthMode((current) => current === "signin" ? "signup" : "signin"); }}>{authMode === "signin" ? "Ei tunnusta? Rekisteröidy" : "Onko sinulla jo tunnus? Kirjaudu"}</button>
+            <div className="consumer-dialog-head"><div><div className="consumer-kicker">{displayCatchText(authPurpose === "post_reservation" ? "Vapaaehtoinen – varaus on jo tehty" : "Kuluttajatili", locale)}</div><h2>{displayCatchText(authMode === "signin" ? "Kirjaudu" : "Luo kuluttajatunnus", locale)}</h2></div><button type="button" className="consumer-close" onClick={() => setAuthOpen(false)}>×</button></div>
+            {authPurpose === "post_reservation" ? <div className="consumer-notice consumer-success">{displayCatchText("Varauksesi on jo tallennettu. Tilin avulla voit tilata ilmoituksia uusista kalaeristä ja käyttää sovellusta tulevilla ostokerroilla.", locale)}</div> : null}
+            <div className="consumer-field"><label>{displayCatchText("Sähköposti", locale)}</label><input className="consumer-input" type="email" required value={authForm.email} onChange={(event) => setAuthForm((current) => ({ ...current, email: event.target.value }))} /></div>
+            {authMode === "signup" ? <div className="consumer-field"><label>{displayCatchText("Nimi", locale)}</label><input className="consumer-input" required value={authForm.name} onChange={(event) => setAuthForm((current) => ({ ...current, name: event.target.value }))} /></div> : null}
+            <div className="consumer-field"><label>{displayCatchText("Salasana", locale)}</label><input className="consumer-input" type="password" minLength="8" required value={authForm.password} onChange={(event) => setAuthForm((current) => ({ ...current, password: event.target.value }))} /></div>
+            {authMode === "signup" ? <label className="consumer-small"><input type="checkbox" checked={authForm.acceptedTerms} onChange={(event) => setAuthForm((current) => ({ ...current, acceptedTerms: event.target.checked }))} /> {displayCatchText("Hyväksyn", locale)} <a href={TERMS_URL} target="_blank" rel="noreferrer">{displayCatchText("käyttöehdot", locale)}</a> {displayCatchText("ja olen tutustunut samalla sivulla olevaan tietosuojaselosteeseen.", locale)}</label> : null}
+            {authError ? <div className="consumer-notice">{displayCatchText(authError, locale)}</div> : null}
+            <button className="consumer-button consumer-primary" disabled={busy}>{displayCatchText(busy ? "Odota…" : authMode === "signin" ? "Kirjaudu" : "Luo tunnus", locale)}</button>
+            <button type="button" className="consumer-button" onClick={() => { setAuthError(""); setAuthMode((current) => current === "signin" ? "signup" : "signin"); }}>{displayCatchText(authMode === "signin" ? "Ei tunnusta? Rekisteröidy" : "Onko sinulla jo tunnus? Kirjaudu", locale)}</button>
           </form>
         </div>
       ) : null}
       {reservationConfirmation ? (
-        <div className="consumer-overlay" role="dialog" aria-modal="true" aria-label="Varausvahvistus" onMouseDown={(event) => { if (event.target === event.currentTarget) setReservationConfirmation(null); }}>
+        <div className="consumer-overlay" role="dialog" aria-modal="true" aria-label={displayCatchText("Varausvahvistus", locale)} onMouseDown={(event) => { if (event.target === event.currentTarget) setReservationConfirmation(null); }}>
           <div className="consumer-dialog consumer-form">
             <div className="consumer-dialog-head">
-              <div><div className="consumer-kicker">Varausvahvistus</div><h2>Varaus meni perille</h2></div>
-              <button type="button" className="consumer-close" onClick={() => setReservationConfirmation(null)} aria-label="Sulje">×</button>
+              <div><div className="consumer-kicker">{displayCatchText("Varausvahvistus", locale)}</div><h2>{displayCatchText("Varaus meni perille", locale)}</h2></div>
+              <button type="button" className="consumer-close" onClick={() => setReservationConfirmation(null)} aria-label={displayCatchText("Sulje", locale)}>×</button>
             </div>
-            <p className="consumer-description"><strong>{reservationConfirmation.customerName}</strong>, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p>
+            <p className="consumer-description"><strong>{reservationConfirmation.customerName}</strong>, {displayCatchText("varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.", locale)}</p>
             <div className="consumer-summary">
-              <span><strong>Tuote:</strong> {reservationConfirmation.productName}</span>
-              <span><strong>Määrät:</strong></span>
+              <span><strong>{displayCatchText("Tuote:", locale)}</strong> {reservationConfirmation.productName}</span>
+              <span><strong>{displayCatchText("Määrät:", locale)}</strong></span>
               {reservationConfirmation.lines.map((line, index) => <span key={`${line.variantLabel}-${index}`}>{line.unitCount} × {line.variantLabel} · {money(line.totalIncludingVat)}</span>)}
-              <span><strong>Yhteensä:</strong> {money(reservationConfirmation.totalIncludingVat)}</span>
-              <span><strong>Nouto:</strong> {reservationConfirmation.pickupLocation}</span>
-              <span><strong>Noudettavissa:</strong> {pickupWindow(reservationConfirmation.pickupStart, reservationConfirmation.pickupEnd)}</span>
-              <span><strong>Maksutavat:</strong> {formatConsumerPaymentMethods(reservationConfirmation.paymentMethods)}</span>
-              {reservationConfirmation.id ? <span><strong>Varaustunnus:</strong> {reservationConfirmation.id.slice(0, 8).toUpperCase()}</span> : null}
+              <span><strong>{displayCatchText("Yhteensä:", locale)}</strong> {money(reservationConfirmation.totalIncludingVat)}</span>
+              <span><strong>{displayCatchText("Nouto:", locale)}</strong> {reservationConfirmation.pickupLocation}</span>
+              <span><strong>{displayCatchText("Noudettavissa:", locale)}</strong> {pickupWindow(reservationConfirmation.pickupStart, reservationConfirmation.pickupEnd, locale)}</span>
+              <span><strong>{displayCatchText("Maksutavat:", locale)}</strong> {formatConsumerPaymentMethods(reservationConfirmation.paymentMethods).split(", ").map((method) => displayCatchText(method, locale)).join(", ")}</span>
+              {reservationConfirmation.id ? <span><strong>{displayCatchText("Varaustunnus:", locale)}</strong> {reservationConfirmation.id.slice(0, 8).toUpperCase()}</span> : null}
             </div>
-            <div className="consumer-notice consumer-success">{reservationConfirmation.confirmationEmailSent ? `Vahvistus lähetettiin sähköpostiin ${reservationConfirmation.email}.` : reservationConfirmation.hasConsumerAccount ? "Varaus näkyy nyt Omat varaukset -kohdassa." : "Tallenna varaustunnus. Kalastaja on saanut varauksesi tiedot."}</div>
+            <div className="consumer-notice consumer-success">{reservationConfirmation.confirmationEmailSent ? (locale === "sv" ? `Bekräftelsen skickades till ${reservationConfirmation.email}.` : `Vahvistus lähetettiin sähköpostiin ${reservationConfirmation.email}.`) : displayCatchText(reservationConfirmation.hasConsumerAccount ? "Varaus näkyy nyt Omat varaukset -kohdassa." : "Tallenna varaustunnus. Kalastaja on saanut varauksesi tiedot.", locale)}</div>
             {!reservationConfirmation.hasConsumerAccount ? (
               <button
                 type="button"
@@ -486,18 +490,18 @@ export default function ConsumerApp({ initialListingId = "" }) {
                   });
                 }}
               >
-                Luo kuluttajatili (vapaaehtoinen)
+                {displayCatchText("Luo kuluttajatili (vapaaehtoinen)", locale)}
               </button>
             ) : null}
             {!Capacitor.isNativePlatform() ? (
               <>
-                <p className="consumer-description">Voit käyttää samaa tiliä sovelluksessa ja saada puhelimeen ilmoituksia uusista kalaeristä.</p>
-                <button type="button" className="consumer-button consumer-primary" onClick={() => window.open(GOOGLE_PLAY_URL, "_blank", "noopener,noreferrer")}>Lataa Google Playsta</button>
-                <a className="consumer-button" href={CONFIGURED_APP_STORE_URL || APP_STORE_SEARCH_URL} target="_blank" rel="noreferrer" style={{ textAlign: "center", textDecoration: "none" }}>{CONFIGURED_APP_STORE_URL ? "Lataa App Storesta" : "Etsi App Storesta"}</a>
-                {!CONFIGURED_APP_STORE_URL ? <div className="consumer-small">Suora App Store -latauslinkki korvaa hakulinkin automaattisesti, kun App Storen sovellustunnus lisätään julkaisuasetuksiin.</div> : null}
+                <p className="consumer-description">{displayCatchText("Voit käyttää samaa tiliä sovelluksessa ja saada puhelimeen ilmoituksia uusista kalaeristä.", locale)}</p>
+                <button type="button" className="consumer-button consumer-primary" onClick={() => window.open(GOOGLE_PLAY_URL, "_blank", "noopener,noreferrer")}>{displayCatchText("Lataa Google Playsta", locale)}</button>
+                <a className="consumer-button" href={CONFIGURED_APP_STORE_URL || APP_STORE_SEARCH_URL} target="_blank" rel="noreferrer" style={{ textAlign: "center", textDecoration: "none" }}>{displayCatchText(CONFIGURED_APP_STORE_URL ? "Lataa App Storesta" : "Etsi App Storesta", locale)}</a>
+                {!CONFIGURED_APP_STORE_URL ? <div className="consumer-small">{displayCatchText("Suora App Store -latauslinkki korvaa hakulinkin automaattisesti, kun App Storen sovellustunnus lisätään julkaisuasetuksiin.", locale)}</div> : null}
               </>
             ) : null}
-            <button type="button" className="consumer-button" onClick={() => setReservationConfirmation(null)}>{reservationConfirmation.hasConsumerAccount ? "Näytä omat varaukset" : "Sulje"}</button>
+            <button type="button" className="consumer-button" onClick={() => setReservationConfirmation(null)}>{displayCatchText(reservationConfirmation.hasConsumerAccount ? "Näytä omat varaukset" : "Sulje", locale)}</button>
           </div>
         </div>
       ) : null}

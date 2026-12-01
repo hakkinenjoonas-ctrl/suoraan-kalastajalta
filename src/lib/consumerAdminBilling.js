@@ -1,9 +1,13 @@
 export function groupConsumerCommissionReservations(rows = []) {
   const groups = new Map();
   rows.forEach((row) => {
-    const key = row.reservation_group_id || row.id;
-    if (!key) return;
-    if (!groups.has(key)) groups.set(key, { id: key, rows: [] });
+    // Keep previously invoiced cancellations visible for manual credit review.
+    if (row.order_status === "cancelled" && (!row.commission_status || row.commission_status === "unbilled")) return;
+    const id = row.reservation_group_id || row.id;
+    if (!id) return;
+    // A partial cancellation must not hide a credit notice among active rows.
+    const key = `${id}:${row.order_status === "cancelled" ? "cancelled" : "active"}:${row.commission_status || "unbilled"}`;
+    if (!groups.has(key)) groups.set(key, { id, key, rows: [] });
     groups.get(key).rows.push(row);
   });
   return Array.from(groups.values()).map((group) => {
@@ -11,6 +15,7 @@ export function groupConsumerCommissionReservations(rows = []) {
     return {
       ...first,
       id: group.id,
+      displayKey: group.key,
       rows: group.rows,
       lines: group.rows.map((row) => `${Number(row.unit_count || 0)} × ${row.variant_label || "tuote"}`),
       totalIncludingVat: Number(group.rows.reduce((sum, row) => sum + Number(row.total_including_vat || 0), 0).toFixed(2)),

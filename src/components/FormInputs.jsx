@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { finlandMunicipalities, fishSpecies } from "../lib/constants.js";
 import { finlandMunicipalitiesByRegion, finlandRegions } from "../lib/municipalityRegions.js";
 import { normalizeDestinationCities, styles } from "../lib/ui.js";
+import { displayCatchText, displaySpeciesName, useI18n } from "../lib/i18n.jsx";
 
 export function MunicipalitySelect({ value, onChange, placeholder = "Valitse paikkakunta" }) {
+  const { locale } = useI18n();
   const [query, setQuery] = useState(value || "");
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -93,8 +95,8 @@ export function MunicipalitySelect({ value, onChange, placeholder = "Valitse pai
       <input
         type="search"
         value={query}
-        placeholder="Hae paikkakuntaa"
-        aria-label={placeholder}
+        placeholder={displayCatchText("Hae paikkakuntaa", locale)}
+        aria-label={displayCatchText(placeholder, locale)}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={isOpen}
@@ -170,7 +172,7 @@ export function MunicipalitySelect({ value, onChange, placeholder = "Valitse pai
             ))
           ) : (
             <div style={{ padding: "12px", color: "#64748b" }}>
-              Paikkakuntaa ei löytynyt
+              {displayCatchText("Paikkakuntaa ei löytynyt", locale)}
             </div>
           )}
         </div>
@@ -180,6 +182,7 @@ export function MunicipalitySelect({ value, onChange, placeholder = "Valitse pai
 }
 
 export function MultiCityInput({ value, onChange, suggestions = [], label = "Valitut kaupungit" }) {
+  const { locale } = useI18n();
   const [selectedCity, setSelectedCity] = useState("");
   const [selectedArea, setSelectedArea] = useState("");
   const selectedCities = normalizeDestinationCities(value);
@@ -208,23 +211,23 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
   return (
     <div style={{ ...styles.stack, gap: 10 }}>
       <div style={{ ...styles.noticeInfo, padding: "12px 14px" }}>
-        <strong>Minne voit toimittaa?</strong>
-        <div style={{ marginTop: 3 }}>Valitse ne kaupungit, joihin tämä kalaerä voidaan toimittaa. Ostajat näkevät vain oman toimituskaupunkinsa tarjoukset.</div>
+        <strong>{displayCatchText("Minne voit toimittaa?", locale)}</strong>
+        <div style={{ marginTop: 3 }}>{displayCatchText("Valitse ne kaupungit, joihin tämä kalaerä voidaan toimittaa. Ostajat näkevät vain oman toimituskaupunkinsa tarjoukset.", locale)}</div>
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <div style={{ minWidth: 220, flex: "1 1 260px" }}>
           <MunicipalitySelect value={selectedCity} onChange={(e) => setSelectedCity(e.target.value)} placeholder="Valitse kaupunki" />
         </div>
         <button type="button" style={styles.button} onClick={() => addCity(selectedCity)} disabled={!selectedCity}>
-          Lisää kaupunki
+          {displayCatchText("Lisää kaupunki", locale)}
         </button>
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <div style={{ minWidth: 220, flex: "1 1 260px" }}>
           <select style={styles.input} value={selectedArea} onChange={(e) => setSelectedArea(e.target.value)}>
-            <option value="">Valitse kaikki kaupungit tai maakunta</option>
-            <option value="__all__">Kaikki kaupungit</option>
-            <optgroup label="Maakunnat">
+            <option value="">{displayCatchText("Valitse kaikki kaupungit tai maakunta", locale)}</option>
+            <option value="__all__">{displayCatchText("Kaikki kaupungit", locale)}</option>
+            <optgroup label={displayCatchText("Maakunnat", locale)}>
               {finlandRegions.map((region) => (
                 <option key={region} value={region}>{region}</option>
               ))}
@@ -232,12 +235,12 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
           </select>
         </div>
         <button type="button" style={styles.button} onClick={() => addArea(selectedArea)} disabled={!selectedArea}>
-          Lisää alue
+          {displayCatchText("Lisää alue", locale)}
         </button>
       </div>
       {quickSuggestions.length > 0 ? (
         <div style={{ ...styles.stack, gap: 6 }}>
-          <div style={styles.small}>Nopeat ehdotukset</div>
+          <div style={styles.small}>{displayCatchText("Nopeat ehdotukset", locale)}</div>
           <div style={styles.checkboxRow}>
             {quickSuggestions.map((city) => (
               <button key={city} type="button" style={styles.button} onClick={() => addCity(city)}>
@@ -260,21 +263,21 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
       >
         <div style={{ ...styles.rowBetween, gap: 8 }}>
           <div>
-            <strong>{label} ({selectedCities.length})</strong>
+            <strong>{displayCatchText(label, locale)} ({selectedCities.length})</strong>
             <div style={{ ...styles.small, marginTop: 2 }}>
-              {selectedCities.length > 0
+              {displayCatchText(selectedCities.length > 0
                 ? "Kalaerä näkyy ostajille näissä toimituskaupungeissa."
-                : "Valitse vähintään yksi kaupunki, jos toimitat erän itse."}
+                : "Valitse vähintään yksi kaupunki, jos toimitat erän itse.", locale)}
             </div>
           </div>
           {selectedCities.length > 0 ? (
             <button type="button" style={{ ...styles.button, padding: "8px 11px", fontSize: 13 }} onClick={() => onChange([])}>
-              Tyhjennä valinnat
+              {displayCatchText("Tyhjennä valinnat", locale)}
             </button>
           ) : null}
         </div>
         {selectedCities.length === 0 ? (
-          <div style={{ ...styles.noticeInfo, background: "#fff", borderColor: "#bfdbfe" }}>Ei vielä valittuja toimituskaupunkeja.</div>
+          <div style={{ ...styles.noticeInfo, background: "#fff", borderColor: "#bfdbfe" }}>{displayCatchText("Ei vielä valittuja toimituskaupunkeja.", locale)}</div>
         ) : (
           <div style={styles.checkboxRow}>
             {selectedCities.map((city) => (
@@ -283,8 +286,8 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
                 type="button"
                 style={{ ...styles.checkboxCard, background: "#fff", borderColor: "#86efac", color: "#166534" }}
                 onClick={() => removeCity(city)}
-                aria-label={`Poista ${city} toimituskaupungeista`}
-                title="Poista toimituskaupunki"
+                aria-label={locale === "sv" ? `Ta bort ${city} från leveransorterna` : locale === "en" ? `Remove ${city} from delivery cities` : `Poista ${city} toimituskaupungeista`}
+                title={displayCatchText("Poista toimituskaupunki", locale)}
               >
                 ✓ {city} <span aria-hidden="true">×</span>
               </button>
@@ -297,27 +300,56 @@ export function MultiCityInput({ value, onChange, suggestions = [], label = "Val
 }
 
 export function LandingPlaceInput({ value, onChange, options, placeholder = "Esim. Kyläniemen kalasatama" }) {
+  const { locale } = useI18n();
   const savedPlaces = (options || []).filter(Boolean);
+  const normalizePlaceKey = (place) => String(place || "")
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("fi-FI");
+  const emitValue = (nextValue) => {
+    onChange?.({
+      target: { value: nextValue },
+      currentTarget: { value: nextValue },
+    });
+  };
+  const getSavedPlaceIfKnown = (rawValue) => {
+    const normalized = normalizePlaceKey(rawValue);
+    return savedPlaces.find((place) => normalizePlaceKey(place) === normalized);
+  };
   return (
     <div style={{ display: "flex", gap: 6, minWidth: 0 }}>
       <input
         style={{ ...styles.input, flex: 1, minWidth: 0 }}
-        aria-label="Purkamispaikka"
+        aria-label={displayCatchText("Purkamispaikka", locale)}
         value={value}
-        onChange={onChange}
+        onChange={(event) => {
+          const rawValue = event.target.value;
+          const canonicalValue = getSavedPlaceIfKnown(rawValue);
+          if (canonicalValue && canonicalValue !== rawValue) {
+            emitValue(canonicalValue);
+            return;
+          }
+          onChange?.(event);
+        }}
+        onBlur={(event) => {
+          const canonicalValue = getSavedPlaceIfKnown(event.target.value)
+            || String(event.target.value || "").normalize("NFKC").trim().replace(/\s+/g, " ");
+          if (canonicalValue !== event.target.value) emitValue(canonicalValue);
+        }}
         placeholder={placeholder}
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
       />
       <select
-        aria-label="Valitse tallennettu purkamispaikka"
-        title={savedPlaces.length ? "Aiemmin tallennetut purkamispaikat" : "Paikka tulee listaan saaliin tallennuksen jälkeen"}
+        aria-label={displayCatchText("Valitse tallennettu purkamispaikka", locale)}
+        title={displayCatchText(savedPlaces.length ? "Aiemmin tallennetut purkamispaikat" : "Paikka tulee listaan saaliin tallennuksen jälkeen", locale)}
         style={{ ...styles.input, flex: "0 0 44px", width: 44, minHeight: 44, padding: 0, textAlign: "center", fontSize: 18, appearance: "none", WebkitAppearance: "none", cursor: "pointer" }}
         value=""
         disabled={!savedPlaces.length}
         onChange={(event) => {
-          if (event.target.value) onChange(event);
+          if (event.target.value) emitValue(event.target.value);
         }}
       >
         <option value="" disabled>▾</option>
@@ -339,10 +371,11 @@ export function RememberedTextInput({ value, onChange, options, placeholder = ""
 }
 
 export function FishSpeciesInput({ value, onChange, placeholder = "Valitse tai kirjoita kalalaji", disabled = false }) {
+  const { locale } = useI18n();
   return (
     <select style={styles.input} value={value} onChange={onChange} disabled={disabled}>
-      <option value="">{placeholder}</option>
-      {fishSpecies.map((species) => <option key={species} value={species}>{species}</option>)}
+      <option value="">{displayCatchText(placeholder, locale)}</option>
+      {fishSpecies.map((species) => <option key={species} value={species}>{displaySpeciesName(species, locale)}</option>)}
     </select>
   );
 }

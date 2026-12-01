@@ -93,7 +93,7 @@ export function createInlandGearPreset(source = {}) {
   };
 }
 
-export function formatInlandGearPresetLabel(preset) {
+export function formatInlandGearPresetLabel(preset, displayGear = (name) => name) {
   const gear = getInlandGearMeta(preset?.gearCode || preset?.gearName);
   if (!gear) return "";
   const details = gear.technicalFields
@@ -103,8 +103,8 @@ export function formatInlandGearPresetLabel(preset) {
     })
     .filter(Boolean);
   const gearName = gear.requiresOtherName && preset?.otherGearName
-    ? `${gear.name}: ${String(preset.otherGearName).trim()}`
-    : gear.name;
+    ? `${displayGear(gear.name)}: ${String(preset.otherGearName).trim()}`
+    : displayGear(gear.name);
   return details.length > 0 ? `${gearName} (${details.join(", ")})` : gearName;
 }
 

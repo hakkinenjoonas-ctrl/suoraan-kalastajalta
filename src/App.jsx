@@ -4,6 +4,7 @@ import { getOfferDeadline, isOfferExpired, withOfferExpiry } from "../supabase/f
 import { renderToStaticMarkup } from "react-dom/server";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
+import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { Preferences } from "@capacitor/preferences";
@@ -11,6 +12,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { Share } from "@capacitor/share";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import QRCode from "qrcode";
 import * as XLSX from "xlsx";
 import {
@@ -232,6 +234,7 @@ import {
 } from "./components/FormInputs.jsx";
 import PersistentAppNavigation from "./components/PersistentAppNavigation.jsx";
 import AuthView from "./components/AuthView.jsx";
+import { displayCatchText, displayEffortText, displayGearName, displayOfferPriceText, displayOfferSpeciesText, displayOfferSummaryText, displaySpeciesName, LanguageSelector, useI18n } from "./lib/i18n.jsx";
 import PublicApp from "./public/PublicApp.jsx";
 import ConsumerApp from "./public/ConsumerApp.jsx";
 import ConsumerSellerPanel from "./components/ConsumerSellerPanel.jsx";
@@ -244,6 +247,10 @@ import ProcessedLabel4x6, { PROCESSED_LABEL_4X6_SIZE_MM } from "./components/Pro
 import ThermalLabel4x3, { THERMAL_LABEL_4X3_SIZE_MM } from "./components/ThermalLabel4x3.jsx";
 import ThermalLabel4x6Portrait, { THERMAL_LABEL_4X6_SIZE_MM } from "./components/ThermalLabel4x6Portrait.jsx";
 import helpGuideMarkdown from "../KAYTTOOHJE.md?raw";
+import helpGuideSwedishMarkdown from "../KAYTTOOHJE_SV.md?raw";
+import helpGuideEnglishMarkdown from "../KAYTTOOHJE_EN.md?raw";
+import { displayCatchReportIssue } from "./lib/reportUiLanguage.js";
+import { bilingualCatchLabel, swedishCatchLabel, englishCatchLabel, catchLabelHeading } from "./lib/catchLabelBilingual.js";
 
 const AUCTION_IMAGE_BUCKET = "auction-images";
 const CONSUMER_LISTING_IMAGE_BUCKET = "consumer-listing-images";
@@ -310,7 +317,7 @@ function shouldFallbackBuyerOfferMutation(error) {
 
 const PUSH_TOKEN_STORAGE_KEY = "sk:last_push_token";
 const LEGAL_TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
-const LEGAL_TERMS_VERSION = "2026-09-09";
+const LEGAL_TERMS_VERSION = "2026-11-21";
 
 async function runWithConcurrency(items, concurrency, worker) {
   const normalizedConcurrency = Math.max(1, Number(concurrency || 1));
@@ -694,7 +701,7 @@ function getOfferProductTotal(rows) {
     const price = Number(row.price_per_kg || 0);
     if (!Number.isFinite(price) || price <= 0) return sum;
     if (getSpeciesPriceUnit(getSpeciesRowLabel(row)) === "kpl") {
-      return sum + Number(row.count || 0) * price;
+      return sum + (parseLocaleNumber(row.count) || 0) * price;
     }
     return sum + Number(row.kilos || 0) * price;
   }, 0);
@@ -838,8 +845,32 @@ function isFisherPremiumProfile(profileLike) {
   return false;
 }
 
-function buildFisherPremiumMessage(featureLabel) {
-  return `${featureLabel} kuuluu kalastajalisenssiin. Voit edelleen kirjata ja selata saaliita ilmaiseksi, mutta myynti, jäljitettävyystunnus, etikettien tulostus ja saalisraportti vaativat aktiivisen kalastajalisenssin.`;
+function buildFisherPremiumMessage(featureLabel, locale = "fi") {
+  if (locale === "en") {
+    const featureNames = {
+      "Myyntiin tarjoaminen": "Sales offers",
+      "Kalaerän laittaminen myyntiin": "Listing a fish batch for sale",
+      "Tarjoa myyntiin, jäljitettävyystunnus ja tarjouslähetys": "Sales offers, traceability IDs and sending offers",
+      "Etikettien tulostus ja jäljitettävyystunnus": "Label printing and traceability IDs",
+      "Etikettien tulostus": "Label printing",
+    };
+    const feature = featureNames[featureLabel];
+    if (feature) return `${feature} requires Fisher Premium. With the free version you can record, view and edit catches and sell to consumers. Consumer sales customer card printing is included in the free version, but fish label printing is not. The consumer sales commission is 5% plus VAT with Premium and 8% plus VAT with the free version. Business sales, auctions, traceability IDs, fish label printing and the official catch declaration require an active Premium subscription.`;
+  }
+  if (locale === "sv") {
+    const featureNames = {
+      "Myyntiin tarjoaminen": "Försäljningserbjudanden",
+      "Kalaerän laittaminen myyntiin": "Att lägga ut ett fiskparti till försäljning",
+      "Tarjoa myyntiin, jäljitettävyystunnus ja tarjouslähetys": "Försäljningserbjudanden, spårbarhetskoder och att skicka erbjudanden",
+      "Etikettien tulostus ja jäljitettävyystunnus": "Utskrift av etiketter och spårbarhetskoder",
+      "Etikettien tulostus": "Utskrift av etiketter",
+    };
+    const feature = featureNames[featureLabel];
+    if (feature) {
+      return `${feature} ingår i Fiskarens Premium. I gratisversionen kan du registrera, visa och redigera fångster samt sälja till konsumenter. Utskrift av kundkort för konsumentförsäljning ingår i gratisversionen, men inte utskrift av fisketiketter. Serviceprovisionen för konsumentförsäljning är 5 % + moms med Premium och 8 % + moms i gratisversionen. Företagsförsäljning, auktioner, spårbarhetskoder, utskrift av fisketiketter och officiell fångstanmälan kräver en aktiv Premium-prenumeration.`;
+    }
+  }
+  return `${featureLabel} kuuluu Kalastajan Premiumiin. Ilmaisversiossa voit kirjata, selata ja muokata saaliita sekä myydä kuluttajille. Kuluttajamyynnin asiakaskortin tulostus kuuluu ilmaisversioon, mutta kalaetikettien tulostus ei. Kuluttajamyynnin palvelukomissio on Premiumissa 5 % + ALV ja ilmaisversiossa 8 % + ALV. Yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetikettien tulostus ja virallinen saalisilmoitus edellyttävät aktiivista Premium-tilausta.`;
 }
 
 const WATER_TYPE_FRESH = "makea";
@@ -2189,12 +2220,13 @@ function FacilityOvalPreview({ value, width = 72, minHeight = 42, fontSize = 10 
 }
 
 function isNativeCapacitorApp() {
+  if (typeof Capacitor?.isNativePlatform === "function") {
+    return Capacitor.isNativePlatform();
+  }
   if (typeof window === "undefined") return false;
   const maybeCapacitor = window.Capacitor;
   if (!maybeCapacitor) return false;
-  if (typeof maybeCapacitor.isNativePlatform === "function") {
-    return maybeCapacitor.isNativePlatform();
-  }
+  if (typeof maybeCapacitor.isNativePlatform === "function") return maybeCapacitor.isNativePlatform();
   if (typeof maybeCapacitor.getPlatform === "function") {
     return maybeCapacitor.getPlatform() !== "web";
   }
@@ -2336,6 +2368,8 @@ async function presentFileBlob(blob, fileName, options = {}) {
         title: String(options.shareTitle || fileName),
         text: String(options.shareText || "Avaa tai jaa tiedosto"),
         url: uri,
+        // Androidin jakovalitsin tunnistaa liitteen luotettavimmin files-kentästä.
+        files: [uri],
         dialogTitle: String(options.dialogTitle || fileName),
       });
     } catch (error) {
@@ -2731,7 +2765,7 @@ async function buildProcessedLabelPdf(entry, profileLike, printFormat) {
   return doc;
 }
 
-function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDimensions, labelSize) {
+export function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDimensions, labelSize) {
   const pageWidth = Number(labelSize.width);
   const pageHeight = Number(labelSize.height);
   const isWideLandscapeLabel = pageWidth >= 140;
@@ -2758,7 +2792,7 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
 
   doc.setFont("helvetica", "bold");
   const speciesText = String(label.species || "-");
-  let speciesFontSize = isWideLandscapeLabel ? 24 : 20;
+  let speciesFontSize = label.bilingual ? (isWideLandscapeLabel ? 20 : 14) : (isWideLandscapeLabel ? 24 : 20);
   doc.setFontSize(speciesFontSize);
   let speciesLines = doc.splitTextToSize(speciesText, headerTextWidth);
   while (speciesFontSize > 8 && speciesLines.length > 2) {
@@ -2766,6 +2800,7 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
     doc.setFontSize(speciesFontSize);
     speciesLines = doc.splitTextToSize(speciesText, headerTextWidth);
   }
+  if (label.bilingual && (speciesLines.length > 2 || speciesFontSize < 11)) throw new Error("Kaksikielinen kalalajin nimi ei mahdu etikettiin riittävän selkeästi. Valitse suurempi etiketti.");
   const speciesY = 9.5;
   const speciesLineHeight = speciesFontSize * 0.3528 * 0.92;
   doc.text(speciesLines, left, speciesY, { lineHeightFactor: 0.92 });
@@ -2810,22 +2845,34 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
   }
 
   const detailSource = [
-    label.catchArea ? `Pyyntialue: ${label.catchArea}` : "",
+    label.catchArea ? `${catchLabelHeading("Pyyntialue", label.bilingual)}: ${label.catchArea}` : "",
     label.harvestSourceText || "",
-    label.gearType ? `Pyyntimenetelmä: ${label.gearType}` : "",
-    label.crayfishSize ? `Ravun koko: ${label.crayfishSize}` : "",
+    label.gearType ? `${catchLabelHeading("Pyyntimenetelmä", label.bilingual)}: ${label.gearType}` : "",
+    label.crayfishSize ? `${catchLabelHeading("Ravun koko", label.bilingual)}: ${label.crayfishSize}` : "",
     label.productStateText || "",
-    label.catchDate ? `Pyyntipäivä: ${label.catchDate}` : "",
-    label.freezeDate ? `Pakastettu: ${label.freezeDate}` : "",
-    label.bestBeforeDate ? `Parasta ennen: ${label.bestBeforeDate}` : "",
-    label.useByDate ? `Viimeinen käyttöpäivä: ${label.useByDate}` : "",
-    label.commercialFishingId ? `Kaupallisen kalastajan tunnus: ${label.commercialFishingId}` : "",
-    `Säilytys: ${label.storageText || "-"}`,
+    label.catchDate ? `${catchLabelHeading("Pyyntipäivä", label.bilingual)}: ${label.catchDate}` : "",
+    label.freezeDate ? `${catchLabelHeading("Pakastettu", label.bilingual)}: ${label.freezeDate}` : "",
+    label.bestBeforeDate ? `${catchLabelHeading("Parasta ennen", label.bilingual)}: ${label.bestBeforeDate}` : "",
+    label.useByDate ? `${catchLabelHeading("Viimeinen käyttöpäivä", label.bilingual)}: ${label.useByDate}` : "",
+    label.commercialFishingId ? `${catchLabelHeading("Kaupallisen kalastajan tunnus", label.bilingual)}: ${label.commercialFishingId}` : "",
+    `${catchLabelHeading("Säilytys", label.bilingual)}: ${label.storageText || "-"}`,
     label.refreezeWarningText || "",
   ].filter(Boolean);
   const emphasizedPrefixes = ["Pyyntipäivä:", "Pakastettu:", "Parasta ennen:", "Viimeinen käyttöpäivä:"];
   const detailTop = headerContentBottomY + (label.scientificName ? 4.2 : 4.5);
-  const detailBottom = isWideLandscapeLabel ? pageHeight - 20 : 61;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(isWideLandscapeLabel ? 7.2 : 6.5);
+  const supplierLines = [
+    `${catchLabelHeading("Toimittaja", label.bilingual)}: ${label.supplier || "-"}`,
+    label.supplierAddress || "",
+    label.supplierContact || "",
+  ].filter(Boolean).flatMap((line) => doc.splitTextToSize(line, textWidth));
+  const supplierLineHeight = isWideLandscapeLabel ? 3 : 2.55;
+  const supplierTop = pageHeight - padding - ((supplierLines.length - 1) * supplierLineHeight) - 0.4;
+  const supplierBorderY = supplierTop - 3;
+  const detailBottom = label.bilingual
+    ? Math.min(isWideLandscapeLabel ? pageHeight - 20 : 61, supplierBorderY)
+    : (isWideLandscapeLabel ? pageHeight - 20 : 61);
   let detailFontSize = isWideLandscapeLabel ? 8.4 : 7.5;
   let detailLineHeight = isWideLandscapeLabel ? 3.65 : 3.2;
   let wrappedDetails = [];
@@ -2838,12 +2885,14 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
   doc.setFontSize(detailFontSize);
   wrappedDetails = wrapDetails();
   const getDetailHeight = () => wrappedDetails.reduce((height, detail) => height + (detail.lines.length * detailLineHeight), 0);
-  while (getDetailHeight() > detailBottom - detailTop && detailFontSize > 4.4) {
-    detailFontSize -= 0.25;
+  const minimumDetailFontSize = label.bilingual ? 6.8 : 4.4;
+  while (getDetailHeight() > detailBottom - detailTop && detailFontSize > minimumDetailFontSize) {
+    detailFontSize = Math.max(minimumDetailFontSize, detailFontSize - 0.25);
     detailLineHeight = Math.max(2.1, detailLineHeight - 0.1);
     doc.setFontSize(detailFontSize);
     wrappedDetails = wrapDetails();
   }
+  if (label.bilingual && getDetailHeight() > detailBottom - detailTop) throw new Error("Kaksikielisen etiketin tiedot eivät mahdu luettavasti. Valitse suurempi etiketti.");
   let currentY = detailTop;
   wrappedDetails.forEach((detail) => {
     doc.setFont("helvetica", detail.emphasized ? "bold" : "normal");
@@ -2852,14 +2901,7 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
     currentY += detail.lines.length * detailLineHeight;
   });
 
-  const supplierLines = [
-    `Toimittaja: ${label.supplier || "-"}`,
-    label.supplierAddress || "",
-    label.supplierContact || "",
-  ].filter(Boolean).flatMap((line) => doc.splitTextToSize(line, textWidth));
-  const supplierLineHeight = isWideLandscapeLabel ? 3 : 2.55;
-  const supplierTop = pageHeight - padding - ((supplierLines.length - 1) * supplierLineHeight) - 0.4;
-  const supplierBorderY = supplierTop - 3;
+  if (label.bilingual && currentY > supplierBorderY) throw new Error("Kaksikielisen etiketin tiedot eivät mahdu erilleen toimittajan tiedoista. Valitse suurempi etiketti.");
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.35);
   doc.line(left, supplierBorderY, left + textWidth, supplierBorderY);
@@ -2870,8 +2912,8 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
     if (lineY <= pageHeight - padding + 0.2) doc.text(line, left, lineY);
   });
 
-  const quantityLabel = label.isCrayfish ? "Kpl" : "Paino";
-  const quantityUnit = label.isCrayfish ? "kpl" : "kg";
+  const quantityLabel = label.bilingual ? "" : catchLabelHeading(label.isCrayfish ? "Kpl" : "Paino", false);
+  const quantityUnit = label.isCrayfish ? (label.bilingual === "sv" ? "st" : label.bilingual === "en" ? "pcs" : label.bilingual ? "kpl / st" : "kpl") : "kg";
   const printedQuantity = label.isCrayfish ? label.pieceCount : label.weightKg;
   const quantityHeight = isWideLandscapeLabel ? 10.5 : 9;
   const quantityY = qrFrameY - 0.7 - quantityHeight;
@@ -2880,7 +2922,7 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
   doc.roundedRect(qrFrameX, quantityY, qrFrameSize, quantityHeight, 1.8, 1.8, "S");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(isWideLandscapeLabel ? 9 : 8);
-  const quantityLabelText = `${quantityLabel}:`;
+  const quantityLabelText = quantityLabel ? `${quantityLabel}:` : "";
   const quantityLabelWidth = doc.getTextWidth(quantityLabelText);
   if (printedQuantity) {
     const quantityText = String(printedQuantity);
@@ -2889,7 +2931,7 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
       : (quantityText.length <= 3 ? 26 : quantityText.length <= 5 ? 22 : 17);
     const quantityUnitFontSize = isWideLandscapeLabel ? 10 : 9;
     const innerWidth = qrFrameSize - (isWideLandscapeLabel ? 2.8 : 2.4);
-    const labelGap = 1.2;
+    const labelGap = quantityLabelText ? 1.2 : 0;
     const unitGap = 0.6;
     doc.setFontSize(quantityUnitFontSize);
     const quantityUnitWidth = doc.getTextWidth(quantityUnit);
@@ -2902,10 +2944,11 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
       quantityTextWidth = doc.getTextWidth(quantityText);
       rowWidth = quantityLabelWidth + labelGap + quantityTextWidth + unitGap + quantityUnitWidth;
     }
+    if (label.bilingual && rowWidth > innerWidth) throw new Error("Määrä ei mahdu kaksikieliseen etikettiin. Valitse suurempi etiketti.");
     let rowX = qrFrameX + ((qrFrameSize - rowWidth) / 2);
     const baselineY = quantityY + (isWideLandscapeLabel ? 7.7 : 6.7);
     doc.setFontSize(isWideLandscapeLabel ? 9 : 8);
-    doc.text(quantityLabelText, rowX, baselineY);
+    if (quantityLabelText) doc.text(quantityLabelText, rowX, baselineY);
     rowX += quantityLabelWidth + labelGap;
     doc.setFontSize(quantityFontSize);
     doc.text(quantityText, rowX, baselineY);
@@ -2937,7 +2980,7 @@ function drawDirectThermalCatchLabel(doc, label, qrDataUrl, logoDataUrl, logoDim
 
 async function buildCatchLabelPdf(entry, profileLike, labelCount, printFormat = CATCH_LABEL_FORMAT_APLI_1278, options = {}) {
   const count = Math.max(1, Number(labelCount || 1));
-  const labels = Array.from({ length: count }, (_, index) => buildCatchLabelData(entry, profileLike, index + 1, count, options));
+  const labels = Array.from({ length: count }, (_, index) => { const item = buildCatchLabelData(entry, profileLike, index + 1, count, options); return options.labelLanguage === "fi-sv" ? bilingualCatchLabel(item).label : options.labelLanguage === "sv" ? swedishCatchLabel(item).label : options.labelLanguage === "en" ? englishCatchLabel(item).label : item; });
   const [qrDataUrls, logoDataUrl] = await Promise.all([
     Promise.all(labels.map((label) => buildCatchLabelQrDataUrl(label))),
     fetchImageDataUrlCached(getAppLogoUrl()).catch(() => ""),
@@ -3555,7 +3598,7 @@ function HelpMarkdown({ source }) {
   return <div>{blocks}</div>;
 }
 
-function getRoleHelpGuideMarkdown(role) {
+function getRoleHelpGuideMarkdown(role, locale = "fi") {
   // Yleiset osiot ovat roolikohtaisen toiminto-ohjeen lisäksi aina näkyvissä.
   // Näin esimerkiksi Bluetooth-tulostus-, ilmoitus- ja ongelmatilanneohjeet
   // eivät katoa i-painikkeen roolisuodatuksessa.
@@ -3566,7 +3609,8 @@ function getRoleHelpGuideMarkdown(role) {
       : role === "owner"
         ? new Set([1, 2, 6, 8, 9, 10])
         : new Set([1, 2, 3, 6, 7, 8, 9, 10]);
-  const lines = String(helpGuideMarkdown || "").split("\n");
+  const useEnglishGuide = locale === "en" && (role === "buyer" || role === "member");
+  const lines = String((locale === "sv" ? helpGuideSwedishMarkdown : useEnglishGuide ? helpGuideEnglishMarkdown : helpGuideMarkdown) || "").split("\n");
   const sections = [];
   let currentSection = null;
 
@@ -3596,6 +3640,23 @@ function getRoleHelpGuideMarkdown(role) {
     [`## ${index + 1}. ${section.title}`, ...section.lines].join("\n").trim()
   ));
 
+  if (locale === "sv") {
+    const swedishTitle = role === "buyer" ? "köparens bruksanvisning" : role === "processor" ? "förädlarens bruksanvisning" : role === "owner" ? "administratörens bruksanvisning" : "fiskarens bruksanvisning";
+    return [
+      `# Suoraan Kalastajalta – ${swedishTitle}`,
+      "Här visas funktionerna för din användarroll.",
+      ...normalizedSections,
+    ].join("\n\n");
+  }
+
+  if (useEnglishGuide) {
+    return [
+      `# Suoraan Kalastajalta – ${role === "buyer" ? "buyer's" : "fisher's"} guide`,
+      "This guide shows the functions relevant to your role.",
+      ...normalizedSections,
+    ].join("\n\n");
+  }
+
   return [
     `# Suoraan Kalastajalta – ${roleTitle.toLocaleLowerCase("fi-FI")}`,
     `Tässä ohjeessa näkyvät vain rooliin **${roleTitle.replace(" käyttöohje", "")}** kuuluvat toiminnot.`,
@@ -3604,6 +3665,7 @@ function getRoleHelpGuideMarkdown(role) {
 }
 
 function HelpDialog({ role, onClose }) {
+  const { locale } = useI18n();
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === "Escape") onClose();
@@ -3656,14 +3718,14 @@ function HelpDialog({ role, onClose }) {
         }}>
           <div>
             <h2 id="help-dialog-title" style={{ margin: 0, color: "#0f172a" }}>
-              {role === "buyer" ? "Ostajan käyttöohje" : role === "processor" ? "Jalostajan käyttöohje" : role === "owner" ? "Ylläpitäjän käyttöohje" : "Kalastajan käyttöohje"}
+              {displayCatchText(role === "buyer" ? "Ostajan käyttöohje" : role === "processor" ? "Jalostajan käyttöohje" : role === "owner" ? "Ylläpitäjän käyttöohje" : "Kalastajan käyttöohje", locale)}
             </h2>
             <div style={{ marginTop: 4, color: "#64748b", fontSize: 14 }}>Suoraan Kalastajalta</div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Sulje käyttöohje"
+            aria-label={displayCatchText("Sulje käyttöohje", locale)}
             style={{
               width: 42,
               height: 42,
@@ -3682,7 +3744,7 @@ function HelpDialog({ role, onClose }) {
         </div>
 
         <div style={{ padding: 20 }}>
-          <HelpMarkdown source={getRoleHelpGuideMarkdown(role)} />
+          <HelpMarkdown source={getRoleHelpGuideMarkdown(role, locale)} />
         </div>
       </section>
     </div>
@@ -3817,7 +3879,7 @@ function buildAreaHistory(currentValue, previousValues = []) {
 
 function sanitizeLandingPlaceHistory(values = []) {
   const seen = new Set();
-  return values.map((item) => String(item || "").trim()).filter((value) => {
+  return values.map((item) => String(item || "").normalize("NFKC").trim().replace(/\s+/g, " ")).filter((value) => {
     const key = value.toLocaleLowerCase("fi-FI");
     if (!key || seen.has(key)) return false;
     seen.add(key);
@@ -4530,14 +4592,19 @@ function extractCatchGearDetailsFromNotes(notes) {
   };
 }
 
-function formatCatchGearDisplay(source) {
+function formatCatchGearDisplay(source, locale = "fi") {
   const gear = String(source?.gear || "").trim();
   if (!gear) return "-";
   const details = getCatchGearDetailLines({
     ...extractCatchGearDetailsFromNotes(source?.notes),
     ...source,
   });
-  return details.length > 0 ? `${gear} · ${details.join(" · ")}` : gear;
+  const visibleGear = displayGearName(gear, locale);
+  const visibleDetails = details.map((detail) => {
+    const separator = detail.indexOf(":");
+    return separator < 0 ? detail : `${displayCatchText(detail.slice(0, separator), locale)}${detail.slice(separator)}`;
+  });
+  return visibleDetails.length > 0 ? `${visibleGear} · ${visibleDetails.join(" · ")}` : visibleGear;
 }
 
 function extractCatchLogisticsDetailsFromNotes(notes) {
@@ -5181,6 +5248,167 @@ function buildOfficialInlandCatchPdf(entries = [], reportDateLabel = "kaikki", f
   return doc;
 }
 
+const OFFICIAL_INLAND_FORM_ASSETS = {
+  basics: "/forms/elinvoimakeskus-sisavesikalastus-perustiedot.pdf",
+  catch: "/forms/elinvoimakeskus-sisavesikalastus-saalis-ja-pyyntitiedot.pdf",
+};
+
+async function fetchOfficialInlandForm(path) {
+  const relativePath = String(path || "").replace(/^\/+/, "");
+  const formUrl = typeof window === "undefined"
+    ? path
+    : new URL(relativePath, window.location.href).toString();
+  const response = await fetch(formUrl);
+  if (!response.ok) throw new Error("Elinvoimakeskuksen lomakepohjan lataaminen epäonnistui.");
+  return response.arrayBuffer();
+}
+
+function drawOfficialFormText(page, font, text, x, y, size = 7, options = {}) {
+  const value = String(text ?? "").trim();
+  if (!value) return;
+  page.drawText(value, { x, y, size, font, color: rgb(0, 0, 0), ...options });
+}
+
+// Virallisessa saalis- ja pyyntilomakkeessa ensimmäiset sarakkeet ovat hyvin
+// kapeita. Keskitys ja automaattinen fonttikoon pienennys pitävät esimerkiksi
+// aluksen rekisteritunnuksen omassa ruudussaan eivätkä peitä alueen numeroa.
+function drawOfficialFormCellText(page, font, text, centerX, maxWidth, y, preferredSize = 6.4, minSize = 3.8) {
+  const value = String(text ?? "").trim();
+  if (!value) return;
+  let size = preferredSize;
+  const naturalWidth = font.widthOfTextAtSize(value, size);
+  if (naturalWidth > maxWidth) {
+    size = Math.max(minSize, (maxWidth / naturalWidth) * size);
+  }
+  const width = font.widthOfTextAtSize(value, size);
+  drawOfficialFormText(page, font, value, centerX - (width / 2), y, size);
+}
+
+async function buildOfficialInlandCatchFormPdf(entries = [], fisherProfile = null, options = {}) {
+  const [basicsTemplate, catchTemplate] = await Promise.all([
+    fetchOfficialInlandForm(OFFICIAL_INLAND_FORM_ASSETS.basics),
+    fetchOfficialInlandForm(OFFICIAL_INLAND_FORM_ASSETS.catch),
+  ]);
+  const output = await PDFDocument.create();
+  const font = await output.embedFont(StandardFonts.Helvetica);
+  const section = options.section || "all";
+  const includeBasics = section !== "catch";
+  const includeCatch = section !== "basics";
+  const sortedEntries = [...entries].sort((left, right) => String(left?.date || "").localeCompare(String(right?.date || "")));
+  const areas = [];
+  const landings = [];
+  const gears = [];
+  const areaIndex = new Map();
+  const landingIndex = new Map();
+  const gearIndex = new Map();
+
+  sortedEntries.forEach((entry) => {
+    const area = getOfficialCatchAreaLabel(entry);
+    const landing = getOfficialLandingPlaceLabel(entry);
+    const gearInfo = getOfficialGearCodeInfo(entry);
+    const gearKey = [gearInfo.code, gearInfo.label, entry?.netMeshSize || entry?.gear_mesh_size || "", entry?.netHeight || entry?.gear_height || "", entry?.gearLength || entry?.gear_length || "", entry?.gearWidth || entry?.gear_width || ""].join("|");
+    if (area && !areaIndex.has(area)) { areaIndex.set(area, areas.length + 1); areas.push(area); }
+    if (landing && !landingIndex.has(landing)) { landingIndex.set(landing, landings.length + 1); landings.push(landing); }
+    if (!gearIndex.has(gearKey)) {
+      gearIndex.set(gearKey, gears.length + 1);
+      gears.push({ key: gearKey, info: gearInfo, entry });
+    }
+  });
+
+  const copyTemplatePage = async (templateBytes) => {
+    const template = await PDFDocument.load(templateBytes);
+    const [page] = await output.copyPages(template, [0]);
+    output.addPage(page);
+    return page;
+  };
+  const name = String(fisherProfile?.company_name || fisherProfile?.display_name || "").trim();
+  const fisherId = String(fisherProfile?.commercial_fishing_id || "").trim();
+  const chunks = (items, length) => Array.from({ length: Math.max(1, Math.ceil(items.length / length)) }, (_, index) => items.slice(index * length, index * length + length));
+
+  const areaChunks = chunks(areas, 6);
+  const gearChunks = chunks(gears, 10);
+  const landingChunks = chunks(landings, 6);
+  const basicsPageCount = Math.max(areaChunks.length, gearChunks.length, landingChunks.length);
+  if (includeBasics) for (let pageIndex = 0; pageIndex < basicsPageCount; pageIndex += 1) {
+    const areaChunk = areaChunks[pageIndex] || [];
+    const page = await copyTemplatePage(basicsTemplate);
+    drawOfficialFormText(page, font, name, 43, 746, 9);
+    drawOfficialFormText(page, font, fisherId, 264, 746, 9);
+    areaChunk.forEach((area, index) => {
+      const [waterArea, municipality] = String(area).split(/,\s*/, 2);
+      const y = 609 - (index * 20);
+      drawOfficialFormText(page, font, waterArea, 98, y, 7);
+      drawOfficialFormText(page, font, municipality || "", 261, y, 7);
+    });
+    {
+      (gearChunks[pageIndex] || []).forEach(({ info, entry }, index) => {
+        const y = 403 - (index * 20);
+        const isTrawlOrSeine = ["Trooli", "Paritrooli", "Nuotta"].includes(info.label);
+        drawOfficialFormText(page, font, info.code, 101, y, 7);
+        drawOfficialFormText(page, font, info.label, 135, y, 6.3);
+        drawOfficialFormText(page, font, entry?.netMeshSize || entry?.gear_mesh_size || "", 283, y, 7);
+        if (isTrawlOrSeine) {
+          drawOfficialFormText(page, font, entry?.netHeight || entry?.gear_height || "", 383, y, 7);
+          drawOfficialFormText(page, font, entry?.gearWidth || entry?.gear_width || "", 428, y, 7);
+        } else {
+          drawOfficialFormText(page, font, entry?.netHeight || entry?.gear_height || "", 477, y, 7);
+        }
+        drawOfficialFormText(page, font, entry?.gearLength || entry?.gear_length || "", 520, y, 7);
+      });
+      (landingChunks[pageIndex] || []).forEach((landing, index) => {
+        const [place, municipality] = String(landing).split(/,\s*/, 2);
+        const y = 140 - (index * 19);
+        drawOfficialFormText(page, font, municipality || "", 270, y, 7);
+        drawOfficialFormText(page, font, place, 390, y, 7);
+      });
+    }
+  }
+
+  const speciesX = {
+    muikku: 286, siika: 315, hauki: 343, kuore: 371, made: 400,
+    särki: 428, ahven: 456, lahna: 485, kuha: 513,
+  };
+  // Rapujen kg- ja kpl-sarakkeet ovat lomakkeen oikeassa reunassa. Arvot ovat
+  // sarakkeiden keskikohdat, eivät vasemmat reunat.
+  const crayfishX = { jokirapu: [674, 700], täplärapu: [778, 804] };
+  const catchRows = sortedEntries.map((entry) => {
+    const area = getOfficialCatchAreaLabel(entry);
+    const landing = getOfficialLandingPlaceLabel(entry);
+    const gearInfo = getOfficialGearCodeInfo(entry);
+    const matchingGear = gears.find((gear) => gear.info.code === gearInfo.code && gear.info.label === gearInfo.label);
+    return { entry, area, landing, gearNo: matchingGear ? gearIndex.get(matchingGear.key) : "", areaNo: areaIndex.get(area) || "", landingNo: landingIndex.get(landing) || "" };
+  });
+  if (includeCatch) for (const catchChunk of chunks(catchRows, 20)) {
+    const page = await copyTemplatePage(catchTemplate);
+    catchChunk.forEach(({ entry, areaNo, gearNo, landingNo }, index) => {
+      // Virallisen lomakkeen tietorivin korkeus on 18 pt. Aiempi pienempi
+      // riviväli siirsi pitkissä raporteissa arvot ruudukon viivojen päälle.
+      const y = 401 - (index * 18);
+      const normalizedSpecies = normalizeFishSpeciesLabel(entry?.species);
+      const dateParts = String(entry?.date || "").slice(0, 10).split("-");
+      drawOfficialFormCellText(page, font, dateParts.length === 3 ? `${dateParts[2]}.${dateParts[1]}` : "", 45.8, 30, y, 6.4);
+      drawOfficialFormCellText(page, font, entry?.commercialFishingVesselId || "", 80.5, 27, y, 6.1, 3.2);
+      drawOfficialFormCellText(page, font, areaNo, 113.5, 29, y, 6.4);
+      drawOfficialFormCellText(page, font, gearNo, 146.5, 29, y, 6.4);
+      drawOfficialFormCellText(page, font, entry?.gearCount || entry?.gear_count || "", 177.5, 27, y, 6.4);
+      drawOfficialFormCellText(page, font, entry?.fishingDurationDays || entry?.fishing_effort || "", 213.5, 43, y, 6.2);
+      drawOfficialFormCellText(page, font, landingNo, 252.5, 27, y, 6.4);
+      if (speciesX[normalizedSpecies]) {
+        // Kilomäärä keskitetään aina lajin omaan sarakkeeseen. Tämä estää
+        // myös nelinumeroisen arvon valumisen seuraavan lajin ruutuun.
+        drawOfficialFormCellText(page, font, toWholeKilo(entry?.kilos), speciesX[normalizedSpecies], 25, y, 6.4);
+      } else if (crayfishX[normalizedSpecies]) {
+        const [kgX, countX] = crayfishX[normalizedSpecies];
+        drawOfficialFormCellText(page, font, toWholeKilo(entry?.kilos), kgX, 22, y, 6.2);
+        drawOfficialFormCellText(page, font, entry?.count || "", countX, 22, y, 6.2);
+      } else {
+        drawOfficialFormCellText(page, font, toWholeKilo(entry?.kilos), 544, 22, y, 6.2);
+      }
+    });
+  }
+  return output.save();
+}
+
 function runLocalTests() {
   const tests = [
     { name: "Kuha on kalalistassa", pass: fishSpecies.includes("Kuha") },
@@ -5211,6 +5439,7 @@ async function getSessionWithTimeout(timeoutMs = 5000) {
 }
 
 function FirstUseGuideCard({ profile, guideState, onDismissNow, onHideForever, viewportWidth }) {
+  const { locale, t } = useI18n();
   const guide = getRoleOnboardingGuideContent(profile?.role);
   if (!guide || !guideState?.visible) return null;
   const onboardingStepsStyle = responsiveGridStyle(styles.onboardingSteps, viewportWidth);
@@ -5219,28 +5448,28 @@ function FirstUseGuideCard({ profile, guideState, onDismissNow, onHideForever, v
     <div style={{ ...styles.card, ...styles.sectionCard, ...styles.onboardingCard, ...styles.stack, marginBottom: 16 }}>
       <div style={styles.rowBetween}>
         <div>
-          <div style={styles.onboardingEyebrow}>Ensimmäisten käyttökertojen ohje</div>
-          <strong style={styles.onboardingTitle}>{guide.title}</strong>
-          <div style={{ ...styles.muted, marginTop: 6 }}>{guide.intro}</div>
+          <div style={styles.onboardingEyebrow}>{displayCatchText("Ensimmäisten käyttökertojen ohje", locale)}</div>
+          <strong style={styles.onboardingTitle}>{displayCatchText(guide.title, locale)}</strong>
+          <div style={{ ...styles.muted, marginTop: 6 }}>{displayCatchText(guide.intro, locale)}</div>
         </div>
-        <span style={styles.badge}>Rooli: {roleLabel(profile?.role)}</span>
+        <span style={styles.badge}>{displayCatchText("Rooli:", locale)} {["member", "owner", "buyer", "processor"].includes(profile?.role) ? t(`roles.${profile.role}`) : roleLabel(profile?.role)}</span>
       </div>
 
       <div style={onboardingStepsStyle}>
         {guide.steps.map((step, index) => (
           <div key={`${profile?.role || "role"}-${index}`} style={styles.onboardingStep}>
             <span style={styles.onboardingStepNumber}>{index + 1}</span>
-            <div style={styles.onboardingStepText}>{step}</div>
+            <div style={styles.onboardingStepText}>{displayCatchText(step, locale)}</div>
           </div>
         ))}
       </div>
 
       <div style={styles.row}>
         <button type="button" style={styles.button} onClick={onDismissNow}>
-          Sulje nyt
+          {displayCatchText("Sulje nyt", locale)}
         </button>
         <button type="button" style={{ ...styles.button, ...styles.primaryButton }} onClick={onHideForever}>
-          Älä näytä enää
+          {displayCatchText("Älä näytä enää", locale)}
         </button>
       </div>
     </div>
@@ -5248,10 +5477,14 @@ function FirstUseGuideCard({ profile, guideState, onDismissNow, onHideForever, v
 }
 
 function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayfishSize, setCrayfishSize, pieceCount, setPieceCount, weightKg, setWeightKg, productForm, setProductForm, productState, setProductState, freezeDate, setFreezeDate, bestBeforeDate, setBestBeforeDate, useByDate, setUseByDate, printFormat, setPrintFormat, waterType, setWaterType, onClose, onGeneratePdf, onPrint, viewportWidth }) {
+  const { locale } = useI18n();
+  const [labelLanguage, setLabelLanguage] = useState("fi");
   if (!entry) return null;
 
+  const basePreviewLabel = buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, productState, freezeDate, bestBeforeDate, useByDate });
+  const bilingualPreview = labelLanguage === "sv" ? swedishCatchLabel(basePreviewLabel) : labelLanguage === "en" ? englishCatchLabel(basePreviewLabel) : bilingualCatchLabel(basePreviewLabel);
   const previewLabel = {
-    ...buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, productState, freezeDate, bestBeforeDate, useByDate }),
+    ...(labelLanguage !== "fi" ? bilingualPreview.label : basePreviewLabel),
     qrImageUrl: getCatchLabelQrImageUrl(buildCatchLabelData(entry, profile, 1, Math.max(1, Number(labelCount || 1)), { waterType, crayfishSize, pieceCount, weightKg, productForm, productState, freezeDate, bestBeforeDate, useByDate })),
     logoUrl: getAppLogoUrl(),
   };
@@ -5276,6 +5509,7 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
   const formatDetails = CATCH_LABEL_FORMATS.find((formatOption) => formatOption.value === printFormat) || CATCH_LABEL_FORMATS[0];
   const emitPrintSelection = useCallback(() => ({
     entry,
+    labelLanguage,
     labelCount: Math.max(1, Number(labelCount || 1)),
     printFormat,
     waterType,
@@ -5287,7 +5521,7 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
     freezeDate: isFrozen ? String(freezeDate || "").trim() : "",
     bestBeforeDate: isFrozen ? String(bestBeforeDate || "").trim() : "",
     useByDate: isFrozen ? "" : String(useByDate || "").trim(),
-  }), [bestBeforeDate, crayfishSize, effectiveProductState, entry, freezeDate, isFrozen, labelCount, pieceCount, printFormat, productForm, useByDate, waterType, weightKg]);
+  }), [bestBeforeDate, crayfishSize, effectiveProductState, entry, freezeDate, isFrozen, labelLanguage, labelCount, pieceCount, printFormat, productForm, useByDate, waterType, weightKg]);
 
   useEffect(() => {
     void fetchImageDataUrlCached(getCatchLabelQrImageUrl(previewLabel)).catch(() => {});
@@ -5444,6 +5678,11 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
               </div>
             )}
             <div style={styles.field}>
+              <label htmlFor="catch-label-language">{locale === "sv" ? "Etikettens språk" : "Etiketin kieli"}</label>
+              <select id="catch-label-language" style={styles.input} value={labelLanguage} onChange={(event) => setLabelLanguage(event.target.value)}><option value="fi">Suomi</option><option value="fi-sv">Suomi ja ruotsi</option><option value="sv">Svenska</option><option value="en">English</option></select>
+              {labelLanguage !== "fi" && (!isThermalFormat || bilingualPreview.missing.length > 0) ? <div role="alert" style={styles.noticeError}>{!isThermalFormat ? "Kielivaihtoehto on käytettävissä 4×3- ja 4×6-tulostuspohjissa." : `Valitun kielen merkintää ei ole saatavilla: ${bilingualPreview.missing.join(", ")}. Valitse suomenkielinen etiketti tai tarkista tiedot.`}</div> : null}
+            </div>
+            <div style={styles.field}>
               <label>Tulostuspohja</label>
               <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: 10 }}>
                 {CATCH_LABEL_FORMATS.map((formatOption) => {
@@ -5478,8 +5717,8 @@ function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount, crayf
               {isDirectPdfCatchLabelFormat(printFormat) ? " Näytön esikatselu on suuntaa antava; varsinainen testiasettelu näkyy avattavassa PDF:ssä." : ""}
             </div>
             <div style={{ ...styles.row, flexWrap: "wrap" }}>
-              <button type="button" style={{ ...styles.button, ...styles.primaryButton }} disabled={frozenDatesMissing} onClick={() => onGeneratePdf(emitPrintSelection())}>Luo PDF</button>
-              <button type="button" style={styles.button} disabled={frozenDatesMissing} onClick={() => onPrint(emitPrintSelection())}>Tulosta</button>
+              <button type="button" style={{ ...styles.button, ...styles.primaryButton }} disabled={frozenDatesMissing || (labelLanguage !== "fi" && (!isThermalFormat || bilingualPreview.missing.length > 0))} onClick={() => onGeneratePdf(emitPrintSelection())}>Luo PDF</button>
+              <button type="button" style={styles.button} disabled={frozenDatesMissing || (labelLanguage !== "fi" && (!isThermalFormat || bilingualPreview.missing.length > 0))} onClick={() => onPrint(emitPrintSelection())}>Tulosta</button>
             </div>
             {frozenDatesMissing ? <div role="alert" style={{ ...styles.noticeError, marginTop: 0 }}>Täytä pakastuspäivä ja parasta ennen -päivä ennen pakaste-etiketin tulostamista.</div> : null}
           </div>
@@ -5905,7 +6144,8 @@ function WholesaleOffersView({
   );
 }
 
-function ReportsView({ entries, processedEntries, offers, profile }) {
+function ReportsView({ entries, processedEntries, offers, profile, setAuthError, setAuthInfo }) {
+  const { locale } = useI18n();
   const [reportStartDate, setReportStartDate] = useState("");
   const [reportEndDate, setReportEndDate] = useState("");
   const [reportSpotFilter, setReportSpotFilter] = useState("");
@@ -5926,6 +6166,8 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
   const reportScopeLabel = [reportDateLabel, reportSpotLabel ? `pyyntipaikka: ${reportSpotLabel}` : ""]
     .filter(Boolean)
     .join(" · ");
+  const displayReportDateLabel = locale === "sv" ? (reportStartDate || reportEndDate ? `${reportStartDate || "början"} - ${reportEndDate || "idag"}` : "alla") : locale === "en" ? (reportStartDate || reportEndDate ? `${reportStartDate || "start"} - ${reportEndDate || "today"}` : "all") : reportDateLabel;
+  const displayReportScopeLabel = locale === "fi" ? reportScopeLabel : [displayReportDateLabel, reportSpotLabel ? `${locale === "sv" ? "fångstplats" : "fishing location"}: ${reportSpotLabel}` : ""].filter(Boolean).join(" · ");
   const reportDateGridStyle = {
     ...styles.grid2,
     gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
@@ -5956,7 +6198,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     return normalizedPromptedEmail;
   };
 
-  const sendReportAttachmentEmail = async ({ filename, blob, reportLabel, recipientEmail }) => {
+  const sendReportAttachmentEmail = async ({ filename, blob, reportLabel, recipientEmail, emailSubject, emailBody, copyToReporter = false }) => {
     const normalizedEmail = normalizeEmail(recipientEmail || resolveReportEmail());
     if (!normalizedEmail) {
       throw new Error("Lisää sähköpostiosoite, johon raportti lähetetään.");
@@ -5981,6 +6223,9 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
       dateRangeLabel: reportScopeLabel,
       reportOwnerName: String(profile?.display_name || profile?.company_name || "").trim(),
       reportOwnerCompany: String(profile?.company_name || "").trim(),
+      emailSubject: String(emailSubject || "").trim(),
+      emailBody: String(emailBody || "").trim(),
+      copyToReporter: Boolean(copyToReporter),
     }, accessToken);
 
     if (result?.error) {
@@ -6262,8 +6507,8 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
         <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
           <div style={styles.rowBetween}>
             <div>
-              <strong>Ostoraportit</strong>
-              <div style={styles.muted}>Raportissa näytetään vain laji, määrä sekä keskihinnat.</div>
+              <strong>{locale === "sv" ? "Inköpsrapporter" : locale === "en" ? "Purchase reports" : "Ostoraportit"}</strong>
+              <div style={styles.muted}>{locale === "sv" ? "Rapporten visar endast art, mängd och genomsnittspriser." : locale === "en" ? "The report shows only the species, quantity and average prices." : "Raportissa näytetään vain laji, määrä sekä keskihinnat."}</div>
             </div>
             <div style={styles.row}>
               <button
@@ -6275,14 +6520,14 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                     const { data: sessionData } = await supabase.auth.getSession();
                     const accessToken = sessionData?.session?.access_token;
                     if (!accessToken) {
-                      throw new Error("Istunto puuttuu. Kirjaudu uudelleen.");
+                      throw new Error(locale === "sv" ? "Sessionen saknas. Logga in igen." : locale === "en" ? "Your session is missing. Please sign in again." : "Istunto puuttuu. Kirjaudu uudelleen.");
                     }
                     const result = await fetchBuyerReport(accessToken);
                     if (result?.error) {
-                      throw new Error(result.error.message || "Ostoraportin päivitys epäonnistui.");
+                      throw new Error(result.error.message || (locale === "sv" ? "Inköpsrapporten kunde inte uppdateras." : locale === "en" ? "The purchase report could not be refreshed." : "Ostoraportin päivitys epäonnistui."));
                     }
                     setBuyerReportData(result?.data?.report || null);
-                    setAuthInfo("Ostoraportti päivitetty.");
+                    setAuthInfo(locale === "sv" ? "Inköpsrapporten uppdaterades." : locale === "en" ? "Purchase report updated." : "Ostoraportti päivitetty.");
                   } catch (error) {
                     setBuyerReportError(String(error?.message || error));
                     setAuthError(String(error?.message || error));
@@ -6291,19 +6536,19 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                   }
                 }}
               >
-                {buyerReportLoading ? "Päivitetään..." : "Päivitä raportti"}
+                {buyerReportLoading ? (locale === "sv" ? "Uppdaterar..." : locale === "en" ? "Refreshing..." : "Päivitetään...") : (locale === "sv" ? "Uppdatera rapporten" : locale === "en" ? "Refresh report" : "Päivitä raportti")}
               </button>
             </div>
           </div>
 
           <div style={styles.noticeInfo}>
-            Ostaja: {buyerInfo.companyName || buyerInfo.contactName || profile?.display_name || "-"}{buyerInfo.city ? ` · ${buyerInfo.city}` : ""}
-            {"\n"}Valittu aikaväli: {reportDateLabel}
+            {locale === "sv" ? "Köpare:" : locale === "en" ? "Buyer:" : "Ostaja:"} {buyerInfo.companyName || buyerInfo.contactName || profile?.display_name || "-"}{buyerInfo.city ? ` · ${buyerInfo.city}` : ""}
+            {"\n"}{locale === "sv" ? "Vald tidsperiod:" : locale === "en" ? "Selected period:" : "Valittu aikaväli:"} {displayReportDateLabel}
           </div>
 
           <div style={styles.stack}>
             <div style={styles.field}>
-              <label>Alkupäivä</label>
+              <label>{displayCatchText("Alkupäivä", locale)}</label>
               <input
                 style={{ ...styles.input, ...styles.dateInput }}
                 type="date"
@@ -6313,7 +6558,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               />
             </div>
             <div style={styles.field}>
-              <label>Loppupäivä</label>
+              <label>{displayCatchText("Loppupäivä", locale)}</label>
               <input
                 style={{ ...styles.input, ...styles.dateInput }}
                 type="date"
@@ -6325,7 +6570,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
           </div>
 
           <div style={styles.field}>
-            <label>Sähköposti raportin lähetykseen</label>
+            <label>{locale === "sv" ? "E-postadress för rapporten" : locale === "en" ? "Email address for the report" : "Sähköposti raportin lähetykseen"}</label>
             <input
               style={styles.input}
               type="email"
@@ -6341,7 +6586,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               onClick={() => { void exportSpreadsheet(`ostoraportti-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, buyerReportRows, "Ostoraportti"); }}
               disabled={buyerReportLoading || buyerPurchases.length === 0}
             >
-              Lataa ostoraportti Exceliin
+              {locale === "sv" ? "Ladda ned inköpsrapporten som Excel" : locale === "en" ? "Download purchase report as Excel" : "Lataa ostoraportti Exceliin"}
             </button>
             <button
               style={styles.button}
@@ -6354,7 +6599,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                   sheetName: "Ostoraportti",
                   reportLabel: "Ostoraportti",
                 })
-                  .then(() => setAuthInfo(`Ostoraportti lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
+                  .then(() => setAuthInfo(locale === "sv" ? `Inköpsrapporten skickades till ${normalizeEmail(reportEmail)}.` : locale === "en" ? `Purchase report sent to ${normalizeEmail(reportEmail)}.` : `Ostoraportti lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
                   .catch((error) => {
                     setBuyerReportError(String(error?.message || error));
                     setAuthError(String(error?.message || error));
@@ -6363,23 +6608,23 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               }}
               disabled={buyerReportLoading || buyerPurchases.length === 0 || reportSendingKey === "buyer"}
             >
-              {reportSendingKey === "buyer" ? "Lähetetään..." : "Lähetä ostoraportti sähköpostiin"}
+              {reportSendingKey === "buyer" ? (locale === "sv" ? "Skickar..." : locale === "en" ? "Sending..." : "Lähetetään...") : (locale === "sv" ? "Skicka inköpsrapporten via e-post" : locale === "en" ? "Email purchase report" : "Lähetä ostoraportti sähköpostiin")}
             </button>
           </div>
         </div>
 
         {buyerReportError ? <div style={styles.noticeError}>{buyerReportError}</div> : null}
-        {buyerReportLoading && !buyerReportData ? <div style={styles.noticeInfo}>Haetaan ostoraporttia...</div> : null}
+        {buyerReportLoading && !buyerReportData ? <div style={styles.noticeInfo}>{locale === "sv" ? "Hämtar inköpsrapporten..." : locale === "en" ? "Loading purchase report..." : "Haetaan ostoraporttia..."}</div> : null}
 
         <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
           <div style={styles.rowBetween}>
-            <strong>Ostetuimmat lajit</strong>
+            <strong>{locale === "sv" ? "Mest köpta arter" : locale === "en" ? "Most purchased species" : "Ostetuimmat lajit"}</strong>
             <select style={styles.input} value={buyerSpeciesPeriod} onChange={(e) => setBuyerSpeciesPeriod(e.target.value)}>
-              <option value="month">Kuukausitaso</option>
-              <option value="year">Vuositaso</option>
+              <option value="month">{locale === "sv" ? "Månadsvis" : locale === "en" ? "Monthly" : "Kuukausitaso"}</option>
+              <option value="year">{locale === "sv" ? "Årsvis" : locale === "en" ? "Yearly" : "Vuositaso"}</option>
             </select>
           </div>
-          {buyerSpeciesByPeriod.length === 0 ? <div style={styles.muted}>Ei vielä ostotietoja valitulla aikavälillä.</div> : buyerSpeciesByPeriod.map((periodGroup) => (
+          {buyerSpeciesByPeriod.length === 0 ? <div style={styles.muted}>{locale === "sv" ? "Inga inköp finns ännu för den valda perioden." : locale === "en" ? "No purchases for the selected period yet." : "Ei vielä ostotietoja valitulla aikavälillä."}</div> : buyerSpeciesByPeriod.map((periodGroup) => (
             <div key={periodGroup.periodKey} style={{ ...styles.entry, padding: 14 }}>
               <div style={{ ...styles.entryBadges, marginBottom: 12 }}>
                 <span style={styles.badge}>{formatPeriodLabel(periodGroup.periodKey)}</span>
@@ -6387,7 +6632,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               <div style={styles.stack}>
                 {periodGroup.items.map((row) => (
                   <div key={`${periodGroup.periodKey}-${row.species}`} style={{ ...styles.muted, fontSize: 16 }}>
-                    <strong>{row.species}</strong> · {Number(row.quantityKg || 0).toLocaleString("fi-FI")} kg · Keskihinta: ALV 0 % {formatCompactMoney(row.averageUnitPriceEur || 0)}/kg · ALV {formatVatPercent()} % {formatCompactMoney(calculateGrossPrice(row.averageUnitPriceEur || 0) || 0)}/kg
+                    <strong>{displaySpeciesName(row.species, locale)}</strong> · {Number(row.quantityKg || 0).toLocaleString("fi-FI")} kg · {locale === "sv" ? "Medelpris: exkl. moms" : locale === "en" ? "Average price: excl. VAT" : "Keskihinta: ALV 0 %"} {formatCompactMoney(row.averageUnitPriceEur || 0)}/kg · {locale === "sv" ? "Moms" : locale === "en" ? "VAT" : "ALV"} {formatVatPercent()} % {formatCompactMoney(calculateGrossPrice(row.averageUnitPriceEur || 0) || 0)}/kg
                   </div>
                 ))}
               </div>
@@ -6429,12 +6674,12 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
       <div style={styles.stack}>
         <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
           <div style={styles.rowBetween}>
-            <strong>Raportit</strong>
-            <div style={styles.muted}>Valittu rajaus: {reportScopeLabel}</div>
+            <strong>{displayCatchText("Raportit", locale)}</strong>
+            <div style={styles.muted}>{locale === "sv" ? "Valt urval:" : locale === "en" ? "Selected filters:" : "Valittu rajaus:"} {displayReportScopeLabel}</div>
           </div>
           <div style={reportDateGridStyle}>
             <div style={styles.field}>
-              <label>Alkupäivä</label>
+              <label>{displayCatchText("Alkupäivä", locale)}</label>
               <input
                 style={{ ...styles.input, ...styles.dateInput }}
                 type="date"
@@ -6444,7 +6689,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               />
             </div>
             <div style={styles.field}>
-              <label>Loppupäivä</label>
+              <label>{displayCatchText("Loppupäivä", locale)}</label>
               <input
                 style={{ ...styles.input, ...styles.dateInput }}
                 type="date"
@@ -6455,10 +6700,10 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
             </div>
           </div>
           <div style={styles.noticeInfo}>
-            Ilmaisversiossa voit katsella ja ladata Exceliin perusraportin, jossa näkyvät päivämäärä, kalalaji, määrä ja pyyntiväline.
+            {displayCatchText("Ilmaisversiossa voit katsella ja ladata Exceliin perusraportin, jossa näkyvät päivämäärä, kalalaji, määrä ja pyyntiväline.", locale)}
           </div>
           <div style={styles.field}>
-            <label>Tarkempi pyyntipaikka raportille</label>
+            <label>{displayCatchText("Tarkempi pyyntipaikka raportille", locale)}</label>
             <RememberedTextInput
               value={reportSpotFilter}
               onChange={(e) => setReportSpotFilter(e.target.value)}
@@ -6473,7 +6718,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               onClick={() => { void exportSpreadsheet(`perusraportti-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, freeCatchReportRows, "Perusraportti"); }}
               disabled={freeCatchReportBody.length === 0}
             >
-              Lataa perusraportti Exceliin
+              {displayCatchText("Lataa perusraportti Exceliin", locale)}
             </button>
           </div>
           <div style={{ overflowX: "auto" }}>
@@ -6494,7 +6739,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {label}
+                      {displayCatchText(label, locale)}
                     </th>
                   ))}
                 </tr>
@@ -6503,7 +6748,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                 {freeCatchReportBody.length === 0 ? (
                   <tr>
                     <td colSpan={freeCatchReportHeader.length} style={{ padding: "16px 10px", color: "#64748b" }}>
-                      Ei vielä tallennettuja saaliita valitulla aikavälillä.
+                      {displayCatchText("Ei vielä tallennettuja saaliita valitulla aikavälillä.", locale)}
                     </td>
                   </tr>
                 ) : freeCatchReportBody.map((row, index) => (
@@ -6530,14 +6775,12 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
             {buildFisherPremiumMessage("Saalisraportti ja raporttivienti")}
           </div>
           <div style={styles.muted}>
-            Saalisraportti, jäljitettävyys ja muut laajemmat raportit avautuvat, kun ylläpitäjä aktivoi kalastajalisenssin.
+            {locale === "sv" ? "Fångstrapport, spårbarhet och mer omfattande rapporter blir tillgängliga när administratören aktiverar fiskarlicensen." : locale === "en" ? "The catch report, traceability and more detailed reports become available when the administrator activates the fisher licence." : "Saalisraportti, jäljitettävyys ja muut laajemmat raportit avautuvat, kun ylläpitäjä aktivoi kalastajalisenssin."}
           </div>
         </div>
       </div>
     );
   }
-  const filteredProcessedEntries = processedEntries.filter((entry) => isWithinReportRange(entry.productionDate));
-  const filteredOffers = offers.filter((offer) => isWithinReportRange(offer.created_at) && matchesReportSpot(offer));
 
   const catchSpeciesColumns = Array.from(new Set(
     filteredEntries
@@ -6628,40 +6871,36 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     Array.from(new Set(session.batchIds)).join(", "),
   ]);
 
-  const offerRows = filteredOffers.map((offer) => [
-    offer.created_at || "",
-    offer.company_name,
-    offer.contact_name,
-    offer.contact_email,
-    offer.contact_phone,
-    offer.offer_price_per_kg,
-    offer.status,
-    offer.message,
-  ]);
-
-  const processedRows = filteredProcessedEntries.map((entry) => [
-    entry.productionDate,
-    entry.ownerName,
-    entry.area,
-    entry.municipality || "",
-    entry.productName,
-    entry.productType,
-    entry.processingMethod,
-    entry.speciesSummary,
-    entry.kilos,
-    entry.packageSizeG,
-    entry.packageCount,
-    entry.bestBeforeDate,
-    entry.deliveryMethod,
-    entry.deliveryArea,
-    entry.deliveryCost,
-    entry.earliestDeliveryDate,
-    entry.notes,
-  ]);
-
   const catchReportRows = [catchReportHeader, ...reportRows];
-  const officialCatchEntries = filteredEntries.filter(isEligibleForOfficialCatchReport);
-  const inlandOfficialEntries = officialCatchEntries.filter((entry) => String(entry?.waterType || "") !== WATER_TYPE_SEA);
+  // Virallinen sisävesikalastuksen saalisilmoitus tehdään aina edelliseltä
+  // kokonaiselta kalenterivuodelta. Se ei käytä muiden raporttien päivä- tai
+  // tarkemman pyyntipaikan rajausta.
+  const currentCalendarYear = new Date().getFullYear();
+  const officialCatchReportYear = currentCalendarYear - 1;
+  const officialCatchReportYearComplete = officialCatchReportYear < currentCalendarYear;
+  const officialCatchYearStart = `${officialCatchReportYear}-01-01`;
+  const officialCatchYearEnd = `${officialCatchReportYear}-12-31`;
+  const inlandOfficialEntries = entries.filter((entry) => {
+    const date = String(entry?.date || "").slice(0, 10);
+    return isEligibleForOfficialCatchReport(entry)
+      && String(entry?.waterType || "") !== WATER_TYPE_SEA
+      && date >= officialCatchYearStart
+      && date <= officialCatchYearEnd;
+  });
+  const officialCatchReporterName = String(profile?.company_name || profile?.display_name || "Kalastaja").trim();
+  const officialCatchSubmissionStorageKey = `official-inland-catch-report-sent:${String(profile?.id || officialCatchReporterName).trim()}:${officialCatchReportYear}`;
+  const officialCatchReporterPossessive = officialCatchReporterName.endsWith(":n")
+    ? officialCatchReporterName
+    : `${officialCatchReporterName}:n`;
+  const officialCatchEmailSubject = `${officialCatchReporterName} sisävesikalastuksen saalisilmoitus vuodelta ${officialCatchReportYear}`;
+  const officialCatchEmailBody = [
+    "Hei,",
+    "",
+    `Liitteenä ${officialCatchReporterPossessive} saalisilmoitus sisävesikalastuksesta vuodelta ${officialCatchReportYear}.`,
+    "",
+    "Ystävällisin terveisin,",
+    officialCatchReporterName,
+  ].join("\n");
   const coastalReportEntries = filteredEntries.filter((entry) => (
     isEligibleForOfficialCatchReport(entry)
     &&
@@ -6683,223 +6922,224 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
     }
     return buyersByKey;
   }, new Map()).values());
-  const officialCatchWorkbook = buildOfficialCatchWorkbook(inlandOfficialEntries, reportDateLabel, profile, reportSpotLabel);
   const officialCatchIssues = validateOfficialCatchEntries(inlandOfficialEntries);
   const coastalCatchIssues = validateCoastalCatchEntries(coastalReportEntries);
+  const downloadPaperCatchForm = (section = "all") => {
+    if (officialCatchIssues.length > 0) {
+      setAuthError(locale === "sv" ? "Komplettera uppgifterna som saknas innan du skapar fångstanmälan." : locale === "en" ? "Complete the missing details before creating the catch declaration." : "Paperista saalisilmoitusta ei voi muodostaa ennen kuin puuttuvat tiedot on täydennetty.");
+      return;
+    }
+    const suffix = section === "basics" ? "-perustiedot" : section === "catch" ? "-saalis-ja-pyyntitiedot" : "";
+    const filename = section === "all"
+      ? `virallinen-sisavesikalastuksen-saalisilmoitus-${officialCatchReportYear}.pdf`
+      : `sisavesien-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}${suffix}.pdf`;
+    const sendingKey = `official_catch_pdf_download_${section}`;
+    setReportSendingKey(sendingKey);
+    void buildOfficialInlandCatchFormPdf(inlandOfficialEntries, profile, { section })
+      .then((pdfBytes) => presentFileBlob(new Blob([pdfBytes], { type: "application/pdf" }), filename, {
+        mimeType: "application/pdf",
+        browserAction: "download",
+        shareTitle: filename,
+        shareText: "Avaa tai jaa PDF-tiedosto",
+        dialogTitle: "PDF-tiedosto",
+        skipDuplicateGuard: true,
+      }))
+      .catch((error) => {
+        const message = `${locale === "sv" ? "Fångstanmälan kunde inte skapas" : locale === "en" ? "The catch declaration could not be created" : "Paperisen saalisilmoituksen muodostus epäonnistui"}: ${String(error?.message || error)}`;
+        setAuthError(message);
+        window.alert(message);
+      })
+      .finally(() => setReportSendingKey(""));
+  };
   const coastalCatchWorkbook = buildCoastalCatchWorkbook(
     coastalReportEntries,
     reportDateLabel,
     profile,
     { buyers: automaticCoastalBuyers },
   );
-  const offerReportRows = [["Pvm", "Yritys", "Yhteyshenkilö", "Sähköposti", "Puhelin", "Tarjous €/kg", "Tila", "Viesti"], ...offerRows];
-  const processedReportRows = [["Tuotantopäivä", "Kirjaaja", "Vesialue", "Paikkakunta", "Tuotenimi", "Tuotetyyppi", "Käsittely", "Lajiyhteenveto", "Kg", "Pakkauskoko g", "Pakkausten määrä", "Parasta ennen", "Toimitustapa", "Toimitusalue", "Toimituskustannus €", "Aikaisin toimitus", "Lisätiedot"], ...processedRows];
 
   return (
     <div style={styles.stack}>
       <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-        <strong>Excel-raportit</strong>
-        <div style={styles.noticeInfo}>Valitse raportille aikaväli. Voit ladata Excelin tai lähettää sen sähköpostiin liitetiedostona.</div>
-        <div style={reportDateGridStyle}>
-          <div style={styles.field}>
-            <label>Alkupäivä</label>
-            <input
-              style={{ ...styles.input, ...styles.dateInput }}
-              type="date"
-              value={reportStartDate}
-              onChange={(e) => setReportStartDate(e.target.value)}
-              max={reportEndDate || undefined}
-            />
-          </div>
-          <div style={styles.field}>
-            <label>Loppupäivä</label>
-            <input
-              style={{ ...styles.input, ...styles.dateInput }}
-              type="date"
-              value={reportEndDate}
-              onChange={(e) => setReportEndDate(e.target.value)}
-              min={reportStartDate || undefined}
-            />
-          </div>
-        </div>
-        <div style={styles.field}>
-          <label>Tarkempi pyyntipaikka raportille</label>
-          <RememberedTextInput
-            value={reportSpotFilter}
-            onChange={(e) => setReportSpotFilter(e.target.value)}
-            options={reportSpotOptions}
-            placeholder="Esim. osakaskunnan nimi"
-            listId="report-spot-options-premium"
-          />
-        </div>
-        <div style={styles.field}>
-          <label>Sähköposti raportin lähetykseen</label>
-          <input
-            style={styles.input}
-            type="email"
-            value={reportEmail}
-            onChange={(e) => setReportEmail(e.target.value)}
-            placeholder="esim. raportit@yritys.fi"
-          />
-        </div>
-        <div style={styles.muted}>Valittu rajaus: {reportScopeLabel}</div>
-        <div style={styles.row}>
-          <button
-            style={{ ...styles.button, ...styles.primaryButton }}
-            onClick={() => { void exportSpreadsheet(`saaliit-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, catchReportRows, "Saalisraportti"); }}
-          >
-            Lataa saalisraportti Exceliin
-          </button>
-          <button
-            style={styles.button}
-            onClick={() => {
-              const filename = `saaliit-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
-              setReportSendingKey("catch");
-              void sendReportEmail({
-                filename,
-                rows: catchReportRows,
-                sheetName: "Saalisraportti",
-                reportLabel: "Saalisraportti",
-              })
-                .then(() => setAuthInfo(`Saalisraportti lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
-                .catch((error) => setAuthError(String(error?.message || error)))
-                .finally(() => setReportSendingKey(""));
-            }}
-            disabled={reportSendingKey === "catch"}
-          >
-            {reportSendingKey === "catch" ? "Lähetetään..." : "Lähetä saalisraportti sähköpostiin"}
-          </button>
-        </div>
+        <strong>{displayCatchText("Raportit", locale)}</strong>
         <div style={{ ...styles.card, ...styles.reportTypeCard, background: "#f8fafc", borderColor: "#94a3b8" }}>
           <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a", overflowWrap: "anywhere" }}>
-            Sisävesikalastuksen saalisilmoitus
+            {displayCatchText("Virallinen sisävesikalastuksen saalisilmoitus", locale)}
           </div>
           <div style={{ ...styles.muted, marginTop: 8 }}>
-            Sisältää valitun aikavälin sisävesiltä kirjatut saaliit.
+            {locale === "sv" ? `Anmälan innehåller alla insjöfiskets fångstuppgifter för ${officialCatchReportYear}.` : locale === "en" ? `The declaration contains all inland catch data for ${officialCatchReportYear}.` : <>Ilmoitus sisältää kaikki vuoden {officialCatchReportYear} sisävesikalastuksen saalistiedot.</>}
           </div>
           <div style={{ ...styles.noticeInfo, whiteSpace: "pre-line", marginTop: 12 }}>
-            Sisävesien saalisraportti käyttää erillistä raporttia, jossa tiedot esitetään kalastamisalueen numerolla, pyydyskoodilla ja purkamispaikan numerolla täyttöohjeen mukaisesti.
-            {"\n"}Kilot pyöristetään siinä täysiin kiloihin saalisilmoitusta varten, mutta sovelluksen oma kaupallinen tieto säilyy ennallaan.
-            {"\n"}Ilmoituksen voi tallentaa Sisävesisaalisilmoitus-järjestelmään. Jos sähköinen järjestelmä tai Excel-tuonti ei ole käytettävissä, voit muodostaa sovelluksesta paperisen PDF-ilmoituksen ja lähettää sen vahvistuksen jälkeen Lounais-Suomen Elinvoimakeskukselle.
-          </div>
-          <div style={{ marginTop: 10 }}>
-            <a href="https://saalisilmoitus.mmm.fi/" target="_blank" rel="noreferrer">
-              Avaa sisävesien saalisilmoitusjärjestelmä
-            </a>
+            {locale === "sv" ? <>Den officiella PDF-filen innehåller fiskarens grunduppgifter, fiskeområden, landningsplatser samt fiske- och fångstuppgifter enligt anvisningen.{"\n"}Vikterna avrundas till hela kilogram för fångstanmälan; appens kommersiella uppgifter ändras inte.{"\n"}Anmälan gäller föregående kalenderår. Datum- och platsfiltren påverkar inte den officiella anmälan.{"\n"}Du kan alltid ladda ned PDF-filen för granskning. Endast ett avslutat kalenderår kan anmälas till myndigheten.</> : locale === "en" ? <>The official PDF contains the fisher's details, fishing areas, landing places, fishing effort and catches in accordance with the form instructions.{"\n"}Weights are rounded to whole kilograms for the declaration; commercial data remains unchanged.{"\n"}The declaration is for the previous calendar year. Date and location filters do not affect it.{"\n"}You can download the PDF for review at any time. Only a completed calendar year can be submitted to the authority.</> : <>Virallinen PDF sisältää kalastajan perustiedot, kalastamisalueet, purkamispaikat sekä pyynti- ja saalistiedot täyttöohjeen mukaisesti.
+            {"\n"}Kilot pyöristetään saalisilmoitusta varten täysiin kiloihin, mutta sovelluksen oma kaupallinen tieto säilyy ennallaan.
+            {"\n"}Ilmoitus tehdään aina edelliseltä kalenterivuodelta. Päivä- ja pyyntipaikkarajaukset eivät vaikuta tähän viralliseen ilmoitukseen.
+            {"\n"}Voit ladata PDF:n aina omaa tarkistusta varten. Viranomaiselle voi lähettää vain päättyneen kalenterivuoden saalisilmoituksen.</>}
           </div>
           {officialCatchIssues.length > 0 ? (
             <div style={{ ...styles.noticeError, whiteSpace: "pre-line", marginTop: 12 }}>
-              Täydennä seuraavien kalaerien saalisilmoitukseen tarvittavat tiedot ennen raportin muodostamista.
-              {"\n"}Täydennettäviä erätietoja löytyi {officialCatchIssues.length} kalaerältä.
-              {"\n"}{officialCatchIssues.slice(0, 5).map((issue) => `- ${issue}`).join("\n")}
-              {officialCatchIssues.length > 5 ? `\n- ...ja ${officialCatchIssues.length - 5} muuta puutetta` : ""}
+              {locale === "sv" ? "Komplettera fångstuppgifterna nedan innan du skapar den officiella anmälan." : locale === "en" ? "Complete the required catch details below before creating the official declaration." : "Täydennä seuraavien kalaerien saalisilmoitukseen tarvittavat tiedot ennen virallisen saalisilmoituksen muodostamista."}
+              {"\n"}{locale === "sv" ? `Uppgifter saknas för ${officialCatchIssues.length} fångstpartier.` : locale === "en" ? `Missing details were found in ${officialCatchIssues.length} batches.` : `Täydennettäviä erätietoja löytyi ${officialCatchIssues.length} kalaerältä.`}
+              {"\n"}{officialCatchIssues.slice(0, 5).map((issue) => `- ${displayCatchReportIssue(issue, locale)}`).join("\n")}
+              {officialCatchIssues.length > 5 ? (locale === "sv" ? `\n- ...och ${officialCatchIssues.length - 5} ytterligare brister` : locale === "en" ? `\n- ...and ${officialCatchIssues.length - 5} more issues` : `\n- ...ja ${officialCatchIssues.length - 5} muuta puutetta`) : ""}
             </div>
           ) : null}
-          <div style={{ ...styles.row, marginTop: 12 }}>
-            <button
-              style={{ ...styles.button, ...styles.primaryButton, ...styles.reportActionButton }}
-              onClick={() => {
-                if (officialCatchIssues.length > 0) {
-                  setAuthError("Sisävesikalastuksen saalisilmoitusta ei voi ladata ennen kuin puuttuvat tiedot on täydennetty.");
-                  return;
-                }
-                void exportSpreadsheet(`saalisraportti-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, officialCatchWorkbook, "Saalisraportti");
-              }}
-              disabled={officialCatchIssues.length > 0}
-            >
-              Lataa sisävesikalastuksen saalisilmoitus Exceliin
-            </button>
-            <button
-              style={{ ...styles.button, ...styles.reportActionButton }}
-              onClick={() => {
-                if (officialCatchIssues.length > 0) {
-                  setAuthError("Sisävesikalastuksen saalisilmoitusta ei voi lähettää ennen kuin puuttuvat tiedot on täydennetty.");
-                  return;
-                }
-                const filename = `saalisraportti-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
-                setReportSendingKey("official_catch");
-                void sendReportEmail({
-                  filename,
-                  rows: officialCatchWorkbook,
-                  sheetName: "Saalisraportti",
-                  reportLabel: "Sisävesikalastuksen saalisilmoitus",
-                })
-                  .then(() => setAuthInfo(`Sisävesikalastuksen saalisilmoitus lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
-                  .catch((error) => setAuthError(String(error?.message || error)))
-                  .finally(() => setReportSendingKey(""));
-              }}
-              disabled={reportSendingKey === "official_catch" || officialCatchIssues.length > 0}
-            >
-              {reportSendingKey === "official_catch" ? "Lähetetään..." : "Lähetä sisävesikalastuksen saalisilmoitus sähköpostiin"}
-            </button>
-          </div>
-          <div style={{ ...styles.card, marginTop: 12, background: "#eff6ff", borderColor: "#93c5fd" }}>
-            <strong>Paperinen saalisilmoitus PDF</strong>
-            <div style={{ ...styles.muted, marginTop: 6 }}>
-              PDF sisältää kalastajan perustiedot, kalastamisalueet, purkamispaikat sekä pyyntipäiväkohtaiset saalis- ja pyydystiedot. Tarkista tiedot ennen lähettämistä.
-            </div>
-            <div style={{ ...styles.row, marginTop: 10 }}>
+          <div style={{ ...styles.row, marginTop: 14 }}>
+              <button
+                style={{ ...styles.button, ...styles.primaryButton, ...styles.reportActionButton }}
+                onClick={() => downloadPaperCatchForm("all")}
+                disabled={officialCatchIssues.length > 0 || reportSendingKey === "official_catch_pdf_download_all"}
+              >
+                {reportSendingKey === "official_catch_pdf_download_all" ? (locale === "sv" ? "Skapar officiell PDF..." : locale === "en" ? "Creating official PDF..." : "Muodostetaan virallista PDF:ää...") : (locale === "sv" ? "Ladda ned den officiella fångstanmälan som PDF" : locale === "en" ? "Download official catch declaration PDF" : "Lataa virallinen saalisilmoitus PDF:nä")}
+              </button>
               <button
                 style={{ ...styles.button, ...styles.primaryButton, ...styles.reportActionButton }}
                 onClick={() => {
-                  if (officialCatchIssues.length > 0) {
-                    setAuthError("Paperista saalisilmoitusta ei voi muodostaa ennen kuin puuttuvat tiedot on täydennetty.");
+                  if (!officialCatchReportYearComplete) {
+                    setAuthError(locale === "sv" ? `År ${officialCatchReportYear} har ännu inte avslutats. Du kan skicka den officiella fångstanmälan för insjöfiske i början av följande år. Du kan ändå ladda ned PDF-filen för att granska uppgifterna.` : locale === "en" ? `The year ${officialCatchReportYear} has not ended yet. You can send the official inland catch declaration at the start of the following year. You can still download the PDF to review the details.` : `Vuosi ${officialCatchReportYear} ei ole vielä päättynyt. Virallisen sisävesikalastuksen saalisilmoituksen voi lähettää heti seuraavan vuoden alussa. Voit kuitenkin ladata PDF:n ja tarkistaa tiedot.`);
                     return;
                   }
-                  const doc = buildOfficialInlandCatchPdf(inlandOfficialEntries, reportDateLabel, profile, reportSpotLabel);
-                  void presentPdfDocument(doc, `sisavesien-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}.pdf`)
-                    .catch((error) => setAuthError(String(error?.message || error)));
-                }}
-                disabled={officialCatchIssues.length > 0}
-              >
-                Lataa paperinen saalisilmoitus PDF:nä
-              </button>
-              <button
-                style={{ ...styles.button, ...styles.reportActionButton }}
-                onClick={() => {
                   if (officialCatchIssues.length > 0) {
-                    setAuthError("Paperista saalisilmoitusta ei voi lähettää ennen kuin puuttuvat tiedot on täydennetty.");
+                    setAuthError(locale === "sv" ? "Komplettera de uppgifter som saknas innan du skickar den officiella fångstanmälan för insjöfiske." : locale === "en" ? "Complete the missing details before sending the official inland catch declaration." : "Virallista sisävesikalastuksen saalisilmoitusta ei voi lähettää ennen kuin puuttuvat tiedot on täydennetty.");
                     return;
                   }
                   const recipientEmail = "saalisilmoitukset@elinvoimakeskus.fi";
+                  let previousSubmissionAt = "";
+                  try {
+                    previousSubmissionAt = String(window.localStorage.getItem(officialCatchSubmissionStorageKey) || "").trim();
+                  } catch {
+                    // Lähetys toimii myös selaimissa, joissa paikallinen tallennus ei ole käytettävissä.
+                  }
+                  const previousSubmissionLabel = previousSubmissionAt
+                    ? new Date(previousSubmissionAt).toLocaleString("fi-FI")
+                    : "aiemmin";
                   const confirmed = window.confirm(
-                    `Lähetetään paperinen sisävesikalastuksen saalisilmoitus PDF-liitteenä osoitteeseen ${recipientEmail}. Varmista ennen lähettämistä, että tiedot ovat oikein.`,
+                    previousSubmissionAt
+                      ? (locale === "sv" ? `Enligt denna enhet skickades fångstanmälan för ${officialCatchReportYear} ${previousSubmissionLabel}. Skicka en ny anmälan endast om du har korrigerat uppgifterna. Vill du skicka den korrigerade anmälan till myndigheten?` : locale === "en" ? `This device records that the ${officialCatchReportYear} declaration was sent on ${previousSubmissionLabel}. Send another declaration only if you have corrected the details. Send the corrected declaration to the authority?` : `Vuoden ${officialCatchReportYear} saalisilmoitus on merkitty tällä laitteella lähetetyksi ${previousSubmissionLabel}. Lähetä uusi ilmoitus vain, jos olet korjannut tietoja. Haluatko lähettää korjatun ilmoituksen viranomaiselle?`)
+                      : (locale === "sv" ? `Skicka den officiella fångstanmälan för insjöfiske som PDF-bilaga till Livskraftcentralen i Egentliga Finland på ${recipientEmail}. Kontrollera uppgifterna innan du skickar.` : locale === "en" ? `Send the official inland catch declaration as a PDF attachment to the Southwest Finland Centre for Economic Development at ${recipientEmail}. Check that the details are correct before sending.` : `Lähetetään virallinen sisävesikalastuksen saalisilmoitus PDF-liitteenä viranomaiselle, Lounais-Suomen Elinvoimakeskukselle, osoitteeseen ${recipientEmail}. Varmista ennen lähettämistä, että tiedot ovat oikein.`),
                   );
                   if (!confirmed) return;
-                  const filename = `sisavesien-saalisilmoitus-${reportStartDate || "alku"}-${reportEndDate || today()}.pdf`;
-                  const doc = buildOfficialInlandCatchPdf(inlandOfficialEntries, reportDateLabel, profile, reportSpotLabel);
+                  const filename = `virallinen-sisavesikalastuksen-saalisilmoitus-${officialCatchReportYear}.pdf`;
                   setReportSendingKey("official_catch_pdf");
-                  void sendReportAttachmentEmail({
-                    filename,
-                    blob: doc.output("blob"),
-                    reportLabel: "Sisävesien kaupallisen kalastuksen saalisilmoitus (PDF)",
-                    recipientEmail,
-                  })
-                    .then(() => setAuthInfo(`Sisävesikalastuksen paperinen saalisilmoitus lähetetty osoitteeseen ${recipientEmail}.`))
+                  void buildOfficialInlandCatchFormPdf(inlandOfficialEntries, profile, { section: "all" })
+                    .then((pdfBytes) => sendReportAttachmentEmail({
+                      filename,
+                      blob: new Blob([pdfBytes], { type: "application/pdf" }),
+                      reportLabel: "Virallinen sisävesikalastuksen saalisilmoitus (PDF)",
+                      recipientEmail,
+                      emailSubject: officialCatchEmailSubject,
+                      emailBody: officialCatchEmailBody,
+                      copyToReporter: true,
+                    }))
+                    .then(() => {
+                      try {
+                        window.localStorage.setItem(officialCatchSubmissionStorageKey, new Date().toISOString());
+                      } catch {
+                        // Viranomaislähetys onnistuu, vaikka paikallinen muistutusmerkintä ei tallentuisi.
+                      }
+                      setAuthInfo(locale === "sv" ? `Den officiella fångstanmälan för insjöfiske skickades till myndigheten på ${recipientEmail}.` : locale === "en" ? `The official inland catch declaration was sent to the authority at ${recipientEmail}.` : `Virallinen sisävesikalastuksen saalisilmoitus lähetetty viranomaiselle osoitteeseen ${recipientEmail}.`);
+                    })
                     .catch((error) => setAuthError(String(error?.message || error)))
                     .finally(() => setReportSendingKey(""));
                 }}
                 disabled={reportSendingKey === "official_catch_pdf" || officialCatchIssues.length > 0}
               >
-                {reportSendingKey === "official_catch_pdf" ? "Lähetetään..." : "Lähetä PDF Elinvoimakeskukselle"}
+                {reportSendingKey === "official_catch_pdf" ? (locale === "sv" ? "Skickar till myndigheten..." : locale === "en" ? "Sending to authority..." : "Lähetetään viranomaiselle...") : locale === "sv" ? `SKICKA OFFICIELL FÅNGSTANMÄLAN FÖR INSJÖFISKE FÖR ${officialCatchReportYear}` : locale === "en" ? `SEND OFFICIAL INLAND CATCH DECLARATION FOR ${officialCatchReportYear}` : `LÄHETÄ VIRALLINEN SISÄVESIKALASTUKSEN SAALISILMOITUS VUODELTA ${officialCatchReportYear}`}
               </button>
-            </div>
           </div>
         </div>
-        <div style={{ ...styles.card, ...styles.reportTypeCard, background: "#f0f9ff", borderColor: "#7dd3fc" }}>
+        <div style={{ ...styles.card, ...styles.reportTypeCard }}>
+          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>{displayCatchText("Muut raportit", locale)}</div>
+          <div style={{ ...styles.noticeInfo, marginTop: 12 }}>
+            {displayCatchText("Valitse näille omille Excel-raporteille aikaväli ja tarvittaessa tarkempi pyyntipaikka.", locale)}
+          </div>
+          <div style={{ ...reportDateGridStyle, marginTop: 12 }}>
+            <div style={styles.field}>
+              <label>{displayCatchText("Alkupäivä", locale)}</label>
+              <input
+                style={{ ...styles.input, ...styles.dateInput }}
+                type="date"
+                value={reportStartDate}
+                onChange={(e) => setReportStartDate(e.target.value)}
+                max={reportEndDate || undefined}
+              />
+            </div>
+            <div style={styles.field}>
+              <label>{displayCatchText("Loppupäivä", locale)}</label>
+              <input
+                style={{ ...styles.input, ...styles.dateInput }}
+                type="date"
+                value={reportEndDate}
+                onChange={(e) => setReportEndDate(e.target.value)}
+                min={reportStartDate || undefined}
+              />
+            </div>
+          </div>
+          <div style={styles.field}>
+            <label>{displayCatchText("Tarkempi pyyntipaikka raportille", locale)}</label>
+            <RememberedTextInput
+              value={reportSpotFilter}
+              onChange={(e) => setReportSpotFilter(e.target.value)}
+              options={reportSpotOptions}
+              placeholder="Esim. osakaskunnan nimi"
+              listId="report-spot-options-premium"
+            />
+          </div>
+          <div style={styles.muted}>{locale === "sv" ? "Valt urval:" : locale === "en" ? "Selected filters:" : "Valittu rajaus:"} {displayReportScopeLabel}</div>
+          <div style={{ ...styles.field, marginTop: 12 }}>
+            <label>{displayCatchText("Sähköposti muiden raporttien lähetykseen", locale)}</label>
+            <input
+              style={styles.input}
+              type="email"
+              value={reportEmail}
+              onChange={(e) => setReportEmail(e.target.value)}
+              placeholder="esim. raportit@yritys.fi"
+            />
+          </div>
+          <div style={{ ...styles.row, marginTop: 10 }}>
+            <button
+              style={{ ...styles.button, ...styles.primaryButton }}
+              onClick={() => { void exportSpreadsheet(`saaliit-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, catchReportRows, "Saalisraportti"); }}
+            >
+              {displayCatchText("Lataa saalisraportti Exceliin", locale)}
+            </button>
+            <button
+              style={styles.button}
+              onClick={() => {
+                const filename = `saaliit-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
+                setReportSendingKey("catch");
+                void sendReportEmail({
+                  filename,
+                  rows: catchReportRows,
+                  sheetName: "Saalisraportti",
+                  reportLabel: "Saalisraportti",
+                })
+                  .then(() => setAuthInfo(locale === "sv" ? `Fångstrapporten skickades till ${normalizeEmail(reportEmail)}.` : locale === "en" ? `Catch report sent to ${normalizeEmail(reportEmail)}.` : `Saalisraportti lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
+                  .catch((error) => setAuthError(String(error?.message || error)))
+                  .finally(() => setReportSendingKey(""));
+              }}
+              disabled={reportSendingKey === "catch"}
+            >
+              {reportSendingKey === "catch" ? (locale === "sv" ? "Skickar..." : locale === "en" ? "Sending..." : "Lähetetään...") : (locale === "sv" ? "Skicka fångstrapporten via e-post" : locale === "en" ? "Email catch report" : "Lähetä saalisraportti sähköpostiin")}
+            </button>
+          </div>
+          <div style={{ ...styles.small, marginTop: 8 }}>
+            {displayCatchText("Tämä Excel-kooste on omaa tarkastelua varten. Se ei lähetä virallista sisävesikalastuksen saalisilmoitusta viranomaiselle.", locale)}
+          </div>
+        </div>
+        <div style={{ ...styles.card, ...styles.reportTypeCard, position: "relative", overflow: "hidden", background: "#f0f9ff", borderColor: "#7dd3fc" }}>
+          <div aria-hidden="true" style={{ opacity: 0.38, filter: "blur(1px)", pointerEvents: "none", userSelect: "none" }}>
           <div style={{ fontSize: 22, fontWeight: 800, color: "#075985", overflowWrap: "anywhere" }}>
-            Rannikkokalastuksen saalisilmoitus
+            {displayCatchText("Rannikkokalastuksen saalisilmoitus", locale)}
           </div>
           <div style={{ ...styles.muted, marginTop: 8 }}>
-            Kuukausikooste sisältää vain alle 10 metrin aluksilla tai ilman alusta kirjatut merisaaliit. Vähintään 10 metrin alusten tiedot kuuluvat aluskohtaiseen kalastuspäiväkirjaan.
-            Lohi ja turska ilmoitetaan aina päiväkohtaisella purkamisilmoituksella.
+            {locale === "sv" ? "Månadssammanställningen omfattar endast havsfångster som registrerats från fartyg under 10 meter eller utan fartyg. För fartyg på minst 10 meter används en fartygsspecifik fiskeloggbok. Lax och torsk anmäls alltid med en daglig landningsdeklaration." : locale === "en" ? "The monthly summary includes sea catches recorded from vessels under 10 metres or without a vessel. Vessels of at least 10 metres use a vessel-specific fishing logbook. Salmon and cod are always reported in a daily landing declaration." : "Kuukausikooste sisältää vain alle 10 metrin aluksilla tai ilman alusta kirjatut merisaaliit. Vähintään 10 metrin alusten tiedot kuuluvat aluskohtaiseen kalastuspäiväkirjaan. Lohi ja turska ilmoitetaan aina päiväkohtaisella purkamisilmoituksella."}
           </div>
           <div style={{ ...styles.noticeInfo, marginTop: 12 }}>
-            Excel-kooste tai sen lähettäminen omaan sähköpostiin ei toimita rannikkokalastusilmoitusta viranomaiselle. Ilmoituksen tiedot tallennetaan ja lähetetään merialueen sähköisessä saalisilmoitusjärjestelmässä.
+            {locale === "sv" ? "Excel-sammanställningen eller ett e-postmeddelande till dig själv skickar inte kustfiskeanmälan till myndigheten. Uppgifterna sparas och skickas i havsområdets elektroniska fångstanmälningssystem." : locale === "en" ? "The Excel summary or an email to yourself does not submit a coastal fishing declaration to the authority. Details are saved and sent in the marine electronic catch declaration system." : "Excel-kooste tai sen lähettäminen omaan sähköpostiin ei toimita rannikkokalastusilmoitusta viranomaiselle. Ilmoituksen tiedot tallennetaan ja lähetetään merialueen sähköisessä saalisilmoitusjärjestelmässä."}
           </div>
           <div style={{ marginTop: 10 }}>
             <a href="https://saalisilmoitus.mmm.fi/" target="_blank" rel="noreferrer">
-              Avaa merialueen saalisilmoitusjärjestelmä
+              {locale === "sv" ? "Öppna havsområdets fångstanmälningssystem" : locale === "en" ? "Open the marine catch declaration system" : "Avaa merialueen saalisilmoitusjärjestelmä"}
             </a>
           </div>
           {coastalCatchIssues.length > 0 ? (
@@ -6952,69 +7192,38 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
             </button>
           </div>
           <div style={{ ...styles.small, marginTop: 8 }}>
-            Raportti ryhmittelee saaliit kuukausittain ja sisältää pyydysten lukumäärän, pyyntipäivät sekä mahdollisen keskimääräisen kalastusajan. Tarkista Excel ennen sen toimittamista.
+            {locale === "sv" ? "Rapporten grupperar fångsterna månadsvis och innehåller antal redskap, fiskedagar och eventuell genomsnittlig fisketid. Kontrollera Excel-filen innan du skickar den." : locale === "en" ? "The report groups catches by month and includes the number of gear, fishing days and any average fishing time. Check the Excel file before submitting it." : "Raportti ryhmittelee saaliit kuukausittain ja sisältää pyydysten lukumäärän, pyyntipäivät sekä mahdollisen keskimääräisen kalastusajan. Tarkista Excel ennen sen toimittamista."}
           </div>
-        </div>
-        <div style={styles.row}>
-          <button
-            style={styles.button}
-            onClick={() => { void exportSpreadsheet(`tarjoukset-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, offerReportRows, "Tarjoukset"); }}
-          >
-            Lataa tarjousraportti Exceliin
-          </button>
-          <button
-            style={styles.button}
-            onClick={() => {
-              const filename = `tarjoukset-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
-              setReportSendingKey("offers");
-              void sendReportEmail({
-                filename,
-                rows: offerReportRows,
-                sheetName: "Tarjoukset",
-                reportLabel: "Tarjousraportti",
-              })
-                .then(() => setAuthInfo(`Tarjousraportti lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
-                .catch((error) => setAuthError(String(error?.message || error)))
-                .finally(() => setReportSendingKey(""));
+          </div>
+          <div
+            role="status"
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+              textAlign: "center",
+              background: "rgba(240, 249, 255, 0.58)",
+              backdropFilter: "blur(1px)",
             }}
-            disabled={reportSendingKey === "offers"}
           >
-            {reportSendingKey === "offers" ? "Lähetetään..." : "Lähetä tarjousraportti sähköpostiin"}
-          </button>
-        </div>
-        <div style={styles.row}>
-          <button
-            style={styles.button}
-            onClick={() => { void exportSpreadsheet(`jaloste-erat-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`, processedReportRows, "Jaloste-erat"); }}
-          >
-            Lataa jaloste-erät Exceliin
-          </button>
-          <button
-            style={styles.button}
-            onClick={() => {
-              const filename = `jaloste-erat-${reportStartDate || "alku"}-${reportEndDate || today()}.xlsx`;
-              setReportSendingKey("processed");
-              void sendReportEmail({
-                filename,
-                rows: processedReportRows,
-                sheetName: "Jaloste-erat",
-                reportLabel: "Jaloste-eräraportti",
-              })
-                .then(() => setAuthInfo(`Jaloste-eräraportti lähetetty osoitteeseen ${normalizeEmail(reportEmail)}.`))
-                .catch((error) => setAuthError(String(error?.message || error)))
-                .finally(() => setReportSendingKey(""));
-            }}
-            disabled={reportSendingKey === "processed"}
-          >
-            {reportSendingKey === "processed" ? "Lähetetään..." : "Lähetä jaloste-erät sähköpostiin"}
-          </button>
+            <div style={{ maxWidth: 430, padding: "20px 22px", borderRadius: 16, background: "#ffffff", border: "1px solid #7dd3fc", boxShadow: "0 8px 24px rgba(14, 116, 144, 0.16)" }}>
+              <div style={{ fontSize: 21, fontWeight: 800, color: "#075985" }}>{displayCatchText("Rannikkokalastuksen saalisilmoitus tulossa", locale)}</div>
+              <div style={{ ...styles.muted, marginTop: 8, color: "#0f4c5c" }}>
+                {displayCatchText("Toiminto valmistuu, kun viranomaisen sähköinen rajapinta on käytettävissä.", locale)}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
         <div style={styles.rowBetween}>
-          <strong>Saalisraportti</strong>
-          <div style={styles.muted}>Yksi rivi per saaliskerta. Puuttuvat kalalajit näytetään nollina.</div>
+          <strong>{displayCatchText("Saalisraportti", locale)}</strong>
+          <div style={styles.muted}>{displayCatchText("Yksi rivi per saaliskerta. Puuttuvat kalalajit näytetään nollina.", locale)}</div>
         </div>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1040 }}>
@@ -7036,7 +7245,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
                       top: 0,
                     }}
                   >
-                    {label}
+                    {displayCatchText(label, locale)}
                   </th>
                 ))}
               </tr>
@@ -7045,7 +7254,7 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
               {catchSessions.length === 0 ? (
                 <tr>
                   <td colSpan={catchReportHeader.length} style={{ padding: "16px 10px", color: "#64748b" }}>
-                    Ei vielä tallennettuja saaliskertoja raportille.
+                    {displayCatchText("Ei vielä tallennettuja saaliskertoja raportille.", locale)}
                   </td>
                 </tr>
               ) : catchSessions.map((session) => (
@@ -7076,14 +7285,10 @@ function ReportsView({ entries, processedEntries, offers, profile }) {
   );
 }
 
-function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity, billingFilter, setBillingFilter, onUpdateBillingStatus }) {
-  const acceptedOffers = (buyerOffers || []).filter((offer) => {
-    if (offer.status !== "accepted") return false;
-    if (billingFilter === "all") return true;
-    return getOwnerCommissionStatus(offer) === billingFilter;
-  });
+function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity, billingFilter, setBillingFilter, onUpdateBillingStatus, onCreateCommissionInvoice }) {
+  const acceptedOffers = (buyerOffers || []).filter((offer) => offer.status === "accepted");
 
-  const normalizedAcceptedOffers = acceptedOffers.map((offer) => {
+  const normalizedAllAcceptedOffers = acceptedOffers.map((offer) => {
     const monthKey = String(
       offer.owner_commission_month ||
       offer.billing_month ||
@@ -7128,7 +7333,11 @@ function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity,
     };
   });
 
-  const availableMonths = Array.from(new Set(normalizedAcceptedOffers.map((offer) => offer.ownerCommissionMonthKey)))
+  const normalizedAcceptedOffers = normalizedAllAcceptedOffers.filter((offer) => (
+    billingFilter === "all" || getOwnerCommissionStatus(offer) === billingFilter
+  ));
+
+  const availableMonths = Array.from(new Set(normalizedAllAcceptedOffers.map((offer) => offer.ownerCommissionMonthKey)))
     .sort((a, b) => b.localeCompare(a, "fi"));
   const [billingMonthFilter, setBillingMonthFilter] = useState("latest");
   const [expandedBillingGroupKey, setExpandedBillingGroupKey] = useState("");
@@ -7151,9 +7360,23 @@ function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity,
     ? normalizedAcceptedOffers
     : normalizedAcceptedOffers.filter((offer) => offer.ownerCommissionMonthKey === activeMonthKey);
 
+  const getSellerBillingGroupKey = (offer) => {
+    const businessId = String(offer.seller_business_id || offer.sellerBusinessIdFallback || "")
+      .trim()
+      .toUpperCase();
+    if (businessId) return `business:${businessId}`;
+
+    const companyName = String(
+      offer.seller_company_name || offer.seller_name || offer.sellerCompanyNameFallback || "",
+    ).trim().toLocaleLowerCase("fi-FI");
+    if (companyName) return `company:${companyName}`;
+
+    return `user:${String(offer.seller_user_id || "tuntematon-myyjä")}`;
+  };
+
   const grouped = monthScopedOffers.reduce((acc, offer) => {
-    const sellerKey = offer.seller_user_id || offer.seller_name || "Tuntematon myyjä";
-    const sellerLabel = offer.seller_name || "Tuntematon myyjä";
+    const sellerKey = getSellerBillingGroupKey(offer);
+    const sellerLabel = offer.seller_company_name || offer.seller_name || "Tuntematon myyjä";
     const groupKey = `${offer.ownerCommissionMonthKey}__${sellerKey}`;
 
     if (!acc[groupKey]) {
@@ -7177,7 +7400,16 @@ function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity,
     return acc;
   }, {});
 
-  const groups = Object.values(grouped).sort((a, b) => a.sellerLabel.localeCompare(b.sellerLabel, "fi"));
+  const groups = Object.values(grouped)
+    .map((group) => ({
+      ...group,
+      unbilledOffers: normalizedAllAcceptedOffers.filter((offer) => (
+        offer.ownerCommissionMonthKey === group.monthKey &&
+        getSellerBillingGroupKey(offer) === group.sellerKey &&
+        getOwnerCommissionStatus(offer) === "unbilled"
+      )),
+    }))
+    .sort((a, b) => a.sellerLabel.localeCompare(b.sellerLabel, "fi"));
 
   useEffect(() => {
     if (groups.length === 0) {
@@ -7298,6 +7530,14 @@ function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity,
                 >
                   {expandedBillingGroupKey === `${group.monthKey}-${group.sellerKey}` ? "Piilota kaupat" : "Avaa kaupat"}
                 </button>
+                {group.unbilledOffers.length > 0 ? (
+                  <button
+                    style={{ ...styles.button, ...styles.primaryButton }}
+                    onClick={() => onCreateCommissionInvoice(group.unbilledOffers)}
+                  >
+                    Luo komissiokoontilasku (PDF) ({group.unbilledOffers.length})
+                  </button>
+                ) : null}
                 <button style={styles.button} onClick={() => exportBillingCsv(group)}>Vie laskutus CSV</button>
               </div>
             </div>
@@ -7308,6 +7548,11 @@ function BillingView({ buyerOffers, buyerStatusLabel, shouldRevealBuyerIdentity,
               <span style={styles.badge}>{euro(group.totalTradeValue)} kaupan arvo</span>
               <span style={styles.badge}>{euro(group.totalCommissionValue)} komissio</span>
               <span style={styles.badge}>{group.offers.length} kauppaa</span>
+            </div>
+            <div style={styles.muted}>
+              {group.unbilledOffers.length > 0
+                ? `Koontilaskuun sisältyy ${group.unbilledOffers.length} laskuttamatonta kauppaa.`
+                : "Kaikki tämän kuukauden komissiot on jo laskutettu."}
             </div>
 
             {expandedBillingGroupKey === `${group.monthKey}-${group.sellerKey}` ? group.offers.map((offer) => (
@@ -8017,6 +8262,233 @@ async function openSellerGroupInvoicePdf(offers, sellerProfile, options = {}) {
   return invoice;
 }
 
+function buildOwnerCommissionInvoiceNumber(offers) {
+  const firstOffer = offers?.[0] || {};
+  const monthDigits = String(firstOffer.ownerCommissionMonthKey || firstOffer.owner_commission_month || getOfferBillingMonthValue(firstOffer) || today().slice(0, 7)).replace(/\D/g, "");
+  const sellerPart = String(firstOffer.seller_business_id || firstOffer.seller_company_name || firstOffer.seller_user_id || firstOffer.seller_name || "KALASTAJA")
+    .replace(/[^a-zA-Z0-9]+/g, "")
+    .slice(0, 8)
+    .toUpperCase() || "KALASTAJA";
+  const invoicePart = String(firstOffer.id || Date.now()).replace(/[^a-zA-Z0-9]+/g, "").slice(-5).toUpperCase();
+  return `KOM-${monthDigits}-${sellerPart}-${invoicePart}`;
+}
+
+function buildOwnerCommissionInvoiceReference(offers) {
+  const firstOffer = offers?.[0] || {};
+  const monthDigits = String(firstOffer.ownerCommissionMonthKey || firstOffer.owner_commission_month || getOfferBillingMonthValue(firstOffer) || today().slice(0, 7)).replace(/\D/g, "");
+  const idDigits = (offers || []).map((offer) => String(offer?.id || "").replace(/\D/g, "")).join("").slice(-12);
+  let baseDigits = `${monthDigits}${idDigits}`.replace(/^0+/, "").slice(-18);
+  if (!baseDigits) baseDigits = "300";
+  if (baseDigits.length < 3) baseDigits = baseDigits.padEnd(3, "0");
+  return `${baseDigits}${calculateFinnishReferenceCheckDigit(baseDigits)}`;
+}
+
+function buildOwnerCommissionInvoiceDueDate() {
+  const dueDate = new Date();
+  dueDate.setDate(dueDate.getDate() + 14);
+  return dueDate.toISOString().slice(0, 10);
+}
+
+function getOwnerCommissionInvoicePayload(offers, ownerProfile) {
+  const sortedOffers = [...(offers || [])].sort((a, b) => (
+    new Date(a?.updated_at || a?.created_at || 0).getTime() - new Date(b?.updated_at || b?.created_at || 0).getTime()
+  ));
+  const firstOffer = sortedOffers[0] || {};
+  const vatRate = 0.255;
+  const lineItems = sortedOffers.map((offer) => {
+    const rate = Number(offer.owner_commission_rate);
+    const commissionRate = Number.isFinite(rate) && rate > 0 ? rate : COMMISSION_RATE;
+    const tradeValue = resolveOwnerCommissionNumber(
+      offer.owner_trade_value,
+      Number(offer.tradeValue || 0),
+    );
+    const commissionValue = resolveOwnerCommissionNumber(
+      offer.owner_commission_amount,
+      Number(offer.commissionValue ?? tradeValue * commissionRate),
+    );
+    return {
+      date: formatFinnishDate(offer.updated_at || offer.created_at) || "-",
+      buyer: offer.buyerLabel || offer.buyer_company_name || offer.buyer_email || "Ostaja",
+      description: formatSpeciesSummaryText(offer.species_summary) || "Kalaerä",
+      batchId: offer.batch_id || "",
+      tradeValue,
+      commissionRate,
+      commissionValue,
+    };
+  });
+  const netTotal = lineItems.reduce((sum, item) => sum + item.commissionValue, 0);
+  const sellerAddress = formatInvoicePartyAddress(
+    ownerProfile?.address,
+    ownerProfile?.postcode,
+    ownerProfile?.city,
+  );
+  const buyerAddress = formatInvoicePartyAddress(
+    firstOffer.seller_address,
+    firstOffer.seller_postcode,
+    firstOffer.seller_city,
+  );
+
+  return {
+    invoiceNumber: buildOwnerCommissionInvoiceNumber(sortedOffers),
+    invoiceDate: today(),
+    dueDate: buildOwnerCommissionInvoiceDueDate(),
+    referenceNumber: buildOwnerCommissionInvoiceReference(sortedOffers),
+    periodLabel: firstOffer.ownerCommissionMonthKey || firstOffer.owner_commission_month || getOfferBillingMonthValue(firstOffer),
+    sellerName: ownerProfile?.company_name || ownerProfile?.display_name || ownerProfile?.email || "Suoraan Kalastajalta",
+    sellerBusinessId: ownerProfile?.business_id || "",
+    sellerAddress,
+    sellerEmail: ownerProfile?.contact_email || ownerProfile?.email || "",
+    sellerPhone: ownerProfile?.phone || "",
+    sellerIban: ownerProfile?.bank_account_iban || "",
+    sellerBic: ownerProfile?.bank_bic || "",
+    buyerName: firstOffer.seller_company_name || firstOffer.seller_name || "Kalastaja",
+    buyerBusinessId: firstOffer.seller_business_id || "",
+    buyerAddress,
+    buyerEmail: firstOffer.seller_billing_email || firstOffer.seller_email || "",
+    buyerPhone: firstOffer.seller_phone || "",
+    lineItems,
+    netTotal,
+    vatRate,
+    vatAmount: netTotal * vatRate,
+    grandTotal: netTotal * (1 + vatRate),
+  };
+}
+
+async function buildOwnerCommissionInvoicePdfDoc(offers, ownerProfile) {
+  if (!Array.isArray(offers) || offers.length === 0) {
+    throw new Error("Koontilaskulle ei löytynyt laskuttamattomia komissioita.");
+  }
+  const invoice = getOwnerCommissionInvoicePayload(offers, ownerProfile);
+  const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+  const pageWidth = 210;
+  const pageBottom = 282;
+  const leftX = 16;
+  const rightX = 194;
+  const logoDataUrl = await fetchInvoiceHeaderLogoDataUrl();
+  if (logoDataUrl) doc.addImage(logoDataUrl, "PNG", 166, 13, 28, 14);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(18);
+  doc.text("PALVELUKOMISSION KOONTILASKU", leftX, 20);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text("Komissio hyväksytyistä kalakaupoista", leftX, 27);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(9.5);
+  doc.text(`Laskun numero: ${invoice.invoiceNumber}`, leftX, 37);
+  doc.text(`Laskun päiväys: ${formatFinnishDate(invoice.invoiceDate)}`, leftX, 43);
+  doc.text(`Eräpäivä: ${formatFinnishDate(invoice.dueDate)}`, leftX, 49);
+  doc.text(`Laskutuskausi: ${invoice.periodLabel || "-"}`, leftX, 55);
+  doc.text(`Viitenumero: ${formatFinnishReferenceDisplay(invoice.referenceNumber)}`, leftX, 61);
+
+  const drawParty = (title, lines, x) => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text(title, x, 70);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    let y = 77;
+    lines.filter(Boolean).forEach((line) => {
+      const wrapped = doc.splitTextToSize(line, 77);
+      doc.text(wrapped, x, y);
+      y += Math.max(1, wrapped.length) * 4.6;
+    });
+  };
+  drawParty("Laskuttaja", [invoice.sellerName, invoice.sellerBusinessId && `Y-tunnus: ${invoice.sellerBusinessId}`, invoice.sellerAddress, invoice.sellerEmail, invoice.sellerPhone], 16);
+  drawParty("Laskutettava", [invoice.buyerName, invoice.buyerBusinessId && `Y-tunnus: ${invoice.buyerBusinessId}`, invoice.buyerAddress, invoice.buyerEmail, invoice.buyerPhone], 108);
+
+  let y = 106;
+  const drawHeader = () => {
+    doc.setFillColor(15, 23, 42);
+    doc.rect(leftX, y - 6, 178, 8, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.text("Päivä", 18, y - 1);
+    doc.text("Kauppa / erä", 38, y - 1);
+    doc.text("Kaupan arvo", 145, y - 1, { align: "right" });
+    doc.text("Komissio", 168, y - 1, { align: "right" });
+    doc.text("Komissio €", 192, y - 1, { align: "right" });
+    doc.setTextColor(15, 23, 42);
+    y += 5;
+  };
+  drawHeader();
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.5);
+  invoice.lineItems.forEach((item) => {
+    const detail = [item.buyer, item.description, item.batchId ? `Erätunnus: ${item.batchId}` : ""].filter(Boolean).join("\n");
+    const detailLines = doc.splitTextToSize(detail, 96);
+    const rowHeight = Math.max(11, detailLines.length * 3.8 + 3);
+    if (y + rowHeight > 207) {
+      doc.addPage("a4", "portrait");
+      y = 20;
+      drawHeader();
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.5);
+    }
+    doc.setDrawColor(203, 213, 225);
+    doc.line(leftX, y + rowHeight - 1.5, rightX, y + rowHeight - 1.5);
+    doc.text(item.date, 18, y + 3);
+    doc.text(detailLines, 38, y + 3);
+    doc.text(euro(item.tradeValue), 145, y + 3, { align: "right" });
+    doc.text(`${(item.commissionRate * 100).toLocaleString("fi-FI", { maximumFractionDigits: 1 })} %`, 168, y + 3, { align: "right" });
+    doc.text(euro(item.commissionValue), 192, y + 3, { align: "right" });
+    y += rowHeight;
+  });
+
+  if (y + 68 > pageBottom) {
+    doc.addPage("a4", "portrait");
+    y = 28;
+  }
+  doc.setFillColor(239, 246, 255);
+  doc.roundedRect(118, y + 4, 76, 38, 2, 2, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.text("Komissiot ALV 0 %", 122, y + 13);
+  doc.text(euro(invoice.netTotal), 190, y + 13, { align: "right" });
+  doc.text(`ALV ${(invoice.vatRate * 100).toLocaleString("fi-FI")} %`, 122, y + 21);
+  doc.text(euro(invoice.vatAmount), 190, y + 21, { align: "right" });
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text("Maksettava yhteensä", 122, y + 33);
+  doc.text(euro(invoice.grandTotal), 190, y + 33, { align: "right" });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text("Maksutiedot", leftX, y + 13);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9.5);
+  const paymentLines = [
+    `Saajan nimi: ${invoice.sellerName}`,
+    `IBAN: ${invoice.sellerIban || "-"}`,
+    invoice.sellerBic ? `BIC: ${invoice.sellerBic}` : "",
+    `Viitenumero: ${formatFinnishReferenceDisplay(invoice.referenceNumber)}`,
+  ].filter(Boolean);
+  paymentLines.forEach((line, index) => doc.text(line, leftX, y + 20 + index * 5));
+
+  const barcodeData = buildSellerInvoiceBankBarcode(invoice);
+  if (barcodeData) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.text("Pankkiviivakoodi", leftX, pageBottom - 17);
+    drawCode128SetCBarcode(doc, barcodeData, leftX, pageBottom - 12, 120, 11);
+  }
+  return { doc, invoice };
+}
+
+async function openOwnerCommissionInvoicePdf(offers, ownerProfile, options = {}) {
+  const { doc, invoice } = await buildOwnerCommissionInvoicePdfDoc(offers, ownerProfile);
+  await presentPdfDocument(doc, `${invoice.invoiceNumber}.pdf`, {
+    browserAction: "open",
+    targetWindow: options.targetWindow,
+    dedupeKey: `owner-commission-invoice-${invoice.invoiceNumber}`,
+  });
+  return invoice;
+}
+
 async function buildSellerInvoicePdf(offer, sellerProfile, documentKind = "invoice") {
   const { doc, invoice } = await buildSellerInvoicePdfDoc(offer, sellerProfile, { documentKind });
   const fileName = documentKind === "reminder" ? `${invoice.invoiceNumber}-maksumuistutus.pdf` : `${invoice.invoiceNumber}.pdf`;
@@ -8515,6 +8987,7 @@ function SellerBillingView({
   onUpdateGroupBillingStatus,
   onSaveShipmentDate,
 }) {
+  const { locale } = useI18n();
   const hasFisherPremium = isFisherPremiumProfile(profile);
   const sellerDeliveredOffers = (buyerOffers || []).filter((offer) => (
     offer.status === "accepted" &&
@@ -8549,14 +9022,14 @@ function SellerBillingView({
       <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
         <div style={styles.rowBetween}>
           <div>
-            <strong>Laskutus</strong>
-            <div style={styles.muted}>Tänne tulevat hyväksytyt kaupat, kun ostaja on merkinnyt toimituksen toimitetuksi.</div>
+            <strong>{displayCatchText("Laskutus", locale)}</strong>
+            <div style={styles.muted}>{displayCatchText("Tänne tulevat hyväksytyt kaupat, kun ostaja on merkinnyt toimituksen toimitetuksi.", locale)}</div>
           </div>
           <select style={styles.input} value={billingFilter} onChange={(e) => setBillingFilter(e.target.value)}>
-            <option value="unbilled">Laskuttamattomat</option>
-            <option value="invoiced">Laskutetut</option>
-            <option value="paid">Maksetut</option>
-            <option value="all">Kaikki</option>
+            <option value="unbilled">{displayCatchText("Laskuttamattomat", locale)}</option>
+            <option value="invoiced">{displayCatchText("Laskutetut", locale)}</option>
+            <option value="paid">{displayCatchText("Maksetut", locale)}</option>
+            <option value="all">{displayCatchText("Kaikki", locale)}</option>
           </select>
         </div>
       </div>
@@ -8564,8 +9037,8 @@ function SellerBillingView({
       {hasFisherPremium ? (
         <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
           <div>
-            <strong>Pankkitiedot laskulle</strong>
-            <div style={styles.muted}>Nämä tallennetaan vain omiin profiilitietoihisi ja niitä käytetään laskusähköpostin muodostamiseen. Kaupan hyväksyntä estyy, jos pakolliset laskutustiedot puuttuvat. IBAN ei ole pakollinen kaupalle, mutta se tarvitaan jos lähetät laskuja suoraan sovelluksesta.</div>
+            <strong>{displayCatchText("Pankkitiedot laskulle", locale)}</strong>
+            <div style={styles.muted}>{displayCatchText("Nämä tallennetaan vain omiin profiilitietoihisi ja niitä käytetään laskusähköpostin muodostamiseen. Kaupan hyväksyntä estyy, jos pakolliset laskutustiedot puuttuvat. IBAN ei ole pakollinen kaupalle, mutta se tarvitaan jos lähetät laskuja suoraan sovelluksesta.", locale)}</div>
           </div>
           <div style={styles.grid2}>
             <div style={styles.field}>
@@ -8589,7 +9062,7 @@ function SellerBillingView({
               />
             </div>
             <div style={styles.field}>
-              <label>Kirjanpitäjän sähköposti</label>
+              <label>{displayCatchText("Kirjanpitäjän sähköposti", locale)}</label>
               <input
                 style={styles.input}
                 type="email"
@@ -8607,7 +9080,7 @@ function SellerBillingView({
                 checked={sendInvoiceCopyToSelf}
                 onChange={(e) => setSendInvoiceCopyToSelf(e.target.checked)}
               />
-              <span>Lähetä laskun kopio itselleni</span>
+              <span>{displayCatchText("Lähetä laskun kopio itselleni", locale)}</span>
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
               <input
@@ -8615,34 +9088,34 @@ function SellerBillingView({
                 checked={sendInvoiceCopyToAccountant}
                 onChange={(e) => setSendInvoiceCopyToAccountant(e.target.checked)}
               />
-              <span>Lähetä laskun kopio kirjanpitäjälle</span>
+              <span>{displayCatchText("Lähetä laskun kopio kirjanpitäjälle", locale)}</span>
             </label>
           </div>
           {sendInvoiceCopyToAccountant && !String(accountForm.accountantEmail || "").trim() ? (
-            <div style={styles.noticeError}>Lisää kirjanpitäjän sähköposti tai poista kirjanpitäjän kopion ruksi.</div>
+            <div style={styles.noticeError}>{displayCatchText("Lisää kirjanpitäjän sähköposti tai poista kirjanpitäjän kopion ruksi.", locale)}</div>
           ) : null}
           <div style={{ ...styles.row, justifyContent: "flex-end" }}>
             <button style={{ ...styles.button, ...styles.primaryButton }} onClick={onSaveBankDetails} disabled={accountSaving}>
-              {accountSaving ? "Tallennetaan..." : "Tallenna laskutusasetukset"}
+              {accountSaving ? (locale === "sv" ? "Sparar..." : locale === "en" ? "Saving..." : "Tallennetaan...") : (locale === "sv" ? "Spara faktureringsinställningarna" : locale === "en" ? "Save invoicing settings" : "Tallenna laskutusasetukset")}
             </button>
           </div>
         </div>
       ) : (
         <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-          <strong>Laskutusasetukset</strong>
+          <strong>{displayCatchText("Laskutusasetukset", locale)}</strong>
           <div style={styles.noticeInfo}>
-            IBAN-, BIC- ja muut laskutusasetukset kuuluvat kalastajalisenssiin. Ilmaisversiossa niitä ei tarvitse täyttää.
+            {locale === "sv" ? "IBAN, BIC och andra faktureringsinställningar ingår i fiskarlicensen. De behöver inte fyllas i gratisversionen." : locale === "en" ? "IBAN, BIC and other invoicing settings are included in the fisher licence. They do not need to be filled in for the free version." : "IBAN-, BIC- ja muut laskutusasetukset kuuluvat kalastajalisenssiin. Ilmaisversiossa niitä ei tarvitse täyttää."}
           </div>
         </div>
       )}
 
       <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
         <div>
-          <strong>Koontilaskut</strong>
-          <div style={styles.muted}>Muodosta samalla ostajalle yksi lasku koko kuukauden toimitetuista kaupoista. Yksittäiset laskut säilyvät silti alla ennallaan.</div>
+          <strong>{displayCatchText("Koontilaskut", locale)}</strong>
+          <div style={styles.muted}>{displayCatchText("Muodosta samalla ostajalle yksi lasku koko kuukauden toimitetuista kaupoista. Yksittäiset laskut säilyvät silti alla ennallaan.", locale)}</div>
         </div>
         {groupedInvoices.length === 0 ? (
-          <div style={styles.muted}>Ei koottavia kauppoja tällä suodattimella.</div>
+          <div style={styles.muted}>{displayCatchText("Ei koottavia kauppoja tällä suodattimella.", locale)}</div>
         ) : (
           groupedInvoices.map((group) => {
             const invoicePayload = getSellerGroupInvoicePayload(group.offers, profile);
@@ -8655,22 +9128,22 @@ function SellerBillingView({
                 <div style={styles.rowBetween}>
                   <div>
                     <strong>{group.buyerLabel}</strong>
-                    <div style={styles.muted}>Kuukausi: {group.monthKey}</div>
+                    <div style={styles.muted}>{locale === "sv" ? "Månad:" : locale === "en" ? "Month:" : "Kuukausi:"} {group.monthKey}</div>
                   </div>
                   <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac" }}>
-                    {group.billingStatus === "paid" ? "Maksettu" : group.billingStatus === "invoiced" ? "Laskutettu" : "Laskuttamaton"}
+                    {group.billingStatus === "paid" ? (locale === "sv" ? "Betald" : locale === "en" ? "Paid" : "Maksettu") : group.billingStatus === "invoiced" ? (locale === "sv" ? "Fakturerad" : locale === "en" ? "Invoiced" : "Laskutettu") : (locale === "sv" ? "Ofakturerad" : locale === "en" ? "Not invoiced" : "Laskuttamaton")}
                   </span>
                 </div>
 
                 <div style={styles.entryBadges}>
                   <span style={styles.badge}>{group.offers.length} kauppaa</span>
-                  {!priceError ? <><span style={styles.badge}>{euro(invoicePayload.productTotal)} veroton</span>
-                  <span style={styles.badge}>ALV {(invoicePayload.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoicePayload.vatAmount)}</span>
-                  <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} koontilasku</span></> : null}
+                  {!priceError ? <><span style={styles.badge}>{euro(invoicePayload.productTotal)} {locale === "sv" ? "exkl. moms" : locale === "en" ? "excl. VAT" : "veroton"}</span>
+                  <span style={styles.badge}>{locale === "sv" ? "Moms" : locale === "en" ? "VAT" : "ALV"} {(invoicePayload.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoicePayload.vatAmount)}</span>
+                  <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} {locale === "sv" ? "samlingsfaktura" : locale === "en" ? "consolidated invoice" : "koontilasku"}</span></> : null}
                 </div>
                 {priceError ? <div role="alert" style={{ color: "#b91c1c" }}>{priceError}</div> : null}
 
-                <div style={styles.muted}>Laskutussähköposti: {invoicePayload.buyerBillingEmail || "-"}</div>
+                <div style={styles.muted}>{locale === "sv" ? "Faktureringsadress för e-post:" : locale === "en" ? "Billing email:" : "Laskutussähköposti:"} {invoicePayload.buyerBillingEmail || "-"}</div>
 
                 <div style={styles.row}>
                   {isReminderGroup ? (
@@ -8689,7 +9162,7 @@ function SellerBillingView({
                     onClick={() => onOpenGroupInvoicePdf(group.offers)}
                     disabled={!accountForm.bankAccountIban.trim()}
                   >
-                    {isPaidGroup ? "Luo koontilaskun kopio PDF" : isReminderGroup ? "Luo koontimaksumuistutus (PDF)" : "Luo koontilasku (PDF)"}
+                    {isPaidGroup ? (locale === "sv" ? "Skapa kopia av samlingsfaktura (PDF)" : locale === "en" ? "Create consolidated invoice copy (PDF)" : "Luo koontilaskun kopio PDF") : isReminderGroup ? (locale === "sv" ? "Skapa samlad betalningspåminnelse (PDF)" : locale === "en" ? "Create consolidated payment reminder (PDF)" : "Luo koontimaksumuistutus (PDF)") : (locale === "sv" ? "Skapa samlingsfaktura (PDF)" : locale === "en" ? "Create consolidated invoice (PDF)" : "Luo koontilasku (PDF)")}
                   </button>
                   {!isPaidGroup ? (
                     <button
@@ -8698,22 +9171,22 @@ function SellerBillingView({
                       onClick={() => onSendGroupInvoicePdf(group.offers)}
                       disabled={!canCreateInvoicePdf}
                     >
-                      {isReminderGroup ? "Lähetä koontimaksumuistutus" : "Lähetä koontilasku sähköpostilla"}
+                      {isReminderGroup ? (locale === "sv" ? "Skicka samlad betalningspåminnelse" : locale === "en" ? "Send consolidated payment reminder" : "Lähetä koontimaksumuistutus") : (locale === "sv" ? "Skicka samlingsfakturan via e-post" : locale === "en" ? "Email consolidated invoice" : "Lähetä koontilasku sähköpostilla")}
                     </button>
                   ) : null}
                   {group.billingStatus !== "paid" ? (
-                    <button style={styles.button} onClick={() => onUpdateGroupBillingStatus(group.offers, "paid")}>Merkitse ryhmä maksetuksi</button>
+                    <button style={styles.button} onClick={() => onUpdateGroupBillingStatus(group.offers, "paid")}>{displayCatchText("Merkitse ryhmä maksetuksi", locale)}</button>
                   ) : null}
                   {group.billingStatus !== "unbilled" ? (
-                    <button style={styles.button} onClick={() => onUpdateGroupBillingStatus(group.offers, "unbilled")}>Palauta ryhmä laskuttamattomaksi</button>
+                    <button style={styles.button} onClick={() => onUpdateGroupBillingStatus(group.offers, "unbilled")}>{displayCatchText("Palauta ryhmä laskuttamattomaksi", locale)}</button>
                   ) : null}
                 </div>
 
                 {!accountForm.bankAccountIban.trim() ? (
-                  <div style={styles.noticeError}>Lisää IBAN pankkitietoihin ennen koontilaskun muodostamista.</div>
+                  <div style={styles.noticeError}>{displayCatchText("Lisää IBAN pankkitietoihin ennen koontilaskun muodostamista.", locale)}</div>
                 ) : null}
                 {!invoicePayload.buyerBillingEmail ? (
-                  <div style={styles.noticeError}>Ostajalle ei ole tallennettu laskutussähköpostia.</div>
+                  <div style={styles.noticeError}>{displayCatchText("Ostajalle ei ole tallennettu laskutussähköpostia.", locale)}</div>
                 ) : null}
               </div>
             );
@@ -8723,7 +9196,7 @@ function SellerBillingView({
 
       {sellerDeliveredOffers.length === 0 ? (
         <div style={{ ...styles.card, ...styles.sectionCard }}>
-          <div style={styles.muted}>Ei vielä toimitettuja kauppoja laskutettavaksi tällä suodattimella.</div>
+          <div style={styles.muted}>{displayCatchText("Ei vielä toimitettuja kauppoja laskutettavaksi tällä suodattimella.", locale)}</div>
         </div>
       ) : (
         sellerDeliveredOffers.map((offer) => {
@@ -8747,35 +9220,35 @@ function SellerBillingView({
               <div style={styles.rowBetween}>
                 <div>
                   <strong>{offer.buyer_company_name || offer.buyer_contact_name || offer.buyer_email || "Ostaja"}</strong>
-                  <div style={styles.muted}>Toimituspäivä: {getInvoiceDeliveryDate(offer) || "Ei merkitty"}</div>
+                  <div style={styles.muted}>{locale === "sv" ? "Leveransdatum:" : locale === "en" ? "Delivery date:" : "Toimituspäivä:"} {getInvoiceDeliveryDate(offer) || (locale === "sv" ? "Inte angivet" : locale === "en" ? "Not specified" : "Ei merkitty")}</div>
                   <ShipmentDateForm offer={offer} onSave={onSaveShipmentDate} styles={styles} />
                 </div>
                 <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac" }}>
-                  {offer.billing_status === "paid" ? "Maksettu" : offer.billing_status === "invoiced" ? "Laskutettu" : "Laskuttamaton"}
+                  {offer.billing_status === "paid" ? (locale === "sv" ? "Betald" : locale === "en" ? "Paid" : "Maksettu") : offer.billing_status === "invoiced" ? (locale === "sv" ? "Fakturerad" : locale === "en" ? "Invoiced" : "Laskutettu") : (locale === "sv" ? "Ofakturerad" : locale === "en" ? "Not invoiced" : "Laskuttamaton")}
                 </span>
               </div>
 
               <div style={styles.entryBadges}>
                 <span style={styles.badge}>{invoiceDetails.kilos} kg</span>
-                {!priceError ? <><span style={styles.badge}>{euro(invoiceDetails.netTotal)} veroton</span>
-                <span style={styles.badge}>ALV {(invoiceDetails.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoiceDetails.vatAmount)}</span>
-                <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoiceDetails.grandTotal)} lasku</span></> : null}
+                {!priceError ? <><span style={styles.badge}>{euro(invoiceDetails.netTotal)} {locale === "sv" ? "exkl. moms" : locale === "en" ? "excl. VAT" : "veroton"}</span>
+                <span style={styles.badge}>{locale === "sv" ? "Moms" : locale === "en" ? "VAT" : "ALV"} {(invoiceDetails.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoiceDetails.vatAmount)}</span>
+                <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoiceDetails.grandTotal)} {locale === "sv" ? "faktura" : locale === "en" ? "invoice" : "lasku"}</span></> : null}
               </div>
               {priceError ? <div role="alert" style={{ color: "#b91c1c" }}>{priceError}</div> : null}
 
               <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
-                <strong>Erä:</strong> {formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate)}
+                <strong>{displayCatchText((locale === "sv" ? "Parti:" : locale === "en" ? "Batch:" : "Erä:"), locale)}</strong> {displayOfferSummaryText(formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate), locale)}
               </div>
               {getOfferSummaryCatchDates(offer.species_summary).length > 0 ? (
                 <div style={styles.muted}>
-                  <strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary))}
+                  <strong>{displayCatchText("Pyyntipäivämäärä:", locale)}</strong> {formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary))}
                 </div>
               ) : null}
-              {offer.buyer_contact_name ? <div style={styles.muted}><strong>Yhteyshenkilö:</strong> {offer.buyer_contact_name}</div> : null}
-              {offer.buyer_email ? <div style={styles.muted}><strong>Sähköposti:</strong> {offer.buyer_email}</div> : null}
-              {offer.buyer_phone ? <div style={styles.muted}><strong>Puhelin:</strong> {offer.buyer_phone}</div> : null}
-              {billingAddress ? <div style={styles.muted}><strong>Laskutusosoite:</strong> {billingAddress}</div> : null}
-              {offer.buyer_billing_email ? <div style={styles.muted}><strong>Laskutussähköposti:</strong> {offer.buyer_billing_email}</div> : null}
+              {offer.buyer_contact_name ? <div style={styles.muted}><strong>{displayCatchText("Yhteyshenkilö:", locale)}</strong> {offer.buyer_contact_name}</div> : null}
+              {offer.buyer_email ? <div style={styles.muted}><strong>{displayCatchText("Sähköposti:", locale)}</strong> {offer.buyer_email}</div> : null}
+              {offer.buyer_phone ? <div style={styles.muted}><strong>{displayCatchText("Puhelin:", locale)}</strong> {offer.buyer_phone}</div> : null}
+              {billingAddress ? <div style={styles.muted}><strong>{displayCatchText("Laskutusosoite:", locale)}</strong> {billingAddress}</div> : null}
+              {offer.buyer_billing_email ? <div style={styles.muted}><strong>{displayCatchText("Laskutussähköposti:", locale)}</strong> {offer.buyer_billing_email}</div> : null}
 
               <div style={styles.row}>
                 {isReminderOffer ? (
@@ -8794,7 +9267,7 @@ function SellerBillingView({
                   onClick={() => onOpenInvoicePdf(offer)}
                   disabled={!accountForm.bankAccountIban.trim()}
                 >
-                  {isPaidOffer ? "Luo laskukopio PDF" : isReminderOffer ? "Luo maksumuistutus (PDF)" : "Luo lasku (PDF)"}
+                  {isPaidOffer ? (locale === "sv" ? "Skapa fakturakopia (PDF)" : locale === "en" ? "Create invoice copy (PDF)" : "Luo laskukopio PDF") : isReminderOffer ? (locale === "sv" ? "Skapa betalningspåminnelse (PDF)" : locale === "en" ? "Create payment reminder (PDF)" : "Luo maksumuistutus (PDF)") : (locale === "sv" ? "Skapa faktura (PDF)" : locale === "en" ? "Create invoice (PDF)" : "Luo lasku (PDF)")}
                 </button>
                 {!isPaidOffer ? (
                   <button
@@ -8803,22 +9276,22 @@ function SellerBillingView({
                     onClick={() => onSendInvoicePdf(offer)}
                     disabled={!canCreateInvoicePdf}
                   >
-                    {isReminderOffer ? "Lähetä maksumuistutus sähköpostilla" : "Lähetä lasku sähköpostilla"}
+                    {isReminderOffer ? (locale === "sv" ? "Skicka betalningspåminnelse via e-post" : locale === "en" ? "Email payment reminder" : "Lähetä maksumuistutus sähköpostilla") : (locale === "sv" ? "Skicka faktura via e-post" : locale === "en" ? "Email invoice" : "Lähetä lasku sähköpostilla")}
                   </button>
                 ) : null}
                 {offer.billing_status !== "paid" ? (
-                  <button style={styles.button} onClick={() => onUpdateBillingStatus(offer, "paid")}>Merkitse maksetuksi</button>
+                  <button style={styles.button} onClick={() => onUpdateBillingStatus(offer, "paid")}>{displayCatchText("Merkitse maksetuksi", locale)}</button>
                 ) : null}
                 {offer.billing_status !== "unbilled" ? (
-                  <button style={styles.button} onClick={() => onUpdateBillingStatus(offer, "unbilled")}>Palauta laskuttamattomaksi</button>
+                  <button style={styles.button} onClick={() => onUpdateBillingStatus(offer, "unbilled")}>{displayCatchText("Palauta laskuttamattomaksi", locale)}</button>
                 ) : null}
               </div>
 
               {!accountForm.bankAccountIban.trim() ? (
-                <div style={styles.noticeError}>Lisää IBAN pankkitietoihin ennen laskusähköpostin muodostamista.</div>
+                <div style={styles.noticeError}>{displayCatchText("Lisää IBAN pankkitietoihin ennen laskusähköpostin muodostamista.", locale)}</div>
               ) : null}
               {!invoicePayload.buyerBillingEmail ? (
-                <div style={styles.noticeError}>Ostajalle ei ole tallennettu laskutussähköpostia.</div>
+                <div style={styles.noticeError}>{displayCatchText("Ostajalle ei ole tallennettu laskutussähköpostia.", locale)}</div>
               ) : null}
             </div>
           );
@@ -8829,6 +9302,17 @@ function SellerBillingView({
 }
 
 export default function App() {
+  const { t, locale } = useI18n();
+  const visibleRoleLabel = (role) => ["sv", "en"].includes(locale) && ["member", "owner", "buyer", "processor"].includes(role)
+    ? t(`roles.${role}`)
+    : roleLabel(role);
+  const visibleRoleOptionLabel = (option, buyerList) => {
+    const label = buildRoleOptionLabel(option, buyerList);
+    const originalRole = roleLabel(option.role);
+    return ["sv", "en"].includes(locale) && label.startsWith(originalRole)
+      ? `${visibleRoleLabel(option.role)}${label.slice(originalRole.length)}`
+      : label;
+  };
   const [publicBatchId, setPublicBatchId] = useState(() => getRequestedPublicBatchId());
   const [consumerListingId, setConsumerListingId] = useState(() => getRequestedConsumerListingId());
   const requestedOfferId = getRequestedOfferId();
@@ -9618,9 +10102,9 @@ export default function App() {
   const showFisherPremiumRequired = useCallback((featureLabel) => {
     setAuthError("");
     setAuthInfo("");
-    setAuthWarning(buildFisherPremiumMessage(featureLabel));
+    setAuthWarning(buildFisherPremiumMessage(featureLabel, locale));
     setAccountPanelOpen(true);
-  }, []);
+  }, [locale]);
 
   const verifyAndApplyGooglePlayPurchase = useCallback(async (purchase) => {
     const purchaseToken = String(purchase?.purchaseToken || "").trim();
@@ -12924,12 +13408,12 @@ export default function App() {
     if (!isAppleStoreKitAvailable() || accountDeletionBusy) return;
 
     const firstConfirmation = window.confirm(
-      "Haluatko varmasti poistaa käyttäjätilisi? Poisto on pysyvä, eikä poistettuja saalis-, tarjous- tai profiilitietoja voi palauttaa. Lakisääteisesti säilytettävät kauppatiedot voidaan säilyttää anonymisoituina.",
+      locale === "sv" ? "Vill du verkligen ta bort ditt användarkonto? Borttagningen är permanent och borttagna fångst-, erbjudande- och profiluppgifter kan inte återställas. Lagstadgade handelsuppgifter kan bevaras i anonymiserad form." : locale === "en" ? "Are you sure you want to delete your account? Deletion is permanent, and deleted catch, offer and profile data cannot be restored. Transaction data required by law may be retained in anonymised form." : "Haluatko varmasti poistaa käyttäjätilisi? Poisto on pysyvä, eikä poistettuja saalis-, tarjous- tai profiilitietoja voi palauttaa. Lakisääteisesti säilytettävät kauppatiedot voidaan säilyttää anonymisoituina.",
     );
     if (!firstConfirmation) return;
 
     const finalConfirmation = window.confirm(
-      "Vahvista vielä käyttäjätilin pysyvä poistaminen. Mahdollinen App Store -tilaus täytyy lopettaa erikseen Applen tilausten hallinnasta.",
+      locale === "sv" ? "Bekräfta att du vill ta bort användarkontot permanent. En eventuell App Store-prenumeration måste sägas upp separat i Apples prenumerationshantering." : locale === "en" ? "Confirm permanent account deletion. Any App Store subscription must be cancelled separately in Apple subscription settings." : "Vahvista vielä käyttäjätilin pysyvä poistaminen. Mahdollinen App Store -tilaus täytyy lopettaa erikseen Applen tilausten hallinnasta.",
     );
     if (!finalConfirmation) return;
 
@@ -14018,7 +14502,7 @@ export default function App() {
         species: formatSpeciesForSale(getSpeciesRowLabel(row)),
         scientific_name: getSpeciesMetadata(getSpeciesRowLabel(row))?.scientific || "",
         kilos: Number(row.kilos || 0),
-        count: Number(row.count || 0),
+        count: parseLocaleNumber(row.count) || 0,
         price_per_kg: parseLocaleNumber(row.price_per_kg),
         price_unit: getSpeciesPriceUnit(getSpeciesRowLabel(row)),
         batch_id: row.batch_id || "",
@@ -14289,7 +14773,7 @@ export default function App() {
     const summaryLines = rows
       .map((row) => {
         const kilos = Number(row.kilos || 0);
-        const count = Number(row.count || 0);
+        const count = parseLocaleNumber(row.count) || 0;
         return formatSpeciesSummaryLine(row.species, kilos, count);
       })
       .join(String.fromCharCode(10));
@@ -14647,9 +15131,9 @@ export default function App() {
     setRefreshTick((prev) => prev + 1);
   };
 
-  const handleUpdateOwnerCommissionGroupStatus = async (offers, billingStatus) => {
+  const handleUpdateOwnerCommissionGroupStatus = async (offers, billingStatus, { announce = true } = {}) => {
     const targetOffers = Array.isArray(offers) ? offers.filter(Boolean) : [];
-    if (targetOffers.length === 0) return;
+    if (targetOffers.length === 0) return false;
 
     for (const offer of targetOffers) {
       const patch = buildOwnerCommissionStatusPatch(offer, billingStatus);
@@ -14657,21 +15141,69 @@ export default function App() {
       if (error) {
         if (isMissingRefreshTokenError(error)) {
           await invalidateSession();
-          return;
+          return false;
         }
         setAuthError(error.message);
-        return;
+        return false;
       }
     }
 
-    setAuthInfo(
-      billingStatus === "paid"
-        ? "Kaikki ryhmän komissiot merkitty maksetuiksi."
-        : billingStatus === "invoiced"
-        ? "Kaikki ryhmän komissiot merkitty laskutetuiksi."
-        : "Kaikki ryhmän komissiot palautettu laskuttamattomiksi."
-    );
+    if (announce) {
+      setAuthInfo(
+        billingStatus === "paid"
+          ? "Kaikki ryhmän komissiot merkitty maksetuiksi."
+          : billingStatus === "invoiced"
+          ? "Kaikki ryhmän komissiot merkitty laskutetuiksi."
+          : "Kaikki ryhmän komissiot palautettu laskuttamattomiksi."
+      );
+    }
     setRefreshTick((prev) => prev + 1);
+    return true;
+  };
+
+  const handleCreateOwnerCommissionInvoice = async (offers) => {
+    const targetOffers = (Array.isArray(offers) ? offers : [])
+      .filter((offer) => getOwnerCommissionStatus(offer) === "unbilled");
+    if (targetOffers.length === 0) {
+      setAuthError("Koontilaskulle ei löytynyt laskuttamattomia komissioita.");
+      return;
+    }
+
+    const ownerProfile = {
+      company_name: accountForm.companyName,
+      display_name: accountForm.displayName,
+      business_id: accountForm.businessId,
+      address: accountForm.address,
+      postcode: accountForm.postcode,
+      city: accountForm.city,
+      contact_email: accountForm.billingEmail || accountForm.contactEmail || profile.email,
+      email: profile.email,
+      phone: accountForm.phone,
+      bank_account_iban: accountForm.bankAccountIban,
+      bank_bic: accountForm.bankBic,
+    };
+    const missing = [
+      !ownerProfile.company_name && "yrityksen nimi",
+      !ownerProfile.business_id && "Y-tunnus",
+      !ownerProfile.bank_account_iban && "IBAN-tilinumero",
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      setAuthError(`Täydennä ensin omiin tietoihin: ${missing.join(", ")}.`);
+      return;
+    }
+
+    const targetWindow = openPendingPdfWindow();
+    try {
+      setAuthError("");
+      setAuthInfo("Muodostetaan komissiokoontilaskua…");
+      const invoice = await openOwnerCommissionInvoicePdf(targetOffers, ownerProfile, { targetWindow });
+      const updated = await handleUpdateOwnerCommissionGroupStatus(targetOffers, "invoiced", { announce: false });
+      if (!updated) return;
+      setAuthInfo(`Komissiokoontilasku ${invoice.invoiceNumber} muodostettiin. ${targetOffers.length} komissiota merkittiin laskutetuiksi.`);
+    } catch (error) {
+      targetWindow?.close?.();
+      setAuthError(`Komissiokoontilaskun muodostus epäonnistui: ${error?.message || String(error)}`);
+    }
   };
 
   const handleUpdateSellerBillingStatus = async (offer, billingStatus, { announce = true } = {}) => {
@@ -15415,7 +15947,7 @@ export default function App() {
       setAccountPanelOpen(true);
       setBuyerOfferInlineError({
         offerId: String(offer?.id || ""),
-        message: `Täytä omat tiedot ennen kuin voit tehdä vastatarjouksen. Puuttuvat tiedot: ${missingBuyerFields.join(", ")}.`,
+        message: locale === "sv" ? `Fyll i dina uppgifter innan du lämnar ett motbud. Uppgifter som saknas: ${missingBuyerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before making a counteroffer. Missing: ${missingBuyerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit tehdä vastatarjouksen. Puuttuvat tiedot: ${missingBuyerFields.join(", ")}.`,
       });
       return;
     }
@@ -15503,7 +16035,7 @@ export default function App() {
       setAccountPanelOpen(true);
       setBuyerOfferInlineError({
         offerId: String(offer?.id || ""),
-        message: `Täytä omat tiedot ennen kuin voit varata erän. Puuttuvat tiedot: ${missingBuyerFields.join(", ")}.`,
+        message: locale === "sv" ? `Fyll i dina uppgifter innan du reserverar partiet. Uppgifter som saknas: ${missingBuyerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before reserving this batch. Missing: ${missingBuyerFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit varata erän. Puuttuvat tiedot: ${missingBuyerFields.join(", ")}.`,
       });
       return;
     }
@@ -15512,7 +16044,7 @@ export default function App() {
 
     const confirmed = typeof window === "undefined"
       ? true
-      : window.confirm("Haluatko varmasti ostaa tämän kalaerän?");
+      : window.confirm(locale === "sv" ? "Vill du köpa detta fiskparti?" : locale === "en" ? "Are you sure you want to buy this fish batch?" : "Haluatko varmasti ostaa tämän kalaerän?");
 
     if (!confirmed) return;
 
@@ -15593,7 +16125,7 @@ export default function App() {
   const onRemoveSoldBuyerOffer = async (offer) => {
     const confirmed = typeof window === "undefined"
       ? true
-      : window.confirm("Poistetaanko myydyn erän ilmoitus avoimista tarjouksista?");
+      : window.confirm(locale === "sv" ? "Vill du ta bort annonsen för det sålda partiet från de öppna erbjudandena?" : "Poistetaanko myydyn erän ilmoitus avoimista tarjouksista?");
 
     if (!confirmed) return;
 
@@ -15668,7 +16200,7 @@ export default function App() {
       : targetEntry.productName || targetEntry.species || "erä";
     const confirmed = typeof window === "undefined"
       ? true
-      : window.confirm(`Poistetaanko ${entryLabel} myynnistä? Tarjous häviää ostajien näkymästä.`);
+      : window.confirm(locale === "sv" ? `Vill du ta bort ${targetEntries.length > 1 ? "partiet med flera arter" : displaySpeciesName(entryLabel, locale)} från försäljningen? Erbjudandet försvinner från köparnas vy.` : `Poistetaanko ${entryLabel} myynnistä? Tarjous häviää ostajien näkymästä.`);
 
     if (!confirmed) return;
 
@@ -15863,14 +16395,10 @@ export default function App() {
       setAuthError("Kalaerä on jo yritysmyynnissä ja siitä on lähetetty tarjoukset yritysostajille. Poista erä ensin yritysmyynnistä ennen kuluttajamyyntiä.");
       return;
     }
-    if (profile?.role === "member" && !hasFisherPremium) {
-      showFisherPremiumRequired("Kalaerän laittaminen kuluttajamyyntiin");
-      return;
-    }
     const missingSellerSaleFields = getMissingSellerSaleFields(profile);
     if (missingSellerSaleFields.length > 0) {
       setAccountPanelOpen(true);
-      setAuthError(`Täytä omat tiedot ennen kuin voit asettaa kalaerän myyntiin. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
+      setAuthError(locale === "sv" ? `Fyll i dina uppgifter innan du lägger ut fiskpartiet till försäljning. Saknas: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before offering the batch for sale. Missing: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit asettaa kalaerän myyntiin. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
       return;
     }
     setAuthError("");
@@ -15890,7 +16418,7 @@ export default function App() {
     if (!catchSaleEntry || catchSaleSaving) return;
     const saleKilos = parseLocaleNumber(catchSaleDraft.saleKilos);
     if (saleKilos == null || saleKilos <= 0 || saleKilos > Number(catchSaleDraft.availableKilos || 0) + 0.001) {
-      setAuthError(`Täytä yritysmyyntiin määrä väliltä 0,001–${Number(catchSaleDraft.availableKilos || 0).toLocaleString("fi-FI")} kg.`);
+      setAuthError(locale === "sv" ? `Ange en mängd mellan 0,001 och ${Number(catchSaleDraft.availableKilos || 0).toLocaleString("fi-FI")} kg för företagsförsäljningen.` : locale === "en" ? `Enter a quantity between 0.001 and ${Number(catchSaleDraft.availableKilos || 0).toLocaleString("fi-FI")} kg for business sales.` : `Täytä yritysmyyntiin määrä väliltä 0,001–${Number(catchSaleDraft.availableKilos || 0).toLocaleString("fi-FI")} kg.`);
       return;
     }
     const pricePerKg = parseLocaleNumber(catchSaleDraft.pricePerKg);
@@ -15913,7 +16441,7 @@ export default function App() {
     const missingSellerSaleFields = getMissingSellerSaleFields(profile);
     if (missingSellerSaleFields.length > 0) {
       setAccountPanelOpen(true);
-      setAuthError(`Täytä omat tiedot ennen kuin voit asettaa kalaerän myyntiin. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
+      setAuthError(locale === "sv" ? `Fyll i dina uppgifter innan du lägger ut fiskpartiet till försäljning. Saknas: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before offering the batch for sale. Missing: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit asettaa kalaerän myyntiin. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
       return;
     }
 
@@ -16005,9 +16533,9 @@ export default function App() {
       if (emailResult.skipped) {
         setAuthInfo("Kalaerä asetettiin myyntiin, mutta yhtään ostajaa ei täyttänyt tarjousehtoja.");
       } else if (emailResult.failed.length > 0) {
-        setAuthError(`Kalaerä asetettiin myyntiin. Tarjous lähetettiin ${emailResult.sent.length} ostajalle, mutta lähetys epäonnistui ${emailResult.failed.length} ostajalle.`);
+        setAuthError(locale === "sv" ? `Fiskpartiet lades ut till försäljning. Erbjudandet skickades till ${emailResult.sent.length} köpare, men kunde inte skickas till ${emailResult.failed.length} köpare.` : locale === "en" ? `The batch was listed for sale. The offer was sent to ${emailResult.sent.length} buyers, but failed for ${emailResult.failed.length} buyers.` : `Kalaerä asetettiin myyntiin. Tarjous lähetettiin ${emailResult.sent.length} ostajalle, mutta lähetys epäonnistui ${emailResult.failed.length} ostajalle.`);
       } else {
-        setAuthInfo(`Kalaerä asetettiin myyntiin ja tarjous lähetettiin ${emailResult.sent.length} ostajalle.`);
+        setAuthInfo(locale === "sv" ? `Fiskpartiet lades ut till försäljning och erbjudandet skickades till ${emailResult.sent.length} köpare.` : locale === "en" ? `The batch was listed for sale and the offer was sent to ${emailResult.sent.length} buyers.` : `Kalaerä asetettiin myyntiin ja tarjous lähetettiin ${emailResult.sent.length} ostajalle.`);
       }
     } catch (error) {
       setAuthError(entryUpdated
@@ -16103,7 +16631,7 @@ export default function App() {
 
       const missingSellerSaleFields = getMissingSellerSaleFields(sellerProfileForTrade);
       if (missingSellerSaleFields.length > 0) {
-        setAuthError(`Kauppaa ei voi hyväksyä ennen kuin kalastajan myyntitiedot on tallennettu. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
+        setAuthError(locale === "sv" ? `Affären kan inte godkännas innan fiskarens försäljningsuppgifter har sparats. Saknas: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `The transaction cannot be accepted until the fisher’s sales details are saved. Missing: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Kauppaa ei voi hyväksyä ennen kuin kalastajan myyntitiedot on tallennettu. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
         return;
       }
 
@@ -16188,7 +16716,7 @@ export default function App() {
           batchId: offer?.batch_id,
           message: openOffersError.message,
         });
-        setAuthWarning(`Kauppa hyväksyttiin, mutta muiden saman erän tarjousten sulkeminen epäonnistui: ${openOffersError.message}`);
+        setAuthWarning(locale === "sv" ? `Affären godkändes, men övriga erbjudanden för samma parti kunde inte stängas: ${openOffersError.message}` : locale === "en" ? `The transaction was accepted, but other offers for this batch could not be closed: ${openOffersError.message}` : `Kauppa hyväksyttiin, mutta muiden saman erän tarjousten sulkeminen epäonnistui: ${openOffersError.message}`);
       } else {
         const competingOfferIds = (openOffers || [])
           .filter((candidate) => candidate.id !== offer.id && offersShareSameLot(offer, candidate))
@@ -16237,7 +16765,7 @@ export default function App() {
               const failureSummary = failedClosures
                 .map((result) => `${result.id}: ${result.error?.message || "tuntematon virhe"}`)
                 .join(" | ");
-              setAuthWarning(`Kauppa hyväksyttiin, mutta ${failedClosures.length} saman erän tarjousta jäi avoimeksi. ${failureSummary}`);
+              setAuthWarning(locale === "sv" ? `Affären godkändes, men ${failedClosures.length} erbjudanden för samma parti är fortfarande öppna. ${failureSummary}` : locale === "en" ? `The transaction was accepted, but ${failedClosures.length} offers for this batch remain open. ${failureSummary}` : `Kauppa hyväksyttiin, mutta ${failedClosures.length} saman erän tarjousta jäi avoimeksi. ${failureSummary}`);
             } else {
               setAuthWarning("Kauppa hyväksyttiin. Muiden saman erän tarjousten sulkeminen onnistui varayrityksellä.");
             }
@@ -16258,7 +16786,7 @@ export default function App() {
       try {
         await sendBuyerAcceptedEmail({ ...offer, ...updatePayload, status: "accepted" });
       } catch (emailError) {
-        setAuthWarning(`Kauppa hyväksyttiin, mutta vahvistussähköpostin lähetys epäonnistui: ${String(emailError?.message || emailError)}`);
+        setAuthWarning(locale === "sv" ? `Affären godkändes, men bekräftelsen kunde inte skickas via e-post: ${String(emailError?.message || emailError)}` : locale === "en" ? `The transaction was accepted, but the confirmation email could not be sent: ${String(emailError?.message || emailError)}` : `Kauppa hyväksyttiin, mutta vahvistussähköpostin lähetys epäonnistui: ${String(emailError?.message || emailError)}`);
       }
       const acceptedTradeHeadline = isMixedOffer(offer)
         ? `monilajinen erä: ${getMixedAcceptedPrices({ ...offer, ...updatePayload }).map((row) => `${row.species} ${row.price == null ? "hinta ei saatavilla" : `${row.price.toLocaleString("fi-FI")} €/${row.unit}`}`).join(", ")} (ALV 0 %)`
@@ -16527,7 +17055,7 @@ export default function App() {
     const resolvedGearCount = selectedInlandGear?.fixedCount === 1 ? "1" : form.gearCount;
     const catchAmountRows = speciesRows.filter((row) => {
       const kilos = Number(row.kilos || 0);
-      const count = Number(row.count || 0);
+      const count = parseLocaleNumber(row.count) || 0;
       return marineCatch ? kilos > 0 : (kilos > 0 || count > 0);
     });
     const validRows = !marineCatch && form.effortOnly
@@ -16559,7 +17087,7 @@ export default function App() {
     }
     if (!marineCatch && !form.effortOnly && validRows.some((row) => (
       isInlandDualQuantitySpecies(getSpeciesRowLabel(row))
-      && (Number(row.kilos || 0) <= 0 || !Number.isInteger(Number(row.count || 0)) || Number(row.count || 0) <= 0)
+      && (Number(row.kilos || 0) <= 0 || !Number.isInteger(parseLocaleNumber(row.count)) || (parseLocaleNumber(row.count) || 0) <= 0)
     ))) {
       setAuthError("Ravuille, nahkiaiselle ja lohelle ilmoitetaan sekä kokonaiset kilot että kappaleet.");
       return;
@@ -16569,27 +17097,27 @@ export default function App() {
       return;
     }
     if (shouldSendOffer && validRows.some((row) => parseLocaleNumber(row.price_per_kg) == null)) {
-      setAuthError("Täytä hinta jokaiselle kalalajille ennen saaliin tallennusta.");
+      setAuthError(displayCatchText("Täytä hinta jokaiselle kalalajille ennen saaliin tallennusta.", locale));
       return;
     }
     if (isCatchAuction) {
       if (!auctionsAvailable) {
-        setAuthError("Huutokauppapalvelu ei ole juuri nyt käytettävissä. Saalista ei tallennettu.");
+        setAuthError(displayCatchText("Huutokauppapalvelu ei ole juuri nyt käytettävissä. Saalista ei tallennettu.", locale));
         return;
       }
       const startingPrices = validRows.map((row) => parseLocaleNumber(row.price_per_kg));
       const minimumIncrement = normalizeAuctionMoney(form.auctionMinimumIncrement);
       const reservePrice = form.auctionReservePrice === "" ? null : normalizeAuctionMoney(form.auctionReservePrice);
       if (startingPrices.some((price) => price == null || price <= 0)) {
-        setAuthError("Täytä huutokaupan lähtöhinta jokaiselle kalaerälle.");
+        setAuthError(displayCatchText("Täytä huutokaupan lähtöhinta jokaiselle kalaerälle.", locale));
         return;
       }
       if (!validRows.every((row) => isCrayfishSpecies(getSpeciesRowLabel(row))) && (minimumIncrement == null || minimumIncrement <= 0)) {
-        setAuthError("Minimikorotuksen täytyy olla suurempi kuin nolla.");
+        setAuthError(displayCatchText("Minimikorotuksen täytyy olla suurempi kuin nolla.", locale));
         return;
       }
       if (reservePrice != null && startingPrices.some((price) => reservePrice < price)) {
-        setAuthError("Pohjahinta ei voi olla huutokaupan lähtöhintaa pienempi.");
+        setAuthError(displayCatchText("Pohjahinta ei voi olla huutokaupan lähtöhintaa pienempi.", locale));
         return;
       }
     }
@@ -16599,6 +17127,7 @@ export default function App() {
       && !profile.fisher_premium_admin_enabled
       && !profile.fisherPremiumAdminEnabled
       && !isFisherPremiumProfile(profile)
+      && !isConsumerSale
       && (isGooglePlayBillingAvailable() || isAppleStoreKitAvailable())
     ) {
       setSaving(true);
@@ -16611,7 +17140,8 @@ export default function App() {
       }
       setSaving(false);
     }
-    if (form.listForSale && fisherPremiumRequired) {
+    const premiumRequiredForCurrentSale = fisherPremiumRequired && !isConsumerSale;
+    if (form.listForSale && premiumRequiredForCurrentSale) {
       showFisherPremiumRequired("Tarjoa myyntiin, jäljitettävyystunnus ja tarjouslähetys");
       return;
     }
@@ -16619,12 +17149,12 @@ export default function App() {
       const missingSellerSaleFields = getMissingSellerSaleFields(profile);
       if (missingSellerSaleFields.length > 0) {
         setAccountPanelOpen(true);
-        setAuthError(`Täytä omat tiedot ennen kuin voit asettaa kalaerän myyntiin. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
+        setAuthError(locale === "sv" ? `Fyll i dina uppgifter innan du lägger ut fiskpartiet till försäljning. Saknas: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before offering the batch for sale. Missing: ${missingSellerSaleFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit asettaa kalaerän myyntiin. Puuttuu: ${missingSellerSaleFields.join(", ")}.`);
         return;
       }
     }
     if (form.listForSale && !isConsumerSale && !String(form.packaging || "").trim()) {
-      setAuthError("Valitse, miten myytävä kalaerä on pakattu.");
+      setAuthError(displayCatchText("Valitse, miten myytävä kalaerä on pakattu.", locale));
       return;
     }
     const consumerSaleUnitType = form.consumerSaleUnitType === "whole_fish"
@@ -16650,11 +17180,11 @@ export default function App() {
       ? form.consumerPaymentMethods.map((method) => String(method || "").trim()).filter(Boolean)
       : [];
     if (isConsumerSale && consumerVariants.length < 1) {
-      setAuthError("Lisää kuluttajamyyntiin vähintään yksi myyntiyksikkö.");
+      setAuthError(displayCatchText("Lisää kuluttajamyyntiin vähintään yksi myyntiyksikkö.", locale));
       return;
     }
     if (isConsumerSale && consumerPaymentMethods.length < 1) {
-      setAuthError("Valitse kuluttajaerälle vähintään yksi maksutapa.");
+      setAuthError(displayCatchText("Valitse kuluttajaerälle vähintään yksi maksutapa.", locale));
       return;
     }
     if (isConsumerSale && consumerVariants.some((variant) => !variant.label)) {
@@ -16686,19 +17216,19 @@ export default function App() {
       return;
     }
     if (isConsumerSale && !consumerPickupMunicipality) {
-      setAuthError("Valitse kuluttajamyynnin noutopaikan paikkakunta.");
+      setAuthError(displayCatchText("Valitse kuluttajamyynnin noutopaikan paikkakunta.", locale));
       return;
     }
     if (isConsumerSale && !consumerPickupLocation) {
-      setAuthError("Täytä kuluttajamyynnin noutopaikka.");
+      setAuthError(displayCatchText("Täytä kuluttajamyynnin noutopaikka.", locale));
       return;
     }
     if (isConsumerSale && (!form.consumerPickupDate || !form.consumerPickupStartTime || !form.consumerPickupEndTime || Number.isNaN(consumerPickupStart.getTime()) || Number.isNaN(consumerPickupEnd.getTime()))) {
-      setAuthError("Täytä noutopäivä sekä noudon alkamis- ja päättymisaika.");
+      setAuthError(displayCatchText("Täytä noutopäivä sekä noudon alkamis- ja päättymisaika.", locale));
       return;
     }
     if (isConsumerSale && consumerPickupEnd <= consumerPickupStart) {
-      setAuthError("Noudon päättymisajan pitää olla alkamisajan jälkeen.");
+      setAuthError(displayCatchText("Noudon päättymisajan pitää olla alkamisajan jälkeen.", locale));
       return;
     }
     if (isConsumerSale && (!String(form.consumerOrderDeadlineHours ?? "").trim() || !Number.isFinite(consumerOrderDeadlineHours) || consumerOrderDeadlineHours < 0)) {
@@ -16738,9 +17268,17 @@ export default function App() {
     if (isConsumerSale && consumerSaleUnitType !== "piece" && consumerAllocatedMaximumKilos > consumerCatchKilos + 0.001) {
       const allocatedText = consumerAllocatedMaximumKilos.toLocaleString("fi-FI", { maximumFractionDigits: 3 });
       const catchText = consumerCatchKilos.toLocaleString("fi-FI", { maximumFractionDigits: 3 });
-      setAuthError(consumerSaleUnitType === "whole_fish"
-        ? `Kokoluokkien kalamäärien enimmäispaino (${allocatedText} kg) ylittää saaliin kokonaispainon (${catchText} kg). Pienennä kalojen määrää tai painoluokkia.`
-        : `Pakkausten yhteenlaskettu paino (${allocatedText} kg) ylittää saaliin kokonaispainon (${catchText} kg). Pienennä pakkausmääriä.`);
+      setAuthError(locale === "sv"
+        ? (consumerSaleUnitType === "whole_fish"
+          ? `Maximivikten för fiskarna i storleksklasserna (${allocatedText} kg) överstiger fångstens totalvikt (${catchText} kg). Minska antalet fiskar eller viktklasserna.`
+          : `Förpackningarnas sammanlagda vikt (${allocatedText} kg) överstiger fångstens totalvikt (${catchText} kg). Minska antalet förpackningar.`)
+        : locale === "en"
+        ? (consumerSaleUnitType === "whole_fish"
+          ? `The maximum weight of fish in the size categories (${allocatedText} kg) exceeds the total catch weight (${catchText} kg). Reduce the number of fish or the weight categories.`
+          : `The combined package weight (${allocatedText} kg) exceeds the total catch weight (${catchText} kg). Reduce the number of packages.`)
+        : (consumerSaleUnitType === "whole_fish"
+          ? `Kokoluokkien kalamäärien enimmäispaino (${allocatedText} kg) ylittää saaliin kokonaispainon (${catchText} kg). Pienennä kalojen määrää tai painoluokkia.`
+          : `Pakkausten yhteenlaskettu paino (${allocatedText} kg) ylittää saaliin kokonaispainon (${catchText} kg). Pienennä pakkausmääriä.`));
       return;
     }
     const consumerAllocatedPieces = consumerAllocation.pieces;
@@ -16756,7 +17294,7 @@ export default function App() {
       setAuthError("Valitse vähintään yksi ostajaryhmä tai käytä vaihtoehtoa “Vain tietyille ostajille”.");
       return;
     }
-    if (validRows.some((row) => isCrayfishSpecies(getSpeciesRowLabel(row)) && Number(row.count || 0) <= 0)) {
+    if (validRows.some((row) => isCrayfishSpecies(getSpeciesRowLabel(row)) && (parseLocaleNumber(row.count) || 0) <= 0)) {
       setAuthError("Täytä kappalemäärä kaikille täplärapu- ja jokirapuerille ennen saaliin tallennusta.");
       return;
     }
@@ -16794,7 +17332,7 @@ export default function App() {
     const officialCatchSaveBlocker = getOfficialCatchSaveBlocker({
       marineCatch,
       issues: officialFormIssues,
-      fisherPremiumRequired,
+      fisherPremiumRequired: premiumRequiredForCurrentSale,
     });
     if (officialCatchSaveBlocker) {
       setAuthError(officialCatchSaveBlocker);
@@ -16805,7 +17343,7 @@ export default function App() {
       setAuthError("Offline-tilassa voi kirjata saaliin ja tulostaa etiketit. Myynti, huutokauppa ja kuluttajajulkaisu tehdään vasta yhteyden palauduttua.");
       return;
     }
-    if (!fisherPremiumRequired) {
+    if (!premiumRequiredForCurrentSale) {
       if (form.fishingWithoutVessel && !String(profile.commercial_fishing_id || "").trim()) {
         setAuthError("Aseta kaupallisen kalastajan tunnus kohdassa Omat tiedot ennen eräkoodin luontia, kun kalastat ilman alusta.");
         return;
@@ -16817,7 +17355,7 @@ export default function App() {
     }
     setSaving(true);
     let rowsWithBatchIds;
-    if (fisherPremiumRequired) {
+    if (premiumRequiredForCurrentSale) {
       rowsWithBatchIds = validRows.map((row, rowIndex) => ({
         ...row,
         batch_id: generateDraftCatchBatchId({
@@ -16833,7 +17371,7 @@ export default function App() {
           sourceIdentifier: batchSourceIdentifier,
           date: form.date,
           speciesLabels: [getSpeciesRowLabel(row)],
-          quantity: Number(row.kilos || 0) > 0 ? Number(row.kilos || 0) : Number(row.count || 0),
+          quantity: Number(row.kilos || 0) > 0 ? Number(row.kilos || 0) : (parseLocaleNumber(row.count) || 0),
           rowIndex,
           insertSeparatorAfterSource: Boolean(form.fishingWithoutVessel),
         }),
@@ -16846,7 +17384,7 @@ export default function App() {
             sourceIdentifier: batchSourceIdentifier,
             date: form.date,
             speciesLabels: [getSpeciesRowLabel(row)],
-            quantity: Number(row.kilos || 0) > 0 ? Number(row.kilos || 0) : Number(row.count || 0),
+            quantity: Number(row.kilos || 0) > 0 ? Number(row.kilos || 0) : (parseLocaleNumber(row.count) || 0),
             supabaseClient: supabase,
             ownerUserId: profile.id,
             insertSeparatorAfterSource: Boolean(form.fishingWithoutVessel),
@@ -16869,11 +17407,11 @@ export default function App() {
     }) : null;
     const selectedMarineGear = getMarineGearByCode(form.marineGearCode);
     const payload = rowsWithBatchIds.map((row) => ({
-      offer_to_shops: !fisherPremiumRequired && form.saleMode === "fixed" && form.listForSale && form.offerAudience !== "selected" ? form.offerToShops : false,
-      offer_to_restaurants: !fisherPremiumRequired && form.saleMode === "fixed" && form.listForSale && form.offerAudience !== "selected" ? form.offerToRestaurants : false,
-      offer_to_wholesalers: !fisherPremiumRequired && form.saleMode === "fixed" && form.listForSale && form.offerAudience !== "selected" ? form.offerToWholesalers : false,
-      offer_restricted: !fisherPremiumRequired && form.saleMode === "fixed" && form.listForSale && form.offerAudience === "selected",
-      business_sale_kilos: !fisherPremiumRequired && form.saleMode === "fixed" && form.listForSale ? Number(row.kilos || 0) : 0,
+      offer_to_shops: !premiumRequiredForCurrentSale && form.saleMode === "fixed" && form.listForSale && form.offerAudience !== "selected" ? form.offerToShops : false,
+      offer_to_restaurants: !premiumRequiredForCurrentSale && form.saleMode === "fixed" && form.listForSale && form.offerAudience !== "selected" ? form.offerToRestaurants : false,
+      offer_to_wholesalers: !premiumRequiredForCurrentSale && form.saleMode === "fixed" && form.listForSale && form.offerAudience !== "selected" ? form.offerToWholesalers : false,
+      offer_restricted: !premiumRequiredForCurrentSale && form.saleMode === "fixed" && form.listForSale && form.offerAudience === "selected",
+      business_sale_kilos: !premiumRequiredForCurrentSale && form.saleMode === "fixed" && form.listForSale ? Number(row.kilos || 0) : 0,
       date: form.date,
       area: form.area,
       municipality: form.municipality,
@@ -16905,18 +17443,18 @@ export default function App() {
         other_gear_name: String(form.otherGearName || "").trim() || null,
       } : {}),
       kilos: Number(row.kilos || 0),
-      count: Number(row.count || 0),
+      count: parseLocaleNumber(row.count) || 0,
       gear: form.gear,
-      delivery_possible: !fisherPremiumRequired && form.listForSale ? Boolean(form.deliveryPossible) : false,
-      delivery_method: !fisherPremiumRequired && form.listForSale ? form.deliveryMethod : null,
-      transport_mode: !fisherPremiumRequired && form.listForSale ? (form.transportMode || null) : null,
-      origin_point_id: !fisherPremiumRequired && form.listForSale ? (form.originPointId || null) : null,
-      transport_company_id: !fisherPremiumRequired && form.listForSale ? (form.transportCompanyId || null) : null,
-      pickup_address: !fisherPremiumRequired && form.listForSale ? (resolvedPickupAddress || null) : null,
-      delivery_destinations: !fisherPremiumRequired && form.listForSale ? form.deliveryDestinations : [],
-      delivery_area: !fisherPremiumRequired && form.listForSale ? derivedDeliveryArea : null,
-      delivery_cost: !fisherPremiumRequired && form.listForSale ? parseLocaleNumber(form.deliveryCost) : null,
-      earliest_delivery_date: !fisherPremiumRequired && form.listForSale ? (form.earliestDeliveryDate || null) : null,
+      delivery_possible: !premiumRequiredForCurrentSale && form.listForSale ? Boolean(form.deliveryPossible) : false,
+      delivery_method: !premiumRequiredForCurrentSale && form.listForSale ? form.deliveryMethod : null,
+      transport_mode: !premiumRequiredForCurrentSale && form.listForSale ? (form.transportMode || null) : null,
+      origin_point_id: !premiumRequiredForCurrentSale && form.listForSale ? (form.originPointId || null) : null,
+      transport_company_id: !premiumRequiredForCurrentSale && form.listForSale ? (form.transportCompanyId || null) : null,
+      pickup_address: !premiumRequiredForCurrentSale && form.listForSale ? (resolvedPickupAddress || null) : null,
+      delivery_destinations: !premiumRequiredForCurrentSale && form.listForSale ? form.deliveryDestinations : [],
+      delivery_area: !premiumRequiredForCurrentSale && form.listForSale ? derivedDeliveryArea : null,
+      delivery_cost: !premiumRequiredForCurrentSale && form.listForSale ? parseLocaleNumber(form.deliveryCost) : null,
+      earliest_delivery_date: !premiumRequiredForCurrentSale && form.listForSale ? (form.earliestDeliveryDate || null) : null,
       cold_transport: false,
       commercial_fishing_id: profile.commercial_fishing_id || null,
       commercial_fishing_vessel_id: selectedVesselId || null,
@@ -17158,13 +17696,13 @@ export default function App() {
           listingId: publishedConsumerListingId,
         }, session?.access_token);
         const notificationSummary = consumerNotificationResult.error
-          ? "Kuluttajailmoitusten lähetys epäonnistui, mutta erä on julkaistu ja linkki toimii."
-          : `Ilmoitus lähetettiin ${Number(consumerNotificationResult.data?.recipients || 0)} erää seuranneelle kuluttajalle.`;
+          ? (locale === "sv" ? "Konsumentmeddelandena kunde inte skickas, men partiet har publicerats och länken fungerar." : locale === "en" ? "Consumer notifications could not be sent, but the batch is published and the link works." : "Kuluttajailmoitusten lähetys epäonnistui, mutta erä on julkaistu ja linkki toimii.")
+          : (locale === "sv" ? `Meddelandet skickades till ${Number(consumerNotificationResult.data?.recipients || 0)} konsumenter som följer partiet.` : locale === "en" ? `The notification was sent to ${Number(consumerNotificationResult.data?.recipients || 0)} consumers following the batch.` : `Ilmoitus lähetettiin ${Number(consumerNotificationResult.data?.recipients || 0)} erää seuranneelle kuluttajalle.`);
         setLastConsumerPickup(saveConsumerPickupDefaults(profile, {
           municipality: consumerPickupMunicipality,
           location: consumerPickupLocation,
         }));
-        setAuthInfo(`Saalis julkaistiin vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetty tarjousta.\n${notificationSummary}\nJulkinen linkki: ${consumerListingUrl}`);
+        setAuthInfo(locale === "sv" ? `Fångsten publicerades endast på konsumentmarknadsplatsen. Inget erbjudande skickades till företagsköpare.\n${notificationSummary}\nOffentlig länk: ${consumerListingUrl}` : locale === "en" ? `The catch was published only on the consumer marketplace. No offer was sent to business buyers.\n${notificationSummary}\nPublic link: ${consumerListingUrl}` : `Saalis julkaistiin vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetty tarjousta.\n${notificationSummary}\nJulkinen linkki: ${consumerListingUrl}`);
       } else {
         let fixedPriceOfferImageUrl = "";
         if (form.saleMode === "fixed" && fixedPriceOfferImageFile) {
@@ -17191,20 +17729,20 @@ export default function App() {
 
       if (shouldSendOffer) {
         if (emailResult.skipped) {
-          const parts = ["Saalis tallennettu, mutta yhtään ostajaa ei täyttänyt tarjousehtoja."];
+          const parts = [locale === "sv" ? "Fångsten har sparats, men ingen köpare uppfyllde villkoren för erbjudandet." : locale === "en" ? "The catch was saved, but no buyer met the offer criteria." : "Saalis tallennettu, mutta yhtään ostajaa ei täyttänyt tarjousehtoja."];
           setAuthInfo(parts.join(String.fromCharCode(10)));
         } else {
-          const parts = [`Saalis tallennettu. Tarjous lähetetty ${emailResult.sent.length} ostajalle.`];
+          const parts = [locale === "sv" ? `Fångsten har sparats. Erbjudandet skickades till ${emailResult.sent.length} köpare.` : locale === "en" ? `The catch was saved. The offer was sent to ${emailResult.sent.length} buyers.` : `Saalis tallennettu. Tarjous lähetetty ${emailResult.sent.length} ostajalle.`];
           const skippedPushCount = emailResult.sent.filter((item) => item.pushSkipped).length;
           const partialEmailFailureCount = emailResult.sent.filter((item) => item.emailFailed).length;
           if (skippedPushCount > 0) {
-            parts.push("", `Push-ilmoitus ei lähtenyt ${skippedPushCount} ostajalle.`);
+            parts.push("", locale === "sv" ? `Pushnotisen skickades inte till ${skippedPushCount} köpare.` : locale === "en" ? `The push notification was not sent to ${skippedPushCount} buyers.` : `Push-ilmoitus ei lähtenyt ${skippedPushCount} ostajalle.`);
           }
           if (partialEmailFailureCount > 0) {
-            parts.push("", `Tarjoussähköposti epäonnistui ${partialEmailFailureCount} ostajalle, mutta appi-ilmoitus lähti.`);
+            parts.push("", locale === "sv" ? `E-postmeddelandet med erbjudandet kunde inte skickas till ${partialEmailFailureCount} köpare, men appmeddelandet skickades.` : locale === "en" ? `The offer email failed for ${partialEmailFailureCount} buyers, but the app notification was sent.` : `Tarjoussähköposti epäonnistui ${partialEmailFailureCount} ostajalle, mutta appi-ilmoitus lähti.`);
           }
           if (emailResult.failed.length > 0) {
-            parts.push("", `Tarjouksen lähetys epäonnistui ${emailResult.failed.length} ostajalle.`);
+            parts.push("", locale === "sv" ? `Erbjudandet kunde inte skickas till ${emailResult.failed.length} köpare.` : locale === "en" ? `The offer could not be sent to ${emailResult.failed.length} buyers.` : `Tarjouksen lähetys epäonnistui ${emailResult.failed.length} ostajalle.`);
           }
           if (emailResult.failed.length > 0) {
             setAuthError(parts.join(String.fromCharCode(10)));
@@ -17213,7 +17751,7 @@ export default function App() {
             setAuthInfo(parts.join(String.fromCharCode(10)));
           }
         }
-      } else if (fisherPremiumRequired) {
+      } else if (premiumRequiredForCurrentSale) {
         setAuthInfo("Saalis tallennettu. Jäljitettävyystunnus, myyntiin tarjoaminen, etiketit ja saalisraportti avautuvat, kun kalastajalisenssi aktivoidaan.");
       } else {
         setAuthInfo("Saalis tallennettu.");
@@ -17229,10 +17767,10 @@ export default function App() {
       }
       console.error(isCatchAuction ? "Huutokaupan avaaminen epäonnistui:" : isConsumerSale ? "Kuluttajalistauksen avaaminen epäonnistui:" : "Sähköpostin lähetys epäonnistui:", saveFollowupError);
       setAuthError(isCatchAuction
-        ? `Saalis tallennettiin, mutta huutokaupan avaaminen epäonnistui: ${String(saveFollowupError?.message || saveFollowupError)}`
+        ? `${locale === "sv" ? "Fångsten sparades, men auktionen kunde inte öppnas" : locale === "en" ? "The catch was saved, but the auction could not be started" : "Saalis tallennettiin, mutta huutokaupan avaaminen epäonnistui"}: ${String(saveFollowupError?.message || saveFollowupError)}`
         : isConsumerSale
-          ? `Saalis tallennettiin, mutta kuluttajalistauksen avaaminen epäonnistui: ${String(saveFollowupError?.message || saveFollowupError)}`
-          : `Saalis tallennettu, mutta tarjoussähköpostin lähetys epäonnistui: ${String(saveFollowupError?.message || saveFollowupError)}`);
+          ? `${locale === "sv" ? "Fångsten sparades, men konsumentannonsen kunde inte öppnas" : locale === "en" ? "The catch was saved, but the consumer listing could not be published" : "Saalis tallennettiin, mutta kuluttajalistauksen avaaminen epäonnistui"}: ${String(saveFollowupError?.message || saveFollowupError)}`
+          : `${locale === "sv" ? "Fångsten sparades, men e-postmeddelandet med erbjudandet kunde inte skickas" : locale === "en" ? "The catch was saved, but the offer email could not be sent" : "Saalis tallennettu, mutta tarjoussähköpostin lähetys epäonnistui"}: ${String(saveFollowupError?.message || saveFollowupError)}`);
       setAuthInfo("");
     }
 
@@ -17639,7 +18177,7 @@ export default function App() {
   };
 
   const handleDeleteEntry = async (entry) => {
-    const ok = window.confirm(`Poistetaanko saalistieto: ${formatSpeciesForSale(entry.species)} ${entry.kilos} kg / ${formatFinnishDate(entry.date)}?`);
+    const ok = window.confirm(locale === "sv" ? `Vill du ta bort fångstuppgiften: ${displaySpeciesName(formatSpeciesForSale(entry.species), locale)} ${entry.kilos} kg / ${formatFinnishDate(entry.date)}?` : locale === "en" ? `Delete this catch record: ${displaySpeciesName(formatSpeciesForSale(entry.species), locale)} ${entry.kilos} kg / ${formatFinnishDate(entry.date)}?` : `Poistetaanko saalistieto: ${formatSpeciesForSale(entry.species)} ${entry.kilos} kg / ${formatFinnishDate(entry.date)}?`);
     if (!ok) return;
 
     const { error: buyerOfferDeleteError } = await deleteBuyerOffersForEntries([entry]);
@@ -17712,8 +18250,13 @@ export default function App() {
       freezeDate: resolvedFreezeDate,
       bestBeforeDate: resolvedBestBeforeDate,
       useByDate: resolvedUseByDate,
+      labelLanguage: ["fi-sv", "sv", "en"].includes(overrides?.labelLanguage) ? overrides.labelLanguage : "fi",
     };
     const labelData = buildCatchLabelData(targetEntry, profile, 1, resolvedLabelCount, labelOptions);
+    if (labelOptions.labelLanguage !== "fi" && (!isThermalCatchLabelFormat(resolvedPrintFormat) || (labelOptions.labelLanguage === "en" ? englishCatchLabel(labelData) : bilingualCatchLabel(labelData)).missing.length)) {
+      setAuthError("Kaksikielisen etiketin tarvitsemia tietoja ei voitu kääntää. Tarkista etiketin tiedot.");
+      return;
+    }
 
     if (!labelData.species || !labelData.batchId || !labelData.supplier) {
       setAuthError("Etikettiä ei voi tulostaa ennen kuin kalalaji, erätunnus ja toimittaja ovat täytetty.");
@@ -17828,8 +18371,8 @@ export default function App() {
       <div style={styles.app}>
         <div style={styles.container}>
           <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-            <strong>{slowBoot ? "Yhdistetään palveluun..." : "Ladataan..."}</strong>
-            {slowBoot ? <div style={styles.muted}>Ensimmäinen avaus tai tarjouslinkki voi kestää hetken, jos selain hakee istunnon ja datan uudelleen.</div> : null}
+            <strong>{displayCatchText(slowBoot ? "Yhdistetään palveluun..." : "Ladataan...", locale)}</strong>
+            {slowBoot ? <div style={styles.muted}>{displayCatchText("Ensimmäinen avaus tai tarjouslinkki voi kestää hetken, jos selain hakee istunnon ja datan uudelleen.", locale)}</div> : null}
           </div>
         </div>
       </div>
@@ -17837,7 +18380,7 @@ export default function App() {
   }
 
   if (authMode === "recovery" || !session || !profile) {
-    return <AuthView authMode={authMode} setAuthMode={setAuthMode} authForm={authForm} setAuthForm={setAuthForm} onSignIn={handleSignIn} onSignUp={handleSignUp} onForgotPassword={handleForgotPassword} onResetRecoveredPassword={handleResetRecoveredPassword} authError={visibleAuthError} authInfo={authInfo} authSubmitting={authSubmitting} viewportWidth={viewportWidth} />;
+    return <AuthView authMode={authMode} setAuthMode={setAuthMode} authForm={authForm} setAuthForm={setAuthForm} onSignIn={handleSignIn} onSignUp={handleSignUp} onForgotPassword={handleForgotPassword} onResetRecoveredPassword={handleResetRecoveredPassword} authError={displayCatchText(visibleAuthError, locale)} authInfo={displayCatchText(authInfo, locale)} authSubmitting={authSubmitting} viewportWidth={viewportWidth} />;
   }
 
   if (!profile.is_active && availableRoleOptions.length === 0) {
@@ -17910,10 +18453,11 @@ export default function App() {
     };
 
     const buildOfferHeadline = (offer) => {
-      if (isMixedOffer(offer)) return "Monilajinen erä";
+      if (isMixedOffer(offer)) return displayCatchText("Monilajinen erä", locale);
       const speciesHeadline = getOfferSpeciesHeadline(offer?.species_summary, { hideTraceability: true }) || "Kalaerä";
       const quantity = getOfferQuantityDisplay(offer);
-      return quantity && quantity !== "-" ? `${speciesHeadline} · ${quantity}` : speciesHeadline;
+      const visibleSpecies = displayCatchText(displaySpeciesName(speciesHeadline, locale), locale);
+      return quantity && quantity !== "-" ? `${visibleSpecies} · ${quantity}` : visibleSpecies;
     };
 
     const getVisibleOfferPrice = (offer) => {
@@ -17950,6 +18494,7 @@ export default function App() {
         offer.area,
         offer.spot,
         offer.species_summary,
+        ["sv", "en"].includes(locale) ? displayOfferSummaryText(offer.species_summary || "", locale) : "",
         offer.status,
         offer.buyer_message,
         offer.delivery_destination_city,
@@ -18025,15 +18570,15 @@ export default function App() {
       openInvoices: openBuyerInvoiceGroups.length,
     };
     const buyerOfferFilterOptions = [
-      { value: "new", label: "Uudet", count: buyerDashboardCounts.newOffers },
+      { value: "new", label: t("buyerOffers.new"), count: buyerDashboardCounts.newOffers },
       {
         value: "respond",
-        label: "Vastaa",
+        label: t("buyerOffers.respond"),
         count: fixedPriceBuyerOffers.filter((offer) => ["viewed", "countered", "reserved"].includes(String(offer.status || ""))).length,
       },
-      { value: "purchased", label: "Ostetut", count: fixedPriceBuyerOffers.filter((offer) => isBuyerOfferAccepted(offer.status)).length },
-      { value: "incoming", label: "Toimitukset", count: buyerDashboardCounts.incomingDeliveries },
-      { value: "all", label: "Kaikki", count: fixedPriceBuyerOffers.length },
+      { value: "purchased", label: t("buyerOffers.purchased"), count: fixedPriceBuyerOffers.filter((offer) => isBuyerOfferAccepted(offer.status)).length },
+      { value: "incoming", label: t("buyerOffers.deliveries"), count: buyerDashboardCounts.incomingDeliveries },
+      { value: "all", label: t("buyerHome.all"), count: fixedPriceBuyerOffers.length },
     ];
     // Laskut ovat puhelimella tietosisältöä, eivät erillisiä "kortteja kortin
     // sisällä". Käytetään kapealla näytöllä koko käytettävää leveyttä ja
@@ -18104,7 +18649,7 @@ export default function App() {
           }}>
             <button
               type="button"
-              aria-label={buyerMenuOpen ? "Sulje käyttäjävalikko" : "Avaa käyttäjävalikko"}
+              aria-label={displayCatchText(buyerMenuOpen ? "Sulje käyttäjävalikko" : "Avaa käyttäjävalikko", locale)}
               aria-expanded={buyerMenuOpen}
               onClick={() => setBuyerMenuOpen((previous) => !previous)}
               style={{
@@ -18135,7 +18680,7 @@ export default function App() {
               <>
                 <button
                   type="button"
-                  aria-label="Sulje käyttäjävalikko"
+                  aria-label={displayCatchText("Sulje käyttäjävalikko", locale)}
                   onClick={() => setBuyerMenuOpen(false)}
                   style={{ position: "fixed", inset: 0, zIndex: 60, border: 0, background: "rgba(15, 23, 42, 0.12)", cursor: "default" }}
                 />
@@ -18155,13 +18700,13 @@ export default function App() {
                   backdropFilter: "blur(18px)",
                 }}>
                   <div style={{ padding: "4px 5px 10px", borderBottom: "1px solid #e2e8f0" }}>
-                    <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a" }}>{profile.display_name || "Ostaja"}</div>
+                    <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a" }}>{profile.display_name || displayCatchText("Ostaja", locale)}</div>
                     <div style={{ marginTop: 3, fontSize: 13, color: "#64748b" }}>{profile.email || ""}</div>
-                    <div style={{ marginTop: 5, fontSize: 12, fontWeight: 850, color: "#0f3d5e" }}>Rooli: {roleLabel(profile?.role)}</div>
+                    <div style={{ marginTop: 5, fontSize: 12, fontWeight: 850, color: "#0f3d5e" }}>{displayCatchText("Rooli:", locale)} {visibleRoleLabel(profile?.role)}</div>
                   </div>
                   {availableRoleOptions.length > 1 ? (
                     <select
-                      aria-label="Vaihda roolia"
+                      aria-label={displayCatchText("Vaihda roolia", locale)}
                       style={{ ...styles.input, width: "100%" }}
                       value={activeRoleOption?.id || ""}
                       onChange={(event) => {
@@ -18171,31 +18716,31 @@ export default function App() {
                       }}
                     >
                       {availableRoleOptions.map((option) => (
-                        <option key={option.id} value={option.id}>{buildRoleOptionLabel(option, buyers)}</option>
+                        <option key={option.id} value={option.id}>{visibleRoleOptionLabel(option, buyers)}</option>
                       ))}
                     </select>
                   ) : null}
                   <button type="button" style={{ ...styles.button, width: "100%", justifyContent: "flex-start" }} onClick={() => {
                     setBuyerMenuOpen(false);
                     void handleManualRefresh();
-                  }}>↻ Päivitä tiedot</button>
+                  }}>{displayCatchText("↻ Päivitä tiedot", locale)}</button>
                   <button type="button" style={{ ...styles.button, width: "100%", justifyContent: "flex-start" }} onClick={() => {
                     const nextOpen = !accountPanelOpen;
                     setBuyerMenuOpen(false);
                     setAccountPanelOpen(nextOpen);
                     if (nextOpen) scrollBuyerViewIntoPlace("account-details-panel");
-                  }}>{accountPanelOpen ? "Sulje omat tiedot" : "Omat tiedot"}</button>
+                  }}>{displayCatchText(accountPanelOpen ? "Sulje omat tiedot" : "Omat tiedot", locale)}</button>
                   <button type="button" style={{ ...styles.button, width: "100%", justifyContent: "flex-start", background: "#fff7ed", borderColor: "#fdba74", color: "#9a3412" }} onClick={() => {
                     setBuyerMenuOpen(false);
                     handleLogout();
-                  }}>Kirjaudu ulos</button>
+                  }}>{displayCatchText("Kirjaudu ulos", locale)}</button>
                 </div>
               </>
             ) : null}
             <button
               type="button"
-              aria-label="Avaa sovelluksen käyttöohje"
-              title="Käyttöohje"
+              aria-label={displayCatchText("Avaa sovelluksen käyttöohje", locale)}
+              title={displayCatchText("Käyttöohje", locale)}
               onClick={() => setHelpOpen(true)}
               style={{
                 position: "absolute",
@@ -18260,136 +18805,137 @@ export default function App() {
           {buyerTradeProfileIncomplete && !accountPanelOpen ? (
             <div style={{ ...styles.noticeInfo, ...styles.rowBetween, gap: 12, marginBottom: 16 }}>
               <div>
-                <strong>Täydennä ostajan tiedot</strong>
-                <div style={{ ...styles.muted, marginTop: 3 }}>Puuttuvat tiedot: {missingBuyerTradeFields.join(", ")}.</div>
+                <strong>{displayCatchText("Täydennä ostajan tiedot", locale)}</strong>
+                <div style={{ ...styles.muted, marginTop: 3 }}>{displayCatchText("Puuttuvat tiedot:", locale)} {missingBuyerTradeFields.map((field) => displayCatchText(field, locale)).join(", ")}.</div>
               </div>
               <button type="button" style={{ ...styles.button, ...styles.primaryButton, flex: "0 0 auto" }} onClick={() => {
                 setAccountPanelOpen(true);
                 scrollBuyerViewIntoPlace("account-details-panel");
-              }}>Täydennä</button>
+              }}>{displayCatchText("Täydennä", locale)}</button>
             </div>
           ) : null}
           {accountPanelOpen ? (
             <div id="account-details-panel" style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, marginBottom: 16 }}>
+              <LanguageSelector compact={viewportWidth < 560} />
               <div style={styles.rowBetween}>
                 <div>
-                  <strong>Omat tiedot</strong>
-                  <div style={styles.muted}>Päivitä käyttäjänimi, yrityksen tiedot ja salasana.</div>
+                  <strong>{displayCatchText("Omat tiedot", locale)}</strong>
+                  <div style={styles.muted}>{displayCatchText("Päivitä käyttäjänimi, yrityksen tiedot ja salasana.", locale)}</div>
                 </div>
                 <span style={styles.badge}>{authenticatedUserEmail || "Kirjautunut käyttäjä"}</span>
               </div>
               <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-                <strong>Profiili</strong>
+                <strong>{displayCatchText("Profiili", locale)}</strong>
                 <div style={styles.field}>
-                  <label>Käyttäjän nimi</label>
+                  <label>{displayCatchText("Käyttäjän nimi", locale)}</label>
                   <input style={styles.input} value={accountForm.displayName} onChange={(e) => setAccountForm((prev) => ({ ...prev, displayName: e.target.value }))} placeholder="Nimi" />
                 </div>
                 <div style={styles.field}>
-                  <label>Kirjautumissähköposti</label>
+                  <label>{displayCatchText("Kirjautumissähköposti", locale)}</label>
                   <input style={styles.input} value={authenticatedUserEmail || ""} disabled />
                 </div>
                 {!linkedBuyerRecord ? (
-                  <div style={styles.noticeInfo}>Täytä ostajan tiedot. Ostajarekisterin yritys luodaan ja linkitetään käyttäjääsi ensimmäisellä tallennuksella.</div>
+                  <div style={styles.noticeInfo}>{displayCatchText("Täytä ostajan tiedot. Ostajarekisterin yritys luodaan ja linkitetään käyttäjääsi ensimmäisellä tallennuksella.", locale)}</div>
                 ) : null}
                 {profile.role === "buyer" ? (
                   <>
                     <div style={styles.field}>
-                      <label>Yritys</label>
+                      <label>{displayCatchText("Yritys", locale)}</label>
                       <input style={styles.input} value={accountForm.companyName} onChange={(e) => setAccountForm((prev) => ({ ...prev, companyName: e.target.value }))} placeholder="Yrityksen nimi" />
                     </div>
                     <div style={styles.field}>
-                      <label>Yhteyshenkilö</label>
+                      <label>{displayCatchText("Yhteyshenkilö", locale)}</label>
                       <input style={styles.input} value={accountForm.contactName} onChange={(e) => setAccountForm((prev) => ({ ...prev, contactName: e.target.value }))} placeholder="Yhteyshenkilö" />
                     </div>
                     <div style={styles.field}>
-                      <label>Puhelin</label>
+                      <label>{displayCatchText("Puhelin", locale)}</label>
                       <input style={styles.input} value={accountForm.phone} onChange={(e) => setAccountForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder="Puhelin" />
                     </div>
                     <div style={styles.field}>
-                      <label>Paikkakunta</label>
+                      <label>{displayCatchText("Paikkakunta", locale)}</label>
                       <MunicipalitySelect value={accountForm.city} onChange={(e) => setAccountForm((prev) => ({ ...prev, city: e.target.value }))} />
                     </div>
                     <div style={styles.field}>
-                      <label>Min ostomäärä (kg)</label>
-                      <input style={styles.input} type="number" value={accountForm.minKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, minKg: e.target.value }))} placeholder="Esim. 10" />
+                      <label>{displayCatchText("Min ostomäärä (kg)", locale)}</label>
+                      <input style={styles.input} type="number" value={accountForm.minKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, minKg: e.target.value }))} placeholder={displayCatchText("Esim. 10", locale)} />
                     </div>
                     <div style={styles.field}>
-                      <label>Max ostomäärä (kg)</label>
-                      <input style={styles.input} type="number" value={accountForm.maxKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, maxKg: e.target.value }))} placeholder="Esim. 200" />
+                      <label>{displayCatchText("Max ostomäärä (kg)", locale)}</label>
+                      <input style={styles.input} type="number" value={accountForm.maxKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, maxKg: e.target.value }))} placeholder={displayCatchText("Esim. 200", locale)} />
                     </div>
                     <div style={{ ...styles.noticeInfo, marginTop: -4 }}>
-                      Jätä kenttä tyhjäksi tai aseta arvoksi 0, jos et halua ostomäärälle rajaa.
+                      {displayCatchText("Jätä kenttä tyhjäksi tai aseta arvoksi 0, jos et halua ostomäärälle rajaa.", locale)}
                     </div>
                     <div style={styles.field}>
-                      <label>Toimitusosoite</label>
-                      <input style={styles.input} value={accountForm.deliveryAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, deliveryAddress: e.target.value }))} placeholder="Katuosoite" />
+                      <label>{displayCatchText("Toimitusosoite", locale)}</label>
+                      <input style={styles.input} value={accountForm.deliveryAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, deliveryAddress: e.target.value }))} placeholder={displayCatchText("Katuosoite", locale)} />
                     </div>
                     <div style={styles.field}>
-                      <label>Toimitus postinumero</label>
+                      <label>{displayCatchText("Toimitus postinumero", locale)}</label>
                       <input style={styles.input} value={accountForm.deliveryPostcode} onChange={(e) => setAccountForm((prev) => ({ ...prev, deliveryPostcode: e.target.value }))} placeholder="00100" />
                     </div>
                     <div style={styles.field}>
-                      <label>Toimitus kaupunki</label>
+                      <label>{displayCatchText("Toimitus kaupunki", locale)}</label>
                       <MunicipalitySelect value={accountForm.deliveryCity} onChange={(e) => setAccountForm((prev) => ({ ...prev, deliveryCity: e.target.value }))} />
                     </div>
                     <div style={styles.field}>
-                      <label>Laskutusosoite</label>
-                      <input style={styles.input} value={accountForm.billingAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingAddress: e.target.value }))} placeholder="Katuosoite" />
+                      <label>{displayCatchText("Laskutusosoite", locale)}</label>
+                      <input style={styles.input} value={accountForm.billingAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingAddress: e.target.value }))} placeholder={displayCatchText("Katuosoite", locale)} />
                     </div>
                     <div style={styles.field}>
-                      <label>Laskutus postinumero</label>
+                      <label>{displayCatchText("Laskutus postinumero", locale)}</label>
                       <input style={styles.input} value={accountForm.billingPostcode} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingPostcode: e.target.value }))} placeholder="00100" />
                     </div>
                     <div style={styles.field}>
-                      <label>Laskutus kaupunki</label>
+                      <label>{displayCatchText("Laskutus kaupunki", locale)}</label>
                       <MunicipalitySelect value={accountForm.billingCity} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingCity: e.target.value }))} />
                     </div>
                     <div style={styles.field}>
-                      <label>Laskutussähköposti</label>
+                      <label>{displayCatchText("Laskutussähköposti", locale)}</label>
                       <input style={styles.input} type="email" value={accountForm.billingEmail} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingEmail: e.target.value }))} placeholder="laskutus@yritys.fi" />
                     </div>
                     <div style={styles.field}>
-                      <label>Y-tunnus</label>
+                      <label>{displayCatchText("Y-tunnus", locale)}</label>
                       <input style={styles.input} value={accountForm.businessId} onChange={(e) => setAccountForm((prev) => ({ ...prev, businessId: e.target.value }))} placeholder="1234567-8" />
                     </div>
                     <div style={styles.field}>
-                      <label>Onko toiminta ALV-velvollista?</label>
+                      <label>{displayCatchText("Onko toiminta ALV-velvollista?", locale)}</label>
                       <select style={styles.input} value={accountForm.vatLiable ? "yes" : "no"} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatLiable: e.target.value === "yes", ...(e.target.value === "yes" ? {} : { vatNumber: "" }) }))}>
-                        <option value="no">Ei</option>
-                        <option value="yes">Kyllä</option>
+                        <option value="no">{displayCatchText("Ei", locale)}</option>
+                        <option value="yes">{displayCatchText("Kyllä", locale)}</option>
                       </select>
                     </div>
                     {accountForm.vatLiable ? (
                       <div style={styles.field}>
-                        <label>ALV-numero</label>
-                        <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder="Esim. FI12345678" />
+                        <label>{displayCatchText("ALV-numero", locale)}</label>
+                        <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder={displayCatchText("Esim. FI12345678", locale)} />
                       </div>
                     ) : null}
                     <div style={styles.field}>
-                      <label>Lisätiedot</label>
-                      <textarea style={styles.textarea} value={accountForm.notes} onChange={(e) => setAccountForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder="Toimitusohjeet, huomioita" />
+                      <label>{displayCatchText("Lisätiedot", locale)}</label>
+                      <textarea style={styles.textarea} value={accountForm.notes} onChange={(e) => setAccountForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder={displayCatchText("Toimitusohjeet, huomioita", locale)} />
                     </div>
                   </>
                 ) : (
-                  <div style={styles.noticeInfo}>Tälle ostajakäyttäjälle ei löytynyt linkitettyä ostajarekisterin yritystä. Nimi ja salasana voidaan silti päivittää.</div>
+                  <div style={styles.noticeInfo}>{displayCatchText("Tälle ostajakäyttäjälle ei löytynyt linkitettyä ostajarekisterin yritystä. Nimi ja salasana voidaan silti päivittää.", locale)}</div>
                 )}
                 <div style={{ ...styles.row, justifyContent: "flex-end" }}>
-                  <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveOwnDetails} disabled={accountSaving}>{accountSaving ? "Tallennetaan..." : "Tallenna tiedot"}</button>
+                  <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveOwnDetails} disabled={accountSaving}>{displayCatchText(accountSaving ? "Tallennetaan..." : "Tallenna tiedot", locale)}</button>
                 </div>
               </div>
               <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-                <strong>Vaihda salasana</strong>
+                <strong>{displayCatchText("Vaihda salasana", locale)}</strong>
                 <div style={styles.field}>
-                  <label>Uusi salasana</label>
-                  <input style={styles.input} type="password" value={passwordForm.newPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, newPassword: e.target.value }))} placeholder="Vähintään 8 merkkiä" />
+                  <label>{displayCatchText("Uusi salasana", locale)}</label>
+                  <input style={styles.input} type="password" value={passwordForm.newPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, newPassword: e.target.value }))} placeholder={displayCatchText("Vähintään 8 merkkiä", locale)} />
                 </div>
                 <div style={styles.field}>
-                  <label>Uusi salasana uudelleen</label>
-                  <input style={styles.input} type="password" value={passwordForm.confirmPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, confirmPassword: e.target.value }))} placeholder="Kirjoita salasana uudelleen" />
+                  <label>{displayCatchText("Uusi salasana uudelleen", locale)}</label>
+                  <input style={styles.input} type="password" value={passwordForm.confirmPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, confirmPassword: e.target.value }))} placeholder={displayCatchText("Kirjoita salasana uudelleen", locale)} />
                 </div>
-                <div style={styles.muted}>Salasanan vaihto tehdään heti nykyiselle käyttäjätilille.</div>
+                <div style={styles.muted}>{displayCatchText("Salasanan vaihto tehdään heti nykyiselle käyttäjätilille.", locale)}</div>
                 <div style={{ ...styles.row, justifyContent: "flex-end" }}>
-                  <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleChangePassword} disabled={passwordSaving}>{passwordSaving ? "Vaihdetaan..." : "Vaihda salasana"}</button>
+                  <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleChangePassword} disabled={passwordSaving}>{displayCatchText(passwordSaving ? "Vaihdetaan..." : "Vaihda salasana", locale)}</button>
                 </div>
               </div>
               {isAppleStoreKitAvailable() ? (
@@ -18398,8 +18944,8 @@ export default function App() {
             </div>
           ) : null}
 
-          {visibleAuthError ? <div style={{ ...styles.noticeError, marginBottom: 16 }}>{visibleAuthError}</div> : null}
-          {authInfo ? <div style={{ ...styles.noticeSuccess, marginBottom: 16 }}>{authInfo}</div> : null}
+          {visibleAuthError ? <div style={{ ...styles.noticeError, marginBottom: 16 }}>{displayCatchText(visibleAuthError, locale)}</div> : null}
+          {authInfo ? <div style={{ ...styles.noticeSuccess, marginBottom: 16 }}>{displayCatchText(authInfo, locale)}</div> : null}
           <FirstUseGuideCard
             profile={profile}
             guideState={onboardingGuideState}
@@ -18435,7 +18981,7 @@ export default function App() {
                 }}
                 onClick={() => openBuyerTab("dashboard")}
               >
-                Aloitus
+                {t("tabs.dashboard")}
               </button>
               <button
                 style={{
@@ -18451,7 +18997,7 @@ export default function App() {
                 }}
                 onClick={() => openBuyerOfferCategory(buyerOffersFilter, "offers")}
               >
-                Tarjoukset
+                {t("tabs.offers")}
               </button>
               {auctionsAvailable ? (
                 <button
@@ -18468,7 +19014,7 @@ export default function App() {
                   }}
                   onClick={() => openBuyerTab("auctions")}
                 >
-                  Huutokaupat
+                  {t("tabs.auctions")}
                 </button>
               ) : null}
               <button
@@ -18485,7 +19031,7 @@ export default function App() {
                 }}
                 onClick={() => openBuyerTab("reports")}
               >
-                Raportit
+                {t("tabs.reports")}
               </button>
               <button
                 style={{
@@ -18501,7 +19047,7 @@ export default function App() {
                 }}
                 onClick={() => openBuyerTab("buyer_billing", "buyer-invoices-view")}
               >
-                Laskut
+                {t("tabs.invoices")}
               </button>
             </div>
           </div>
@@ -18511,33 +19057,33 @@ export default function App() {
           ) : null}
 
           {activeTab === "reports" ? (
-            <ReportsView entries={entries} processedEntries={processedEntries} offers={offers} profile={profile} />
+            <ReportsView entries={entries} processedEntries={processedEntries} offers={offers} profile={profile} setAuthError={setAuthError} setAuthInfo={setAuthInfo} />
           ) : null}
 
           {activeTab === "buyer_billing" ? (
             <div id="buyer-invoices-view" style={styles.stack}>
               <div style={styles.rowBetween}>
                 <div>
-                  <strong>Minulle lähetetyt laskut</strong>
+                  <strong>{displayCatchText("Minulle lähetetyt laskut", locale)}</strong>
                 </div>
-                <span style={styles.badge}>{buyerInvoiceOffers.length} laskua</span>
+                <span style={styles.badge}>{buyerInvoiceOffers.length} {locale === "sv" ? "fakturor" : locale === "en" ? "invoices" : "laskua"}</span>
               </div>
               <div style={styles.noticeInfo}>
-                Muista kuitata kalaerä vastaanotetuksi heti kun olet saanut toimituksen. Kalastaja voi lähettää laskun vasta sen jälkeen.
+                {locale === "sv" ? "Bekräfta att fiskpartiet har tagits emot efter leveransen. Fiskaren kan skicka fakturan först efter mottagningsbekräftelsen." : locale === "en" ? "Confirm receipt of the fish batch after delivery. The fisher can send the invoice only after receipt is confirmed." : "Muista kuitata kalaerä vastaanotetuksi heti kun olet saanut toimituksen. Kalastaja voi lähettää laskun vasta sen jälkeen."}
               </div>
               {buyerInvoiceOffers.length === 0 ? (
-                <div style={styles.muted}>Tälle ostajalle ei ole vielä lähetetty laskuja.</div>
+                <div style={styles.muted}>{displayCatchText("Tälle ostajalle ei ole vielä lähetetty laskuja.", locale)}</div>
               ) : (
                 <>
                   <section style={styles.stack}>
                     <div style={styles.rowBetween}>
                       <div>
-                        <strong>Avoimet laskut</strong>
+                        <strong>{displayCatchText("Avoimet laskut", locale)}</strong>
                       </div>
                       <span style={styles.badge}>{openBuyerInvoiceGroups.length}</span>
                     </div>
                     {openBuyerInvoiceGroups.length === 0 ? (
-                      <div style={styles.muted}>Ei avoimia laskuja.</div>
+                      <div style={styles.muted}>{displayCatchText("Ei avoimia laskuja.", locale)}</div>
                     ) : openBuyerInvoiceGroups.map((group) => {
                       const offersInGroup = group.offers || [];
                       const firstOffer = offersInGroup[0];
@@ -18555,28 +19101,28 @@ export default function App() {
                           <div style={styles.rowBetween}>
                             <div>
                               <strong>{invoicePayload.sellerName || "Kalastaja"}</strong>
-                              <div style={styles.muted}>Lasku: {invoicePayload.invoiceNumber}</div>
+                              <div style={styles.muted}>{locale === "sv" ? "Faktura:" : locale === "en" ? "Invoice:" : "Lasku:"} {invoicePayload.invoiceNumber}</div>
                             </div>
-                            <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74" }}>{getBuyerInvoiceStatusLabel(firstOffer?.billing_status)}</span>
+                            <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74" }}>{locale === "sv" ? (firstOffer?.billing_status === "paid" ? "Betald" : firstOffer?.billing_status === "invoiced" ? "Obetald" : "Ofakturerad") : locale === "en" ? (firstOffer?.billing_status === "paid" ? "Paid" : firstOffer?.billing_status === "invoiced" ? "Open" : "Not invoiced") : getBuyerInvoiceStatusLabel(firstOffer?.billing_status)}</span>
                           </div>
 
                           <div style={styles.entryBadges}>
-                            <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} lasku</span>
-                            <span style={styles.badge}>{euro(invoicePayload.netTotal || invoicePayload.productTotal)} veroton</span>
-                            <span style={styles.badge}>ALV {(invoicePayload.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoicePayload.vatAmount)}</span>
-                            {isGroupInvoice ? <span style={styles.badge}>{offersInGroup.length} erää</span> : null}
+                            <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} {locale === "sv" ? "faktura" : locale === "en" ? "invoice" : "lasku"}</span>
+                            <span style={styles.badge}>{euro(invoicePayload.netTotal || invoicePayload.productTotal)} {locale === "sv" ? "exkl. moms" : locale === "en" ? "excl. VAT" : "veroton"}</span>
+                            <span style={styles.badge}>{locale === "sv" ? "Moms" : locale === "en" ? "VAT" : "ALV"} {(invoicePayload.vatRate * 100).toLocaleString("fi-FI")} % {euro(invoicePayload.vatAmount)}</span>
+                            {isGroupInvoice ? <span style={styles.badge}>{offersInGroup.length} {locale === "sv" ? "partier" : locale === "en" ? "batches" : "erää"}</span> : null}
                           </div>
 
                           <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
-                            <strong>{isGroupInvoice ? "Koontilaskun erät:" : "Erä:"}</strong> {formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate)}
+                            <strong>{isGroupInvoice ? (locale === "sv" ? "Samlingsfakturans partier:" : locale === "en" ? "Consolidated invoice items:" : "Koontilaskun erät:") : (locale === "sv" ? "Parti:" : locale === "en" ? "Batch:" : "Erä:")}</strong> {displayOfferSummaryText(formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate), locale)}
                           </div>
-                          {invoicePayload.catchDates.length > 0 ? <div style={styles.muted}><strong>Pyyntipäivämäärä:</strong> {formatFinnishDateList(invoicePayload.catchDates)}</div> : null}
-                          <div style={styles.muted}><strong>Laskun päiväys:</strong> {formatFinnishDate(invoicePayload.invoiceDate)}</div>
-                          <div style={styles.muted}><strong>Eräpäivä:</strong> {formatFinnishDate(invoicePayload.dueDate)}</div>
-                          <div style={styles.muted}><strong>Viitenumero:</strong> {invoicePayload.referenceDisplay}</div>
-                          {invoicePayload.sellerBusinessId ? <div style={styles.muted}><strong>Kalastajan Y-tunnus:</strong> {invoicePayload.sellerBusinessId}</div> : null}
-                          {invoicePayload.sellerEmail ? <div style={styles.muted}><strong>Kalastajan sähköposti:</strong> {invoicePayload.sellerEmail}</div> : null}
-                          {invoicePayload.sellerPhone ? <div style={styles.muted}><strong>Kalastajan puhelin:</strong> {invoicePayload.sellerPhone}</div> : null}
+                          {invoicePayload.catchDates.length > 0 ? <div style={styles.muted}><strong>{displayCatchText("Pyyntipäivämäärä:", locale)}</strong> {formatFinnishDateList(invoicePayload.catchDates)}</div> : null}
+                          <div style={styles.muted}><strong>{displayCatchText("Laskun päiväys:", locale)}</strong> {formatFinnishDate(invoicePayload.invoiceDate)}</div>
+                          <div style={styles.muted}><strong>{displayCatchText("Eräpäivä:", locale)}</strong> {formatFinnishDate(invoicePayload.dueDate)}</div>
+                          <div style={styles.muted}><strong>{displayCatchText("Viitenumero:", locale)}</strong> {invoicePayload.referenceDisplay}</div>
+                          {invoicePayload.sellerBusinessId ? <div style={styles.muted}><strong>{displayCatchText("Kalastajan Y-tunnus:", locale)}</strong> {invoicePayload.sellerBusinessId}</div> : null}
+                          {invoicePayload.sellerEmail ? <div style={styles.muted}><strong>{displayCatchText("Kalastajan sähköposti:", locale)}</strong> {invoicePayload.sellerEmail}</div> : null}
+                          {invoicePayload.sellerPhone ? <div style={styles.muted}><strong>{displayCatchText("Kalastajan puhelin:", locale)}</strong> {invoicePayload.sellerPhone}</div> : null}
 
                           <div style={styles.row}>
                             <button
@@ -18585,11 +19131,11 @@ export default function App() {
                               onClick={() => isGroupInvoice ? handleOpenBuyerGroupInvoicePdf(offersInGroup) : handleOpenBuyerInvoicePdf(firstOffer)}
                               disabled={!invoicePayload.sellerIban}
                             >
-                              Avaa lasku (PDF)
+                              {locale === "sv" ? "Öppna faktura (PDF)" : locale === "en" ? "Open invoice (PDF)" : "Avaa lasku (PDF)"}
                             </button>
                           </div>
                           {!invoicePayload.sellerIban ? (
-                            <div style={styles.noticeInfo}>PDF tulee näkyviin heti kun laskun maksutiedot ovat mukana tällä laskulla.</div>
+                            <div style={styles.noticeInfo}>{displayCatchText("PDF tulee näkyviin heti kun laskun maksutiedot ovat mukana tällä laskulla.", locale)}</div>
                           ) : null}
                         </div>
                       );
@@ -18599,12 +19145,12 @@ export default function App() {
                   <section style={styles.stack}>
                     <div style={styles.rowBetween}>
                       <div>
-                        <strong>Maksetut laskut</strong>
+                        <strong>{displayCatchText("Maksetut laskut", locale)}</strong>
                       </div>
                       <span style={styles.badge}>{paidBuyerInvoiceGroups.length}</span>
                     </div>
                     {paidBuyerInvoiceGroups.length === 0 ? (
-                      <div style={styles.muted}>Ei vielä maksettuja laskuja.</div>
+                      <div style={styles.muted}>{displayCatchText("Ei vielä maksettuja laskuja.", locale)}</div>
                     ) : paidBuyerInvoiceGroups.map((group) => {
                       const offersInGroup = group.offers || [];
                       const firstOffer = offersInGroup[0];
@@ -18622,19 +19168,19 @@ export default function App() {
                           <div style={styles.rowBetween}>
                             <div>
                               <strong>{invoicePayload.sellerName || "Kalastaja"}</strong>
-                              <div style={styles.muted}>Lasku: {invoicePayload.invoiceNumber}</div>
+                              <div style={styles.muted}>{locale === "sv" ? "Faktura:" : locale === "en" ? "Invoice:" : "Lasku:"} {invoicePayload.invoiceNumber}</div>
                             </div>
-                            <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac" }}>{getBuyerInvoiceStatusLabel(firstOffer?.billing_status)}</span>
+                            <span style={{ ...styles.badge, background: "#ecfdf5", borderColor: "#86efac" }}>{locale === "sv" ? (firstOffer?.billing_status === "paid" ? "Betald" : firstOffer?.billing_status === "invoiced" ? "Obetald" : "Ofakturerad") : locale === "en" ? (firstOffer?.billing_status === "paid" ? "Paid" : firstOffer?.billing_status === "invoiced" ? "Open" : "Not invoiced") : getBuyerInvoiceStatusLabel(firstOffer?.billing_status)}</span>
                           </div>
 
                           <div style={styles.entryBadges}>
-                            <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} lasku</span>
-                            {isGroupInvoice ? <span style={styles.badge}>{offersInGroup.length} erää</span> : null}
-                            {firstOffer?.paid_at ? <span style={styles.badge}>Maksettu {formatOfferDate(firstOffer.paid_at)}</span> : null}
+                            <span style={{ ...styles.badge, background: "#eff6ff" }}>{euro(invoicePayload.grandTotal)} {locale === "sv" ? "faktura" : locale === "en" ? "invoice" : "lasku"}</span>
+                            {isGroupInvoice ? <span style={styles.badge}>{offersInGroup.length} {locale === "sv" ? "partier" : locale === "en" ? "batches" : "erää"}</span> : null}
+                            {firstOffer?.paid_at ? <span style={styles.badge}>{locale === "sv" ? "Betald" : locale === "en" ? "Paid" : "Maksettu"} {formatOfferDate(firstOffer.paid_at)}</span> : null}
                           </div>
 
                           <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
-                            <strong>{isGroupInvoice ? "Koontilaskun erät:" : "Erä:"}</strong> {formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate)}
+                            <strong>{isGroupInvoice ? (locale === "sv" ? "Samlingsfakturans partier:" : locale === "en" ? "Consolidated invoice items:" : "Koontilaskun erät:") : (locale === "sv" ? "Parti:" : locale === "en" ? "Batch:" : "Erä:")}</strong> {displayOfferSummaryText(formatInvoiceLineItemsSummary(invoicePayload.lineItems, invoicePayload.vatRate), locale)}
                           </div>
                           <div style={styles.row}>
                             <button
@@ -18643,7 +19189,7 @@ export default function App() {
                               onClick={() => isGroupInvoice ? handleOpenBuyerGroupInvoicePdf(offersInGroup) : handleOpenBuyerInvoicePdf(firstOffer)}
                               disabled={!invoicePayload.sellerIban}
                             >
-                              Avaa lasku (PDF)
+                              {locale === "sv" ? "Öppna faktura (PDF)" : locale === "en" ? "Open invoice (PDF)" : "Avaa lasku (PDF)"}
                             </button>
                           </div>
                         </div>
@@ -18660,12 +19206,12 @@ export default function App() {
               <section style={{ ...styles.card, ...styles.sectionCard, padding: viewportWidth < 560 ? 16 : 20, background: "linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%)", borderColor: "#99f6e4" }}>
                 <div style={{ ...styles.rowBetween, gap: 12, marginBottom: 12 }}>
                   <div>
-                    <div style={{ fontSize: viewportWidth < 560 ? 21 : 25, fontWeight: 950, color: "#0f172a", letterSpacing: "-0.02em" }}>Saatavilla nyt</div>
-                    <div style={{ ...styles.muted, marginTop: 3 }}>{availableBuyerOffers.length ? `${availableBuyerOffers.length} kalaerää tarjolla sinulle` : "Ei tällä hetkellä avoimia kalaeriä"}</div>
+                    <div style={{ fontSize: viewportWidth < 560 ? 21 : 25, fontWeight: 950, color: "#0f172a", letterSpacing: "-0.02em" }}>{t("buyerHome.available")}</div>
+                    <div style={{ ...styles.muted, marginTop: 3 }}>{availableBuyerOffers.length ? `${availableBuyerOffers.length} ${t("buyerHome.availableCount")}` : t("buyerHome.empty")}</div>
                   </div>
                   {availableBuyerOffers.length > 0 ? (
                     <button type="button" style={{ ...styles.button, flex: "0 0 auto", background: "#0f766e", borderColor: "#0f766e", color: "#fff", fontWeight: 850 }} onClick={() => openBuyerOfferCategory("open", "offers")}>
-                      Näytä kaikki
+                      {t("buyerHome.showAll")}
                     </button>
                   ) : null}
                 </div>
@@ -18682,15 +19228,15 @@ export default function App() {
                           style={{ ...styles.button, display: "block", width: "100%", minWidth: 0, padding: 14, textAlign: "left", background: "#fff", borderColor: "#bae6fd", borderRadius: 16, boxShadow: "0 7px 16px rgba(15, 61, 94, 0.08)" }}
                         >
                           <div style={{ color: "#0f172a", fontSize: 18, lineHeight: 1.15, fontWeight: 900, overflowWrap: "anywhere" }}>{buildOfferHeadline(offer)}</div>
-                          <div style={{ marginTop: 7, color: "#08775f", fontSize: 18, fontWeight: 950 }}>{price !== "" && price != null ? `${euro(price)} / ${getOfferDisplayUnit(offer)}` : "Katso hinta"}</div>
-                          <div style={{ marginTop: 7, color: "#475569", fontSize: 13, fontWeight: 700, overflowWrap: "anywhere" }}>{sellerInfo.publicLocation || offer.area || "Alue ilmoitetaan tarkemmissa tiedoissa"}</div>
-                          <div style={{ marginTop: 9, color: "#0f766e", fontSize: 13, fontWeight: 850 }}>Avaa erän tiedot →</div>
+                          <div style={{ marginTop: 7, color: "#08775f", fontSize: 18, fontWeight: 950 }}>{price !== "" && price != null ? `${euro(price)} / ${getOfferDisplayUnit(offer)}` : t("buyerHome.viewPrice")}</div>
+                          <div style={{ marginTop: 7, color: "#475569", fontSize: 13, fontWeight: 700, overflowWrap: "anywhere" }}>{sellerInfo.publicLocation || offer.area || t("buyerHome.locationPending")}</div>
+                          <div style={{ marginTop: 9, color: "#0f766e", fontSize: 13, fontWeight: 850 }}>{t("buyerHome.details")}</div>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <div style={{ ...styles.noticeInfo, marginTop: 4 }}>Saat ilmoituksen, kun kalastaja lähettää sinulle uuden tarjouksen.</div>
+                  <div style={{ ...styles.noticeInfo, marginTop: 4 }}>{t("buyerHome.notification")}</div>
                 )}
               </section>
               <section style={{
@@ -18722,13 +19268,13 @@ export default function App() {
                 }} />
                 <div style={{ position: "relative", maxWidth: 720 }}>
                   <div style={{ fontSize: 13, fontWeight: 900, letterSpacing: "0.11em", textTransform: "uppercase", opacity: 0.86 }}>
-                    Kalakauppa lähelläsi
+                    {t("buyerHome.nearby")}
                   </div>
                   <h2 style={{ margin: "8px 0 8px", fontSize: viewportWidth < 560 ? 31 : 43, lineHeight: 1.04, letterSpacing: "-0.035em" }}>
-                    Tuoretta kalaa suoraan kalastajalta
+                    {t("buyerHome.headline")}
                   </h2>
                   <div style={{ maxWidth: 580, fontSize: viewportWidth < 560 ? 16 : 18, lineHeight: 1.45, color: "rgba(255,255,255,0.88)" }}>
-                    Löydä saatavilla olevat kalaerät, sovi toimitus ja hoida ostot yhdessä paikassa.
+                    {t("buyerHome.intro")}
                   </div>
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 20 }}>
                     <button
@@ -18736,7 +19282,7 @@ export default function App() {
                       onClick={() => openBuyerOfferCategory("open", "offers")}
                       style={{ ...styles.button, minHeight: 50, padding: "12px 20px", border: "1px solid #fff", background: "#fff", color: "#075985", fontWeight: 900, boxShadow: "0 10px 24px rgba(15, 23, 42, 0.18)" }}
                     >
-                      Selaa kalaeriä →
+                      {t("buyerHome.browse")}
                     </button>
                     {auctionsAvailable ? (
                       <button
@@ -18744,7 +19290,7 @@ export default function App() {
                         onClick={() => openBuyerTab("auctions")}
                         style={{ ...styles.button, minHeight: 50, padding: "12px 20px", border: "1px solid rgba(255,255,255,0.6)", background: "rgba(255,255,255,0.12)", color: "#fff", fontWeight: 850, backdropFilter: "blur(10px)" }}
                       >
-                        Avaa huutokaupat
+                        {t("dashboard.openAuctions")}
                       </button>
                     ) : null}
                   </div>
@@ -18753,10 +19299,10 @@ export default function App() {
 
               <div style={{ display: "flex", gap: 8, overflowX: "auto", padding: "2px 1px 6px", scrollbarWidth: "none" }}>
                 {[
-                  { label: "Kaikki", value: "" },
-                  ...(buyerLocationQuickFilter ? [{ label: `Lähellä: ${buyerLocationQuickFilter}`, value: buyerLocationQuickFilter }] : []),
-                  { label: "Pyydetty tänään", value: today() },
-                  ...buyerMarketplaceSpecies.map((species) => ({ label: species, value: species })),
+                  { label: t("buyerHome.all"), value: "" },
+                  ...(buyerLocationQuickFilter ? [{ label: `${t("buyerHome.near")}: ${buyerLocationQuickFilter}`, value: buyerLocationQuickFilter }] : []),
+                  { label: t("buyerHome.caughtToday"), value: today() },
+                  ...buyerMarketplaceSpecies.map((species) => ({ label: displaySpeciesName(species, locale), value: species })),
                 ].map((filter) => {
                   const isSelected = buyerOffersSearch.trim().toLocaleLowerCase("fi-FI") === filter.value.toLocaleLowerCase("fi-FI");
                   return (
@@ -18793,21 +19339,21 @@ export default function App() {
             <div style={{ ...styles.successHighlightBox, ...styles.stack, marginBottom: 16 }}>
               <div style={styles.rowBetween}>
                 <div>
-                  <strong>Kauppa hyväksytty</strong>
+                  <strong>{t("buyerOffers.accepted")}</strong>
                   <div style={styles.muted}>
                     {acceptedBuyerOffers.length === 1
-                      ? "Sinulla on 1 hyväksytty kauppa. Avaa kaupan tiedot alla olevasta painikkeesta."
-                      : `Sinulla on ${acceptedBuyerOffers.length} hyväksyttyä kauppaa. Avaa ensimmäisen kaupan tiedot alla olevasta painikkeesta.`}
+                      ? t("buyerOffers.acceptedSingle")
+                      : `${locale === "fi" ? "Sinulla on " : ""}${acceptedBuyerOffers.length} ${t("buyerOffers.acceptedMany")}`}
                   </div>
                   <div style={{ ...styles.muted, marginTop: 6 }}>
-                    Muista kuitata kalaerä vastaanotetuksi, jotta kalastaja voi lähettää laskun.
+                    {t("buyerOffers.receipt")}
                   </div>
                 </div>
                 <button
                   style={{ ...styles.button, background: "#166534", borderColor: "#166534", color: "#fff" }}
                   onClick={openAcceptedBuyerOffer}
                 >
-                  Näytä hyväksytyt
+                  {t("buyerOffers.showAccepted")}
                 </button>
               </div>
             </div>
@@ -18817,8 +19363,8 @@ export default function App() {
           <div id="buyer-offers-list" style={{ ...styles.stack, padding: viewportWidth < 560 ? 0 : 4 }}>
             <div style={styles.rowBetween}>
               <div>
-                <div style={{ fontSize: viewportWidth < 560 ? 24 : 29, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.025em" }}>Kalaerät</div>
-                <div style={{ ...styles.muted, marginTop: 4 }}>Valitse erä tai rajaa listaa tilan ja haun avulla.</div>
+                <div style={{ fontSize: viewportWidth < 560 ? 24 : 29, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.025em" }}>{t("tabs.fishBatches")}</div>
+                <div style={{ ...styles.muted, marginTop: 4 }}>{t("buyerOffers.intro")}</div>
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -18841,13 +19387,13 @@ export default function App() {
             </div>
             <input
               style={{ ...styles.input, width: "100%", minWidth: 0, minHeight: 50, borderRadius: 16, background: "#fff", boxShadow: "0 8px 20px rgba(15, 23, 42, 0.05)" }}
-              placeholder="Hae kalalajilla, alueella, päivällä tai myyjällä..."
+              placeholder={t("buyerOffers.search")}
               value={buyerOffersSearch}
               onChange={(e) => setBuyerOffersSearch(e.target.value)}
             />
 
             {filteredBuyerOffers.length === 0 ? (
-              <div style={styles.muted}>Ei tarjottuja eriä.</div>
+              <div style={styles.muted}>{t("buyerOffers.empty")}</div>
             ) : (
               orderedGroups.map(([dayLabel, offersForDay]) => (
                 <div key={dayLabel} style={styles.stack}>
@@ -18862,7 +19408,7 @@ export default function App() {
                     const sellerInfo = getBuyerVisibleSellerInfo(o);
                     const mixedOffer = isMixedOffer(o);
                     const offerHeadline = buildOfferHeadline(o);
-                    const offerIsCrayfish = /rapu/i.test(offerHeadline);
+                    const offerIsCrayfish = !mixedOffer && /rapu/i.test(getOfferSpeciesHeadline(o.species_summary, { hideTraceability: true }));
                     const offerCountDisplay = getOfferCountDisplay(o);
                     const showTraceability = isBuyerOfferAccepted(o.status);
                     const visibleAdditionalNotes = extractVisibleAdditionalNotes(o.notes, {
@@ -18907,7 +19453,7 @@ export default function App() {
                             </div>
                             <div style={{ minWidth: 0, flex: 1 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap", marginBottom: 5 }}>
-                                {o.status === "sent" ? <span style={{ ...styles.badge, background: "#dbeafe", borderColor: "#93c5fd", color: "#1d4ed8", fontSize: 11, fontWeight: 900 }}>UUSI</span> : null}
+                                {o.status === "sent" ? <span style={{ ...styles.badge, background: "#dbeafe", borderColor: "#93c5fd", color: "#1d4ed8", fontSize: 11, fontWeight: 900 }}>{displayCatchText("UUSI", locale)}</span> : null}
                                 <span style={{ fontSize: 12, color: "#64748b" }}>{formatOfferDate(o.updated_at || o.created_at)}</span>
                               </div>
                               <div style={{ fontSize: viewportWidth < 560 ? 23 : 28, fontWeight: 900, lineHeight: 1.08, color: "#0f172a", letterSpacing: "-0.025em" }}>{offerHeadline}</div>
@@ -18917,59 +19463,59 @@ export default function App() {
                             {mixedOffer ? (
                               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                                 <div style={{ fontSize: 20, fontWeight: 700, color: "#0f172a" }}>
-                                  {getOfferSummaryLines(o.species_summary).length} lajia samassa erässä
+                                  {getOfferSummaryLines(o.species_summary).length} {locale === "sv" ? "arter i samma parti" : locale === "en" ? "species in this batch" : "lajia samassa erässä"}
                                 </div>
                                 {offerCatchDates.length > 0 ? (
                                   <div style={{ fontSize: 20, fontWeight: 700, color: "#0f172a" }}>
-                                    Pyyntipäivä: {offerCatchDates.join(", ")}
+                                    {displayCatchText("Pyyntipäivä:", locale)} {offerCatchDates.join(", ")}
                                   </div>
                                 ) : null}
                               </div>
                             ) : visiblePrice !== "" && visiblePrice != null ? (
                               <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                                 <div style={{ fontSize: viewportWidth < 560 ? 22 : 25, fontWeight: 950, color: "#08775f", letterSpacing: "-0.02em" }}>
-                                  {euro(visiblePrice)} / {getOfferDisplayUnit(o)} <span style={{ fontSize: 13, fontWeight: 750, color: "#64748b" }}>ALV 0 %</span>
+                                  {euro(visiblePrice)} / {getOfferDisplayUnit(o)} <span style={{ fontSize: 13, fontWeight: 750, color: "#64748b" }}>{displayCatchText("ALV", locale)} 0 %</span>
                                 </div>
                                 <div style={{ fontSize: 14, fontWeight: 750, color: "#64748b" }}>
-                                  {euro(calculateGrossPrice(visiblePrice) || 0)} / {getOfferDisplayUnit(o)} sis. ALV {formatVatPercent()} %
+                                  {euro(calculateGrossPrice(visiblePrice) || 0)} / {getOfferDisplayUnit(o)} {displayCatchText("sis. ALV", locale)} {formatVatPercent()} %
                                 </div>
                                 {offerCatchDates.length > 0 ? (
                                   <div style={{ marginTop: 4, fontSize: 15, fontWeight: 800, color: "#334155" }}>
-                                    Pyydetty {offerCatchDates.join(", ")}
+                                    {displayCatchText("Pyydetty", locale)} {offerCatchDates.join(", ")}
                                   </div>
                                 ) : null}
                               </div>
                             ) : offerCatchDates.length > 0 ? (
                               <div style={{ fontSize: 20, fontWeight: 700, color: "#0f172a" }}>
-                                Pyyntipäivä: {offerCatchDates.join(", ")}
+                                  {displayCatchText("Pyyntipäivä:", locale)} {offerCatchDates.join(", ")}
                               </div>
                             ) : null}
                           </div>
                           {mixedOffer ? (
                             <div style={{ margin: "4px 0 14px", padding: 14, borderRadius: 16, background: "#f0fdfa", border: "1px solid #99f6e4" }}>
-                              <div style={{ marginBottom: 10, fontSize: 18, fontWeight: 900, color: "#0f172a" }}>{isBuyerOfferAccepted(o.status) ? "Kalalajit, määrät ja hyväksytyt hinnat" : "Kalalajit, määrät ja tarjotut hinnat"}</div>
+                              <div style={{ marginBottom: 10, fontSize: 18, fontWeight: 900, color: "#0f172a" }}>{displayCatchText(isBuyerOfferAccepted(o.status) ? "Kalalajit, määrät ja hyväksytyt hinnat" : "Kalalajit, määrät ja tarjotut hinnat", locale)}</div>
                               <div style={{ display: "grid", gap: 9 }}>
                                 {isBuyerOfferAccepted(o.status) ? getMixedAcceptedPrices(o).map((row, index) => (
                                   <div key={`${index}-${row.species}`} style={{ padding: "10px 12px", borderRadius: 12, background: "#fff", border: "1px solid #ccfbf1", minWidth: 0, overflowWrap: "anywhere" }}>
-                                    <div style={{ fontSize: 17, fontWeight: 850, color: "#0f172a" }}>{row.description}</div>
-                                    {row.price == null ? <div style={{ color: "#92400e", fontWeight: 700 }}>Hyväksyttyä lajikohtaista hintaa ei voitu näyttää.</div> : <>
-                                      <div style={{ marginTop: 3, fontSize: 15, fontWeight: 800, color: "#08775f" }}>Hinta ALV 0 % {euro(row.price)} / {row.unit}</div>
-                                      <div style={{ marginTop: 3, fontSize: 14, color: "#475569" }}>Hinta sis. ALV {formatVatPercent()} % {euro(calculateGrossPrice(row.price))} / {row.unit}</div>
+                                    <div style={{ fontSize: 17, fontWeight: 850, color: "#0f172a" }}>{displayOfferSpeciesText(row.description, locale)}</div>
+                                    {row.price == null ? <div style={{ color: "#92400e", fontWeight: 700 }}>{displayCatchText("Hyväksyttyä lajikohtaista hintaa ei voitu näyttää.", locale)}</div> : <>
+                                      <div style={{ marginTop: 3, fontSize: 15, fontWeight: 800, color: "#08775f" }}>{displayOfferPriceText("Hinta ALV 0 %", locale)} {euro(row.price)} / {row.unit}</div>
+                                      <div style={{ marginTop: 3, fontSize: 14, color: "#475569" }}>{displayOfferPriceText("Hinta sis. ALV", locale)} {formatVatPercent()} % {euro(calculateGrossPrice(row.price))} / {row.unit}</div>
                                     </>}
                                   </div>
                                 )) : getOfferSummaryLines(formatSpeciesSummaryText(o.species_summary, { hideTraceability: true, hideCatchDate: true })).map((line, index) => {
                                   const [speciesAndQuantity, ...details] = line.split(" · ");
                                   return (
                                     <div key={`${index}-${speciesAndQuantity}`} style={{ padding: "10px 12px", borderRadius: 12, background: "#fff", border: "1px solid #ccfbf1", minWidth: 0, overflowWrap: "anywhere" }}>
-                                      <div style={{ fontSize: 17, fontWeight: 850, color: "#0f172a" }}>{speciesAndQuantity}</div>
+                                      <div style={{ fontSize: 17, fontWeight: 850, color: "#0f172a" }}>{displayOfferSpeciesText(speciesAndQuantity, locale)}</div>
                                       {details.map((detail, detailIndex) => (
-                                        <div key={`${detailIndex}-${detail}`} style={{ marginTop: 3, fontSize: 14, fontWeight: /Hinta/i.test(detail) ? 750 : 500, color: /Hinta ALV 0/i.test(detail) ? "#08775f" : "#475569" }}>{detail}</div>
+                                        <div key={`${detailIndex}-${detail}`} style={{ marginTop: 3, fontSize: 14, fontWeight: /Hinta/i.test(detail) ? 750 : 500, color: /Hinta ALV 0/i.test(detail) ? "#08775f" : "#475569" }}>{displayOfferPriceText(detail, locale)}</div>
                                       ))}
                                     </div>
                                   );
                                 })}
                               </div>
-                              <div style={{ marginTop: 9, fontSize: 13, color: "#475569" }}>Erä myydään kokonaisuutena.</div>
+                              <div style={{ marginTop: 9, fontSize: 13, color: "#475569" }}>{displayCatchText("Erä myydään kokonaisuutena.", locale)}</div>
                             </div>
                           ) : null}
                           {o.image_url ? (
@@ -18982,17 +19528,17 @@ export default function App() {
                           {showTraceability && o.batch_id && !mixedOffer ? (
                             <div style={{ display: "flex", gap: 12, alignItems: "stretch", flexWrap: "wrap", marginBottom: 8 }}>
                               <div style={styles.qrBlock}>
-                                <img src={getBatchQrImageUrl(o.batch_id)} alt="QR-koodi erälle" style={styles.qrImage} />
-                                <div style={styles.small}>QR-koodi erälle</div>
+                                <img src={getBatchQrImageUrl(o.batch_id)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} />
+                                <div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div>
                               </div>
                             </div>
                           ) : null}
                           <div style={styles.entryBadges}>
-                            {o.status !== "sent" ? <span style={styles.badge}>{buyerStatusLabel(o.status)}</span> : null}
-                            {o.status === "reserved" ? <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74" }}>Varaus käynnissä</span> : null}
-                            {o.status === "countered" ? <span style={{ ...styles.badge, background: "#eff6ff", borderColor: "#93c5fd", color: "#1d4ed8" }}>Vastatarjous lähetetty</span> : null}
-                            {o.status === "sold" ? <span style={{ ...styles.badge, background: "#fee2e2", borderColor: "#fca5a5", color: "#b91c1c" }}>MYYTY JO TOISELLE OSTAJALLE</span> : null}
-                            <span style={styles.badge}>Tarjoaja: {sellerInfo.sellerLabel}</span>
+                            {o.status !== "sent" ? <span style={styles.badge}>{displayCatchText(buyerStatusLabel(o.status), locale)}</span> : null}
+                            {o.status === "reserved" ? <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74" }}>{displayCatchText("Varaus käynnissä", locale)}</span> : null}
+                            {o.status === "countered" ? <span style={{ ...styles.badge, background: "#eff6ff", borderColor: "#93c5fd", color: "#1d4ed8" }}>{displayCatchText("Vastatarjous lähetetty", locale)}</span> : null}
+                            {o.status === "sold" ? <span style={{ ...styles.badge, background: "#fee2e2", borderColor: "#fca5a5", color: "#b91c1c" }}>{displayCatchText("MYYTY JO TOISELLE OSTAJALLE", locale)}</span> : null}
+                            <span style={styles.badge}>{displayCatchText("Tarjoaja", locale)}: {sellerInfo.sellerLabel}</span>
                           </div>
                           <div style={{ display: "grid", gridTemplateColumns: viewportWidth < 560 ? "repeat(2, minmax(0, 1fr))" : "repeat(3, minmax(0, 1fr))", gap: 9, marginTop: 13 }}>
                             {[
@@ -19006,8 +19552,8 @@ export default function App() {
                               ...(visibleAdditionalNotes ? [["Lisätiedot", visibleAdditionalNotes]] : []),
                             ].map(([label, value]) => (
                               <div key={label} style={{ padding: viewportWidth < 560 ? 10 : 12, borderRadius: 15, background: label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? "#f0fdfa" : "#f8fafc", border: `1px solid ${label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? "#99f6e4" : "#e2e8f0"}`, minWidth: 0 }}>
-                                <div style={{ color: "#64748b", fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.04em" }}>{label}</div>
-                                <div style={{ marginTop: 4, color: "#0f172a", fontSize: label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? 17 : 14, fontWeight: 850, overflowWrap: "anywhere", whiteSpace: label === "Lisätiedot" ? "pre-wrap" : "normal" }}>{value}</div>
+                                <div style={{ color: "#64748b", fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.04em" }}>{displayCatchText(label, locale)}</div>
+                                <div style={{ marginTop: 4, color: "#0f172a", fontSize: label === "Määrä" || label === "Kokonaishinta (ALV 0 %)" ? 17 : 14, fontWeight: 850, overflowWrap: "anywhere", whiteSpace: label === "Lisätiedot" ? "pre-wrap" : "normal" }}>{label === "Toimitustapa" ? displayCatchText(value, locale) : value}</div>
                               </div>
                             ))}
                           </div>
@@ -19016,10 +19562,10 @@ export default function App() {
                         {isActive && buyerActionMode === "details" ? (
                         <div style={{ ...(viewportWidth < 768 ? { display: "grid", gridTemplateColumns: "1fr", gap: 18 } : styles.grid2), margin: "16px 0 10px", padding: 15, borderRadius: 17, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
                           <div>
-                            <div style={styles.muted}><strong>Erän tiedot</strong></div>
-                            {mixedOffer ? <div style={{ ...styles.noticeInfo, marginBottom: 8 }}>Tämä monilajinen erä myydään kokonaisuutena. Kalalajit ja hinnat näkyvät alla riveittäin.</div> : null}
+                            <div style={styles.muted}><strong>{displayCatchText("Erän tiedot", locale)}</strong></div>
+                            {mixedOffer ? <div style={{ ...styles.noticeInfo, marginBottom: 8 }}>{displayCatchText("Tämä monilajinen erä myydään kokonaisuutena. Kalalajit ja hinnat näkyvät alla riveittäin.", locale)}</div> : null}
                             <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>
-                              {mixedOffer
+                              {displayOfferSummaryText(mixedOffer
                                 ? (formatSpeciesSummaryText(o.species_summary, {
                                     hideTraceability: !showTraceability,
                                     hidePrice: !mixedOffer || (isBuyerOfferAccepted(o.status) && o.counter_price_per_kg != null && o.counter_price_per_kg !== ""),
@@ -19027,48 +19573,48 @@ export default function App() {
                                   }) || "-")
                                 : (getOfferSpeciesHeadline(o.species_summary, {
                                     hideTraceability: !showTraceability,
-                                  }) || "-")}
+                                  }) || "-"), locale)}
                             </div>
-                            {!mixedOffer ? <div style={styles.muted}>Määrä: {getOfferQuantityDisplay(o)}</div> : null}
+                            {!mixedOffer ? <div style={styles.muted}>{displayCatchText("Määrä", locale)}: {getOfferQuantityDisplay(o)}</div> : null}
                             {!mixedOffer && offerCountDisplay ? (
                               <div style={styles.muted}>
-                                {isCrayfishOfferSummary(o.species_summary) ? "Kappalemäärä" : "Kaloja keskimäärin"}: {offerCountDisplay}
+                                {displayCatchText(isCrayfishOfferSummary(o.species_summary) ? "Kappalemäärä" : "Kaloja keskimäärin", locale)}: {offerCountDisplay}
                               </div>
                             ) : null}
-                            {!mixedOffer && visiblePrice !== "" && visiblePrice != null ? formatNetAndGrossPriceLines(o, visiblePrice).map((line) => <div key={line} style={styles.muted}>{line}</div>) : null}
-                            {ownDeliveryPrice != null ? <div style={styles.muted}>Toimitushinta omaan kaupunkiin ({o.delivery_destination_city || linkedBuyerRecord?.delivery_city || linkedBuyerRecord?.city || "-" }): {formatDeliveryPrice(ownDeliveryPrice)}</div> : null}
-                            {ownTotalPrice != null ? <div style={styles.muted}>Kokonaishinta: {formatDeliveryPrice(ownTotalPrice)}</div> : null}
-                            {ownDeliveredPricePerKg != null ? <div style={styles.muted}>Toimitettuna: {formatDeliveredPricePerKg(ownDeliveredPricePerKg)}</div> : null}
-                            <div style={styles.muted}>Tarjoaja: {sellerInfo.sellerLabel}</div>
-                            {showTraceability && sellerInfo.sellerCommercialFishingId && sellerInfo.revealIdentity ? <div style={styles.muted}>Kaupallisen kalastajan tunnus: {sellerInfo.sellerCommercialFishingId}</div> : null}
-                            <div style={styles.muted}>Kalastamisalue: {sellerInfo.publicLocation}</div>
-                            {sellerInfo.publicSpot ? <div style={styles.muted}>Paikka: {sellerInfo.publicSpot}</div> : null}
+                            {!mixedOffer && visiblePrice !== "" && visiblePrice != null ? formatNetAndGrossPriceLines(o, visiblePrice).map((line) => <div key={line} style={styles.muted}>{displayOfferPriceText(line, locale)}</div>) : null}
+                            {ownDeliveryPrice != null ? <div style={styles.muted}>{displayCatchText("Toimitushinta omaan kaupunkiin", locale)} ({o.delivery_destination_city || linkedBuyerRecord?.delivery_city || linkedBuyerRecord?.city || "-" }): {formatDeliveryPrice(ownDeliveryPrice)}</div> : null}
+                            {ownTotalPrice != null ? <div style={styles.muted}>{displayCatchText("Kokonaishinta", locale)}: {formatDeliveryPrice(ownTotalPrice)}</div> : null}
+                            {ownDeliveredPricePerKg != null ? <div style={styles.muted}>{displayCatchText("Toimitettuna", locale)}: {formatDeliveredPricePerKg(ownDeliveredPricePerKg)}</div> : null}
+                            <div style={styles.muted}>{displayCatchText("Tarjoaja", locale)}: {sellerInfo.sellerLabel}</div>
+                            {showTraceability && sellerInfo.sellerCommercialFishingId && sellerInfo.revealIdentity ? <div style={styles.muted}>{displayCatchText("Kaupallisen kalastajan tunnus", locale)}: {sellerInfo.sellerCommercialFishingId}</div> : null}
+                            <div style={styles.muted}>{displayCatchText("Kalastamisalue", locale)}: {sellerInfo.publicLocation}</div>
+                            {sellerInfo.publicSpot ? <div style={styles.muted}>{displayCatchText("Paikka", locale)}: {sellerInfo.publicSpot}</div> : null}
                           </div>
                           <div>
-                            <div style={styles.muted}><strong>Toimitus ja lisätiedot</strong></div>
-                            {packaging ? <div style={styles.muted}><strong>Pakkaustapa:</strong> {packaging}</div> : null}
-                            <div style={styles.muted}>Toimitustapa: {sellerInfo.deliveryMethod || "-"}</div>
-                            <div style={styles.muted}>Kulu: {ownDeliveryPrice != null ? formatDeliveryPrice(ownDeliveryPrice) : (sellerInfo.deliveryCost !== "" && sellerInfo.deliveryCost != null ? `${sellerInfo.deliveryCost} €` : "-")}</div>
-                            <div style={styles.muted}>Aikaisin toimitus: {sellerInfo.earliestDeliveryDate || "-"}</div>
-                            {visibleAdditionalNotes ? <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>{visibleAdditionalNotes}</div> : <div style={styles.muted}>Ei lisätietoja</div>}
+                            <div style={styles.muted}><strong>{displayCatchText("Toimitus ja lisätiedot", locale)}</strong></div>
+                            {packaging ? <div style={styles.muted}><strong>{displayCatchText("Pakkaustapa", locale)}:</strong> {displayCatchText(packaging, locale)}</div> : null}
+                            <div style={styles.muted}>{displayCatchText("Toimitustapa", locale)}: {displayCatchText(sellerInfo.deliveryMethod, locale) || "-"}</div>
+                            <div style={styles.muted}>{displayCatchText("Kulu", locale)}: {ownDeliveryPrice != null ? formatDeliveryPrice(ownDeliveryPrice) : (sellerInfo.deliveryCost !== "" && sellerInfo.deliveryCost != null ? `${sellerInfo.deliveryCost} €` : "-")}</div>
+                            <div style={styles.muted}>{displayCatchText("Aikaisin toimitus", locale)}: {sellerInfo.earliestDeliveryDate || "-"}</div>
+                            {visibleAdditionalNotes ? <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}>{visibleAdditionalNotes}</div> : <div style={styles.muted}>{displayCatchText("Ei lisätietoja", locale)}</div>}
                           </div>
                         </div>
                         ) : null}
 
-                        {o.buyer_message ? <div style={styles.muted}>Sinun viesti: {o.buyer_message}</div> : null}
+                        {o.buyer_message ? <div style={styles.muted}>{displayCatchText("Sinun viesti", locale)}: {o.buyer_message}</div> : null}
                         {o.status === "accepted" ? (
                           <div style={{ ...styles.noticeSuccess, marginTop: 10 }}>
-                            Kauppa hyväksytty. Myyjä hyväksyi tarjouksesi.
+                            {displayCatchText("Kauppa hyväksytty. Myyjä hyväksyi tarjouksesi.", locale)}
                           </div>
                         ) : null}
                         {o.status === "countered" ? (
                           <div style={{ ...styles.noticeInfo, marginTop: 10 }}>
-                            Vastatarjous on lähetetty myyjälle. Samasta erästä ei voi tehdä uutta vastatarjousta ennen kuin myyjä reagoi.
+                            {displayCatchText("Vastatarjous on lähetetty myyjälle. Samasta erästä ei voi tehdä uutta vastatarjousta ennen kuin myyjä reagoi.", locale)}
                           </div>
                         ) : null}
                         {o.status === "sold" ? (
                           <div style={{ ...styles.noticeError, marginTop: 10 }}>
-                            MYYTY JO TOISELLE OSTAJALLE. Tämä erä ei ole enää myynnissä, eikä siihen voi tehdä toimenpiteitä.
+                            {displayCatchText("MYYTY JO TOISELLE OSTAJALLE. Tämä erä ei ole enää myynnissä, eikä siihen voi tehdä toimenpiteitä.", locale)}
                           </div>
                         ) : null}
                         {offerInlineError ? (
@@ -19094,7 +19640,7 @@ export default function App() {
                                     setAccountPanelOpen(true);
                                     setBuyerOfferInlineError({
                                       offerId: String(o?.id || ""),
-                                      message: `Täytä omat tiedot ennen kuin voit ostaa erän. Puuttuvat tiedot: ${missingBuyerTradeFields.join(", ")}.`,
+                                      message: locale === "sv" ? `Fyll i dina uppgifter innan du köper partiet. Uppgifter som saknas: ${missingBuyerTradeFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before buying this batch. Missing: ${missingBuyerTradeFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit ostaa erän. Puuttuvat tiedot: ${missingBuyerTradeFields.join(", ")}.`,
                                     });
                                     return;
                                   }
@@ -19105,7 +19651,7 @@ export default function App() {
                                   await onReserve(o);
                                 }}
                               >
-                                Osta erä
+                                {displayCatchText("Osta erä", locale)}
                               </button>
                               <button
                                 style={{
@@ -19120,7 +19666,7 @@ export default function App() {
                                     setAccountPanelOpen(true);
                                     setBuyerOfferInlineError({
                                       offerId: String(o?.id || ""),
-                                      message: `Täytä omat tiedot ennen kuin voit tehdä vastatarjouksen. Puuttuvat tiedot: ${missingBuyerTradeFields.join(", ")}.`,
+                                      message: locale === "sv" ? `Fyll i dina uppgifter innan du lämnar ett motbud. Uppgifter som saknas: ${missingBuyerTradeFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : locale === "en" ? `Complete your details before making a counteroffer. Missing: ${missingBuyerTradeFields.map((field) => displayCatchText(field, locale)).join(", ")}.` : `Täytä omat tiedot ennen kuin voit tehdä vastatarjouksen. Puuttuvat tiedot: ${missingBuyerTradeFields.join(", ")}.`,
                                     });
                                     return;
                                   }
@@ -19132,7 +19678,7 @@ export default function App() {
                                   setBuyerActiveOfferId(isActive && buyerActionMode === "counter" ? null : o.id);
                                 }}
                               >
-                                {showCounterAction ? "Sulje vastatarjous" : "Tee vastatarjous"}
+                                {displayCatchText(showCounterAction ? "Sulje vastatarjous" : "Tee vastatarjous", locale)}
                               </button>
                               <button
                                 type="button"
@@ -19150,7 +19696,7 @@ export default function App() {
                                   setBuyerActiveOfferId(detailsOpen ? null : o.id);
                                 }}
                               >
-                                {isActive && buyerActionMode === "details" ? "Sulje tiedot" : "Näytä tiedot"}
+                                {displayCatchText(isActive && buyerActionMode === "details" ? "Sulje tiedot" : "Näytä tiedot", locale)}
                               </button>
                             </>
                           ) : acceptedInvoiceReady ? (
@@ -19158,14 +19704,14 @@ export default function App() {
                               style={{ ...styles.button, ...styles.primaryButton, fontWeight: 900 }}
                               onClick={() => openBuyerTab("buyer_billing", "buyer-invoices-view")}
                             >
-                              Avaa lasku
+                              {displayCatchText("Avaa lasku", locale)}
                             </button>
                           ) : acceptedNeedsReceipt ? (
                             <button
                               style={{ ...styles.button, background: "linear-gradient(135deg, #0f766e, #0d9488)", borderColor: "#0f766e", color: "#fff", fontWeight: 900 }}
                               onClick={() => updateFulfillmentStatus(o, "delivered")}
                             >
-                              Kuittaa vastaanotetuksi
+                              {displayCatchText("Kuittaa vastaanotetuksi", locale)}
                             </button>
                           ) : (
                             <button style={styles.button} onClick={() => {
@@ -19174,7 +19720,7 @@ export default function App() {
                               setBuyerActionMode("details");
                               setBuyerActiveOfferId(detailsOpen ? null : o.id);
                             }}>
-                              {isActive && buyerActionMode === "details" ? "Sulje tiedot" : isBuyerOfferAccepted(o.status) ? "Näytä kaupan tiedot" : "Näytä tiedot"}
+                              {displayCatchText(isActive && buyerActionMode === "details" ? "Sulje tiedot" : isBuyerOfferAccepted(o.status) ? "Näytä kaupan tiedot" : "Näytä tiedot", locale)}
                             </button>
                           )}
                           {o.status === "sold" ? (
@@ -19185,41 +19731,41 @@ export default function App() {
                               Poista
                             </button>
                           ) : null}
-                          {o.status !== "accepted" && o.status !== "sold" ? <button style={{ ...styles.button, background: "#fee2e2", borderColor: "#fca5a5", color: "#b91c1c" }} onClick={() => onRejectBuyerOffer(o)}>Hylkää</button> : null}
+                          {o.status !== "accepted" && o.status !== "sold" ? <button style={{ ...styles.button, background: "#fee2e2", borderColor: "#fca5a5", color: "#b91c1c" }} onClick={() => onRejectBuyerOffer(o)}>{displayCatchText("Hylkää", locale)}</button> : null}
                         </div>
 
                         {(isActive || o.status === "accepted") ? (
                           <div style={{ ...styles.stack, marginTop: 12 }}>
                             {o.status === "accepted" ? (
                           <div style={styles.noticeSuccess}>
-                            Kalastajan täydet tiedot näkyvät alla.
+                            {displayCatchText("Kalastajan täydet tiedot näkyvät alla.", locale)}
                           </div>
                         ) : null}
                         {o.status === "sold" ? (
-                          <div style={styles.noticeError}>MYYTY JO TOISELLE OSTAJALLE. Varaus- ja vastatarjoustoiminnot eivät ole enää käytettävissä.</div>
+                          <div style={styles.noticeError}>{displayCatchText("MYYTY JO TOISELLE OSTAJALLE. Varaus- ja vastatarjoustoiminnot eivät ole enää käytettävissä.", locale)}</div>
                         ) : null}
                         {o.status === "accepted" ? (
                           <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-                            <strong>Kalastajan tiedot</strong>
-                            <div style={styles.muted}>Nimi: {sellerInfo.sellerName || "-"}</div>
-                            <div style={styles.muted}>Y-tunnus: {resolveBuyerVisibleSellerBusinessId(o, sellerInfo) || "-"}</div>
-                            {sellerInfo.sellerAddress ? <div style={styles.muted}>Yrityksen osoite: {sellerInfo.sellerAddress}</div> : null}
-                            <div style={styles.muted}>Sähköposti: {sellerInfo.sellerEmail || "-"}</div>
-                            <div style={styles.muted}>Puhelin: {sellerInfo.sellerPhone || "-"}</div>
-                            {sellerInfo.sellerCommercialFishingId ? <div style={styles.muted}>Kaupallisen kalastajan tunnus: {sellerInfo.sellerCommercialFishingId}</div> : null}
-                            <div style={styles.muted}>Vesialue: {sellerInfo.sellerArea || "-"}</div>
-                            {sellerInfo.sellerSpot ? <div style={styles.muted}>Pyyntipaikka: {sellerInfo.sellerSpot}</div> : null}
-                            <div style={styles.muted}>Toimitustapa: {sellerInfo.deliveryMethod || "-"}</div>
-                            <div style={styles.muted}>Toimituskulu: {sellerInfo.deliveryCost !== "" && sellerInfo.deliveryCost != null ? `${sellerInfo.deliveryCost} €` : "-"}</div>
-                            <div style={styles.muted}>Aikaisin toimitus: {sellerInfo.earliestDeliveryDate || "-"}</div>
-                            <div style={styles.muted}>Toimituksen tila: {fulfillmentStatusLabel(o.fulfillment_status)}</div>
+                            <strong>{displayCatchText("Kalastajan tiedot", locale)}</strong>
+                            <div style={styles.muted}>{displayCatchText("Nimi", locale)}: {sellerInfo.sellerName || "-"}</div>
+                            <div style={styles.muted}>{displayCatchText("Y-tunnus", locale)}: {resolveBuyerVisibleSellerBusinessId(o, sellerInfo) || "-"}</div>
+                            {sellerInfo.sellerAddress ? <div style={styles.muted}>{displayCatchText("Yrityksen osoite", locale)}: {sellerInfo.sellerAddress}</div> : null}
+                            <div style={styles.muted}>{displayCatchText("Sähköposti", locale)}: {sellerInfo.sellerEmail || "-"}</div>
+                            <div style={styles.muted}>{displayCatchText("Puhelin", locale)}: {sellerInfo.sellerPhone || "-"}</div>
+                            {sellerInfo.sellerCommercialFishingId ? <div style={styles.muted}>{displayCatchText("Kaupallisen kalastajan tunnus", locale)}: {sellerInfo.sellerCommercialFishingId}</div> : null}
+                            <div style={styles.muted}>{displayCatchText("Vesialue", locale)}: {sellerInfo.sellerArea || "-"}</div>
+                            {sellerInfo.sellerSpot ? <div style={styles.muted}>{displayCatchText("Pyyntipaikka", locale)}: {sellerInfo.sellerSpot}</div> : null}
+                            <div style={styles.muted}>{displayCatchText("Toimitustapa", locale)}: {displayCatchText(sellerInfo.deliveryMethod || "-", locale)}</div>
+                            <div style={styles.muted}>{displayCatchText("Toimituskulu", locale)}: {sellerInfo.deliveryCost !== "" && sellerInfo.deliveryCost != null ? `${sellerInfo.deliveryCost} €` : "-"}</div>
+                            <div style={styles.muted}>{displayCatchText("Aikaisin toimitus", locale)}: {sellerInfo.earliestDeliveryDate || "-"}</div>
+                            <div style={styles.muted}>{displayCatchText("Toimituksen tila", locale)}: {displayCatchText(fulfillmentStatusLabel(o.fulfillment_status), locale)}</div>
                             {!["delivered", "received"].includes(String(o.fulfillment_status || "")) ? (
                               <div style={styles.noticeInfo}>
-                                Muista kuitata kalaerä vastaanotetuksi heti toimituksen jälkeen. Kalastaja voi lähettää laskun vasta sen jälkeen.
+                                {displayCatchText("Muista kuitata kalaerä vastaanotetuksi heti toimituksen jälkeen. Kalastaja voi lähettää laskun vasta sen jälkeen.", locale)}
                               </div>
                             ) : null}
                             <div style={styles.row}>
-                              {!["delivery_agreed", "delivered", "received"].includes(String(o.fulfillment_status || "")) ? <button style={styles.button} onClick={() => updateFulfillmentStatus(o, "delivery_agreed")}>Merkitse toimitus sovituksi</button> : null}
+                              {!["delivery_agreed", "delivered", "received"].includes(String(o.fulfillment_status || "")) ? <button style={styles.button} onClick={() => updateFulfillmentStatus(o, "delivery_agreed")}>{displayCatchText("Merkitse toimitus sovituksi", locale)}</button> : null}
                             </div>
                           </div>
                         ) : null}
@@ -19229,17 +19775,17 @@ export default function App() {
                         <>
                         {buyerTradeProfileIncomplete ? (
                           <div style={{ ...styles.noticeError, marginBottom: 12 }}>
-                            Täytä ensin Omat tiedot ennen kuin voit tehdä vastatarjouksen tai varata erän. Puuttuvat tiedot: {missingBuyerTradeFields.join(", ")}.
+                            {locale === "sv" ? "Fyll först i Mina uppgifter innan du lämnar ett motbud eller reserverar partiet. Uppgifter som saknas:" : locale === "en" ? "Complete My details before making a counteroffer or reserving the batch. Missing:" : "Täytä ensin Omat tiedot ennen kuin voit tehdä vastatarjouksen tai varata erän. Puuttuvat tiedot:"} {missingBuyerTradeFields.map((field) => displayCatchText(field, locale)).join(", ")}.
                           </div>
                         ) : null}
                         {mixedOffer ? (
                           <>
                             <div style={styles.field}>
-                              <label>Vastatarjous lajeittain</label>
+                              <label>{displayCatchText("Vastatarjous lajeittain", locale)}</label>
                               <div style={styles.stack}>
                                 {getMixedOfferCounterRows(o.species_summary).map((row) => (
                                   <div key={row.key} style={styles.field}>
-                                    <label>{`${row.label} - Vastatarjous ALV 0 % (${row.unit === "kpl" ? "€/kpl" : "€/kg"})`}</label>
+                                    <label>{`${row.label} - ${displayCatchText("Vastatarjous", locale)} ${displayCatchText("ALV", locale)} 0 % (${row.unit === "kpl" ? "€/kpl" : "€/kg"})`}</label>
                                     <input
                                       style={styles.input}
                                       type="text"
@@ -19248,7 +19794,7 @@ export default function App() {
                                       onChange={(e) => updateBuyerMixedCounterNetPrice(row.key, e.target.value)}
                                       placeholder="Esim. 5,80"
                                     />
-                                    <label style={{ marginTop: 8 }}>{`${row.label} - Vastatarjous sis. ALV ${formatVatPercent()} % (${row.unit === "kpl" ? "€/kpl" : "€/kg"})`}</label>
+                                    <label style={{ marginTop: 8 }}>{`${row.label} - ${displayCatchText("Vastatarjous", locale)} ${displayCatchText("sis. ALV", locale)} ${formatVatPercent()} % (${row.unit === "kpl" ? "€/kpl" : "€/kg"})`}</label>
                                     <input
                                       style={styles.input}
                                       type="text"
@@ -19270,13 +19816,13 @@ export default function App() {
                               </div>
                             </div>
                             <div style={styles.noticeInfo}>
-                              Monilajinen erä varataan aina kokonaisuutena. Yksittäisiä kalalajeja ei voi varata erikseen tästä tarjouksesta.
+                              {displayCatchText("Monilajinen erä varataan aina kokonaisuutena. Yksittäisiä kalalajeja ei voi varata erikseen tästä tarjouksesta.", locale)}
                             </div>
                           </>
                         ) : (
                           <>
                             <div style={styles.field}>
-                              <label>{`Vastatarjous ALV 0 % (€/${getOfferDisplayUnit(o)})`}</label>
+                              <label>{`${displayCatchText("Vastatarjous", locale)} ${displayCatchText("ALV", locale)} 0 % (€/${getOfferDisplayUnit(o)})`}</label>
                               <input
                                 style={styles.input}
                                 type="text"
@@ -19287,7 +19833,7 @@ export default function App() {
                               />
                             </div>
                             <div style={styles.field}>
-                              <label>{`Vastatarjous sis. ALV ${formatVatPercent()} % (€/${getOfferDisplayUnit(o)})`}</label>
+                              <label>{`${displayCatchText("Vastatarjous", locale)} ${displayCatchText("sis. ALV", locale)} ${formatVatPercent()} % (€/${getOfferDisplayUnit(o)})`}</label>
                               <input
                                 style={styles.input}
                                 type="text"
@@ -19305,16 +19851,16 @@ export default function App() {
                           </>
                         )}
                         <div style={styles.field}>
-                          <label>Viesti myyjälle</label>
+                          <label>{displayCatchText("Viesti myyjälle", locale)}</label>
                           <textarea
                             style={styles.textarea}
                             value={buyerAction.buyer_message}
                             onChange={(e) => setBuyerAction((p) => ({ ...p, buyer_message: e.target.value }))}
-                            placeholder="Kirjoita viesti, joka lähetetään myyjälle vastatarjouksen mukana."
+                            placeholder={displayCatchText("Kirjoita viesti, joka lähetetään myyjälle vastatarjouksen mukana.", locale)}
                           />
                         </div>
                         <div style={styles.row}>
-                          <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onSubmitCounter(o)}>Lähetä vastatarjous</button>
+                          <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onSubmitCounter(o)}>{displayCatchText("Lähetä vastatarjous", locale)}</button>
                         </div>
                         </>
                         ) : null}
@@ -19333,7 +19879,7 @@ export default function App() {
 
           {viewportWidth < 620 ? (
             <nav
-              aria-label="Ostajan päänavigointi"
+              aria-label={displayCatchText("Ostajan päänavigointi", locale)}
               style={{
                 position: "fixed",
                 left: "max(10px, env(safe-area-inset-left))",
@@ -19352,11 +19898,11 @@ export default function App() {
               }}
             >
               {[
-                { id: "dashboard", label: "Aloitus", icon: "⌂", onClick: () => openBuyerTab("dashboard") },
-                { id: "offers", label: "Kalaerät", icon: "◉", onClick: () => openBuyerOfferCategory("open", "offers") },
-                ...(auctionsAvailable ? [{ id: "auctions", label: "Huutok.", icon: "◇", onClick: () => openBuyerTab("auctions") }] : []),
-                { id: "reports", label: "Raportit", icon: "▥", onClick: () => openBuyerTab("reports") },
-                { id: "buyer_billing", label: "Laskut", icon: "€", onClick: () => openBuyerTab("buyer_billing", "buyer-invoices-view") },
+                { id: "dashboard", label: t("tabs.dashboard"), icon: "⌂", onClick: () => openBuyerTab("dashboard") },
+                { id: "offers", label: t("tabs.fishBatches"), icon: "◉", onClick: () => openBuyerOfferCategory("open", "offers") },
+                ...(auctionsAvailable ? [{ id: "auctions", label: t("tabs.auctionShort"), icon: "◇", onClick: () => openBuyerTab("auctions") }] : []),
+                { id: "reports", label: t("tabs.reports"), icon: "▥", onClick: () => openBuyerTab("reports") },
+                { id: "buyer_billing", label: t("tabs.invoices"), icon: "€", onClick: () => openBuyerTab("buyer_billing", "buyer-invoices-view") },
               ].map((item) => {
                 const isCurrent = activeTab === item.id;
                 return (
@@ -19438,17 +19984,17 @@ export default function App() {
     ...(profile.role === "owner" ? ["operations", "buyers", "users", "billing"] : []),
   ];
   const visibleTabLabels = {
-    dashboard: "Aloitus",
-    add: profile.role === "processor" ? "Lisää jaloste-erä" : "Lisää saalis",
-    entries: profile.role === "processor" ? "Jaloste-erät" : "Saaliit",
-    [CONSUMER_SALES_TAB]: getSalesTabLabel(CONSUMER_SALES_TAB, profile.role),
-    [WHOLESALE_SALES_TAB]: getSalesTabLabel(WHOLESALE_SALES_TAB, profile.role),
-    auctions: "Huutokaupat",
-    reports: "Raportit",
-    billing: "Laskutus",
-    operations: "Ylläpito",
-    buyers: "Ostajat",
-    users: "Käyttäjät",
+    dashboard: t("tabs.dashboard"),
+    add: profile.role === "processor" ? t("tabs.addProcessedBatch") : t("tabs.addCatch"),
+    entries: profile.role === "processor" ? t("tabs.processedBatches") : t("tabs.catches"),
+    [CONSUMER_SALES_TAB]: t("tabs.consumerSales"),
+    [WHOLESALE_SALES_TAB]: t("tabs.wholesaleSales"),
+    auctions: t("tabs.auctions"),
+    reports: t("tabs.reports"),
+    billing: t("tabs.billing"),
+    operations: t("tabs.operations"),
+    buyers: t("tabs.buyers"),
+    users: t("tabs.users"),
   };
   const currentVisibleTabIndex = visibleTabIds.indexOf(activeTab);
   const currentVisibleTab = currentVisibleTabIndex >= 0 ? visibleTabIds[currentVisibleTabIndex] : visibleTabIds[0];
@@ -19643,7 +20189,7 @@ export default function App() {
                   }}
                 />
               </div>
-              <p style={styles.subtitle}>Kirjautunut: <strong>{profile.display_name}</strong> · Rooli: <strong>{roleLabel(profile?.role)}</strong></p>
+              <p style={styles.subtitle}>{t("account.signedInAs")}: <strong>{profile.display_name}</strong> · {t("account.role")}: <strong>{visibleRoleLabel(profile?.role)}</strong></p>
             </div>
             <div style={styles.toolbar}>
               {availableRoleOptions.length > 1 ? (
@@ -19659,15 +20205,15 @@ export default function App() {
                 >
                   {availableRoleOptions.map((option) => (
                     <option key={option.id} value={option.id}>
-                      {buildRoleOptionLabel(option, buyers)}
+                      {visibleRoleOptionLabel(option, buyers)}
                     </option>
                   ))}
                 </select>
               ) : null}
               {profile.role === "owner" ? (
                 <select style={styles.input} value={entryScope} onChange={(e) => setEntryScope(e.target.value)}>
-                  <option value="own">Näytä vain omat</option>
-                  <option value="all">Näytä kaikkien saaliit</option>
+                  <option value="own">{displayCatchText("Näytä vain omat", locale)}</option>
+                  <option value="all">{displayCatchText("Näytä kaikkien saaliit", locale)}</option>
                 </select>
               ) : null}
               <div style={viewportWidth < 560 ? {
@@ -19676,9 +20222,9 @@ export default function App() {
                 gap: 8,
                 width: "100%",
               } : styles.toolbarActions}>
-                <button type="button" style={viewportWidth < 560 ? { ...styles.button, minWidth: 0, padding: "11px 8px", fontSize: 14 } : styles.button} onClick={handleManualRefresh}>Päivitä</button>
-                <button type="button" style={viewportWidth < 560 ? { ...styles.button, minWidth: 0, padding: "11px 8px", fontSize: 14 } : styles.button} onClick={() => setAccountPanelOpen((prev) => !prev)}>{accountPanelOpen ? "Sulje tiedot" : "Omat tiedot"}</button>
-                <button type="button" style={viewportWidth < 560 ? { ...styles.button, minWidth: 0, padding: "11px 8px", fontSize: 14 } : styles.button} onClick={handleLogout}>Kirjaudu ulos</button>
+                <button type="button" style={viewportWidth < 560 ? { ...styles.button, minWidth: 0, padding: "11px 8px", fontSize: 14 } : styles.button} onClick={handleManualRefresh}>{t("account.refresh")}</button>
+                <button type="button" style={viewportWidth < 560 ? { ...styles.button, minWidth: 0, padding: "11px 8px", fontSize: 14 } : styles.button} onClick={() => setAccountPanelOpen((prev) => !prev)}>{accountPanelOpen ? t("account.closeDetails") : t("account.myDetails")}</button>
+                <button type="button" style={viewportWidth < 560 ? { ...styles.button, minWidth: 0, padding: "11px 8px", fontSize: 14 } : styles.button} onClick={handleLogout}>{t("account.signOut")}</button>
               </div>
             </div>
           </div>
@@ -19692,34 +20238,35 @@ export default function App() {
 
         {accountPanelOpen ? (
           <div id="account-details-panel" style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, marginBottom: 16 }}>
+            <LanguageSelector compact={viewportWidth < 560} />
             <div style={styles.rowBetween}>
               <div>
-                <strong>Omat tiedot</strong>
+                <strong>{displayCatchText("Omat tiedot", locale)}</strong>
                 <div style={styles.muted}>
-                  {profile.role === "processor"
+                  {displayCatchText(profile.role === "processor"
                     ? "Päivitä oma nimi, vesiviljelylaitoksen laitosnumero ja salasana."
-                    : "Päivitä oma nimi, yrityksen tiedot ja tarvittaessa laitostunnus etikettiä varten."}
+                    : "Päivitä oma nimi, yrityksen tiedot ja tarvittaessa laitostunnus etikettiä varten.", locale)}
                 </div>
               </div>
               <span style={styles.badge}>{profile.email}</span>
             </div>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-              <strong>Profiili</strong>
+              <strong>{displayCatchText("Profiili", locale)}</strong>
               <div style={styles.field}>
-                <label>Nimi</label>
-                <input style={styles.input} value={accountForm.displayName} onChange={(e) => setAccountForm((prev) => ({ ...prev, displayName: e.target.value }))} placeholder="Nimi" />
+                <label>{displayCatchText("Nimi", locale)}</label>
+                <input style={styles.input} value={accountForm.displayName} onChange={(e) => setAccountForm((prev) => ({ ...prev, displayName: e.target.value }))} placeholder={displayCatchText("Nimi", locale)} />
               </div>
               <div style={styles.field}>
-                <label>Kirjautumissähköposti</label>
+                <label>{displayCatchText("Kirjautumissähköposti", locale)}</label>
                 <input style={styles.input} value={profile.email || ""} disabled />
               </div>
               {profile.role === "member" ? (
                 <>
                   <div style={{ ...styles.noticeInfo, ...(hasFisherPremium ? styles.noticeSuccess : styles.noticeWarning) }}>
-                    <strong>{hasFisherPremium ? "Kalastajan Premium aktiivinen." : "Kalastajan Premium ei ole aktiivinen."}</strong>{" "}
-                    {hasFisherPremium
-                      ? "Voit käyttää jäljitettävyystunnuksia, etikettien tulostusta, myyntiin tarjoamista ja saalisraporttia."
-                      : "Ilmaisversiossa voit kirjata ja selata saaliita. Premium avaa myynnin, jäljitettävyyden, etiketit ja saalisraportin."}
+                    <strong>{displayCatchText(hasFisherPremium ? "Kalastajan Premium aktiivinen." : "Kalastajan Premium ei ole aktiivinen.", locale)}</strong>{" "}
+                    {displayCatchText(hasFisherPremium
+                      ? "Kuluttajamyynnin palvelukomissio on 5 % + ALV ja yritysmyynnin 3 % + ALV. Käytössäsi ovat myös yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetikettien tulostus ja virallinen saalisilmoitus."
+                      : "Ilmaisversiossa voit kirjata, selata ja muokata saaliita sekä myydä kuluttajille. Myös kuluttajamyynnin asiakaskortin tulostus kuuluu ilmaisversioon. Kuluttajamyynnin palvelukomissio on 8 % + ALV. Premium avaa yritysmyynnin, huutokaupat, jäljitettävyyden, kalaetiketit ja virallisen saalisilmoituksen.", locale)}
                   </div>
                   {!hasFisherPremium && (isGooglePlayBillingAvailable() || isAppleStoreKitAvailable()) ? (
                     <div style={{ ...styles.row, flexWrap: "wrap" }}>
@@ -19729,10 +20276,10 @@ export default function App() {
                         disabled={premiumPurchaseBusy}
                         onClick={handlePurchaseFisherPremium}
                       >
-                        {premiumPurchaseBusy ? "Käsitellään…" : "Osta Premium 12,99 €/kk (sis. ALV)"}
+                        {displayCatchText(premiumPurchaseBusy ? "Käsitellään…" : "Osta Premium 12,99 €/kk (sis. ALV)", locale)}
                       </button>
                       <button type="button" style={styles.button} disabled={premiumPurchaseBusy} onClick={handleRestoreFisherPremium}>
-                        Palauta ostos
+                        {displayCatchText("Palauta ostos", locale)}
                       </button>
                     </div>
                   ) : null}
@@ -19758,7 +20305,7 @@ export default function App() {
                       rel="noopener noreferrer"
                       style={{ ...styles.button, display: "inline-flex", alignItems: "center", textDecoration: "none" }}
                     >
-                      Hallinnoi Google Play -tilausta
+                      {displayCatchText("Hallinnoi Google Play -tilausta", locale)}
                     </a>
                   ) : null}
                   {hasActiveAppleFisherPremium && isAppleStoreKitAvailable() ? (
@@ -19768,18 +20315,18 @@ export default function App() {
                       rel="noopener noreferrer"
                       style={{ ...styles.button, display: "inline-flex", alignItems: "center", textDecoration: "none" }}
                     >
-                      Hallinnoi App Store -tilausta
+                      {displayCatchText("Hallinnoi App Store -tilausta", locale)}
                     </a>
                   ) : null}
                   {!hasFisherPremium && !isGooglePlayBillingAvailable() && !isAppleStoreKitAvailable() ? (
-                    <div style={styles.muted}>Premium-tilauksen voi ostaa Suoraan Kalastajalta -Android- tai iPhone-sovelluksessa.</div>
+                    <div style={styles.muted}>{displayCatchText("Premium-tilauksen voi ostaa Suoraan Kalastajalta -Android- tai iPhone-sovelluksessa.", locale)}</div>
                   ) : null}
                 </>
               ) : null}
               {profile.role === "buyer" ? (
                 <>
                   <div style={styles.field}>
-                    <label>Roolit</label>
+                    <label>{displayCatchText("Roolit", locale)}</label>
                     <div style={{ ...styles.row, flexWrap: "wrap", gap: 12 }}>
                       {["ravintola", "tukku", "kauppa"].map((buyerTypeOption) => (
                         <label key={buyerTypeOption} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -19791,61 +20338,61 @@ export default function App() {
                               buyerType: toggleBuyerTypeSelection(prev.buyerType, buyerTypeOption, e.target.checked),
                             }))}
                           />
-                          {buyerTypeTextLabel(buyerTypeOption)}
+                          {displayCatchText(buyerTypeTextLabel(buyerTypeOption), locale)}
                         </label>
                       ))}
                     </div>
                   </div>
                   <div style={styles.field}>
-                    <label>Min ostomäärä (kg)</label>
-                    <input style={styles.input} type="number" value={accountForm.minKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, minKg: e.target.value }))} placeholder="Esim. 10" />
+                    <label>{displayCatchText("Min ostomäärä (kg)", locale)}</label>
+                    <input style={styles.input} type="number" value={accountForm.minKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, minKg: e.target.value }))} placeholder={displayCatchText("Esim. 10", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Max ostomäärä (kg)</label>
-                    <input style={styles.input} type="number" value={accountForm.maxKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, maxKg: e.target.value }))} placeholder="Esim. 200" />
+                    <label>{displayCatchText("Max ostomäärä (kg)", locale)}</label>
+                    <input style={styles.input} type="number" value={accountForm.maxKg} onChange={(e) => setAccountForm((prev) => ({ ...prev, maxKg: e.target.value }))} placeholder={displayCatchText("Esim. 200", locale)} />
                   </div>
                   <div style={{ ...styles.noticeInfo, marginTop: -4 }}>
-                    Jätä kenttä tyhjäksi tai aseta arvoksi 0, jos et halua ostomäärälle rajaa.
+                    {displayCatchText("Jätä kenttä tyhjäksi tai aseta arvoksi 0, jos et halua ostomäärälle rajaa.", locale)}
                   </div>
                 </>
               ) : null}
               {profile.role === "processor" ? (
                 <>
                   <div style={styles.field}>
-                    <label>Laitosnumero</label>
+                    <label>{displayCatchText("Laitosnumero", locale)}</label>
                     <input style={styles.input} value={accountForm.eviraFacilityId} onChange={(e) => setAccountForm((prev) => ({ ...prev, eviraFacilityId: e.target.value }))} placeholder="Esim. F12345" />
                   </div>
                   <div style={styles.field}>
-                    <label>Yrityksen nimi</label>
-                    <input style={styles.input} value={accountForm.companyName} onChange={(e) => setAccountForm((prev) => ({ ...prev, companyName: e.target.value }))} placeholder="Yrityksen nimi" />
+                    <label>{displayCatchText("Yrityksen nimi", locale)}</label>
+                    <input style={styles.input} value={accountForm.companyName} onChange={(e) => setAccountForm((prev) => ({ ...prev, companyName: e.target.value }))} placeholder={displayCatchText("Yrityksen nimi", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Y-tunnus</label>
+                    <label>{displayCatchText("Y-tunnus", locale)}</label>
                     <input style={styles.input} value={accountForm.businessId} onChange={(e) => setAccountForm((prev) => ({ ...prev, businessId: e.target.value }))} placeholder="1234567-8" />
                   </div>
                   <div style={styles.field}>
-                    <label>Onko toiminta ALV-velvollista?</label>
+                    <label>{displayCatchText("Onko toiminta ALV-velvollista?", locale)}</label>
                     <select style={styles.input} value={accountForm.vatLiable ? "yes" : "no"} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatLiable: e.target.value === "yes", ...(e.target.value === "yes" ? {} : { vatNumber: "" }) }))}>
-                      <option value="no">Ei</option>
-                      <option value="yes">Kyllä</option>
+                      <option value="no">{displayCatchText("Ei", locale)}</option>
+                      <option value="yes">{displayCatchText("Kyllä", locale)}</option>
                     </select>
                   </div>
                   {accountForm.vatLiable ? (
                     <div style={styles.field}>
-                      <label>ALV-numero</label>
+                      <label>{displayCatchText("ALV-numero", locale)}</label>
                       <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder="Esim. FI12345678" />
                     </div>
                   ) : null}
                   <div style={styles.field}>
-                    <label>Osoite</label>
-                    <input style={styles.input} value={accountForm.address} onChange={(e) => setAccountForm((prev) => ({ ...prev, address: e.target.value, ...(accountBillingSameAsDelivery ? { billingAddress: e.target.value } : {}) }))} placeholder="Katuosoite" />
+                    <label>{displayCatchText("Osoite", locale)}</label>
+                    <input style={styles.input} value={accountForm.address} onChange={(e) => setAccountForm((prev) => ({ ...prev, address: e.target.value, ...(accountBillingSameAsDelivery ? { billingAddress: e.target.value } : {}) }))} placeholder={displayCatchText("Katuosoite", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Postinumero</label>
+                    <label>{displayCatchText("Postinumero", locale)}</label>
                     <input style={styles.input} value={accountForm.postcode} onChange={(e) => setAccountForm((prev) => ({ ...prev, postcode: e.target.value, ...(accountBillingSameAsDelivery ? { billingPostcode: e.target.value } : {}) }))} placeholder="00100" />
                   </div>
                   <div style={styles.field}>
-                    <label>Paikkakunta</label>
+                    <label>{displayCatchText("Paikkakunta", locale)}</label>
                     <MunicipalitySelect value={accountForm.city} onChange={(e) => setAccountForm((prev) => ({ ...prev, city: e.target.value, ...(accountBillingSameAsDelivery ? { billingCity: e.target.value } : {}) }))} />
                   </div>
                   <div style={{ ...styles.field, ...styles.fieldFull }}>
@@ -19853,90 +20400,90 @@ export default function App() {
                       const checked = e.target.checked;
                       setAccountBillingSameAsDelivery(checked);
                       if (checked) applyAccountAddressToBilling();
-                    }} /> Laskutusosoite sama kuin osoite</label>
+                    }} /> {displayCatchText("Laskutusosoite sama kuin osoite", locale)}</label>
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutusosoite</label>
-                    <input style={styles.input} value={accountForm.billingAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingAddress: e.target.value }))} placeholder="Katuosoite" />
+                    <label>{displayCatchText("Laskutusosoite", locale)}</label>
+                    <input style={styles.input} value={accountForm.billingAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingAddress: e.target.value }))} placeholder={displayCatchText("Katuosoite", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutus postinumero</label>
+                    <label>{displayCatchText("Laskutus postinumero", locale)}</label>
                     <input style={styles.input} value={accountForm.billingPostcode} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingPostcode: e.target.value }))} placeholder="00100" />
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutus paikkakunta</label>
+                    <label>{displayCatchText("Laskutus paikkakunta", locale)}</label>
                     <MunicipalitySelect value={accountForm.billingCity} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingCity: e.target.value }))} />
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutussähköposti</label>
+                    <label>{displayCatchText("Laskutussähköposti", locale)}</label>
                     <input style={styles.input} type="email" value={accountForm.billingEmail} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingEmail: e.target.value }))} placeholder="laskutus@yritys.fi" />
                   </div>
                   <div style={styles.field}>
-                    <label>Verkkolaskuosoite</label>
-                    <input style={styles.input} value={accountForm.einvoiceAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, einvoiceAddress: e.target.value }))} placeholder="Verkkolaskuosoite" />
+                    <label>{displayCatchText("Verkkolaskuosoite", locale)}</label>
+                    <input style={styles.input} value={accountForm.einvoiceAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, einvoiceAddress: e.target.value }))} placeholder={displayCatchText("Verkkolaskuosoite", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Sähköposti</label>
+                    <label>{displayCatchText("Sähköposti", locale)}</label>
                     <input style={styles.input} type="email" value={accountForm.contactEmail} onChange={(e) => setAccountForm((prev) => ({ ...prev, contactEmail: e.target.value }))} placeholder="yritys@yritys.fi" />
                   </div>
                   <div style={styles.field}>
-                    <label>Puhelinnumero</label>
-                    <input style={styles.input} value={accountForm.phone} onChange={(e) => setAccountForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder="Puhelinnumero" />
+                    <label>{displayCatchText("Puhelinnumero", locale)}</label>
+                    <input style={styles.input} value={accountForm.phone} onChange={(e) => setAccountForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder={displayCatchText("Puhelinnumero", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Vesityyppi etiketeille</label>
+                    <label>{displayCatchText("Vesityyppi etiketeille", locale)}</label>
                     <select style={styles.input} value={accountForm.waterType} onChange={(e) => setAccountForm((prev) => ({ ...prev, waterType: e.target.value }))}>
-                      <option value="">Valitse</option>
-                      <option value={WATER_TYPE_FRESH}>Makea vesi</option>
-                      <option value={WATER_TYPE_SEA}>Meri</option>
+                      <option value="">{displayCatchText("Valitse", locale)}</option>
+                      <option value={WATER_TYPE_FRESH}>{displayCatchText("Makea vesi", locale)}</option>
+                      <option value={WATER_TYPE_SEA}>{displayCatchText("Meri", locale)}</option>
                     </select>
                   </div>
                 </>
               ) : (
                 <>
                   <div style={styles.field}>
-                    <label>Kaupallisen kalastajan tunnus</label>
+                    <label>{displayCatchText("Kaupallisen kalastajan tunnus", locale)}</label>
                     <input style={styles.input} value={accountForm.commercialFishingId} onChange={(e) => setAccountForm((prev) => ({ ...prev, commercialFishingId: e.target.value }))} placeholder="Esim. 12303" />
                   </div>
                   <div style={styles.field}>
-                    <label>Laitostunnus (valinnainen)</label>
+                    <label>{displayCatchText("Laitostunnus (valinnainen)", locale)}</label>
                     <input style={styles.input} value={accountForm.eviraFacilityId} onChange={(e) => setAccountForm((prev) => ({ ...prev, eviraFacilityId: e.target.value }))} placeholder="Esim. F12345" />
                   </div>
                   <div style={{ ...styles.field, ...styles.fieldFull }}>
-                    <label>Kaupallisen kalastusaluksen tunnukset</label>
+                    <label>{displayCatchText("Kaupallisen kalastusaluksen tunnukset", locale)}</label>
                     <textarea style={styles.textarea} value={accountForm.commercialFishingVesselIdsText} onChange={(e) => setAccountForm((prev) => ({ ...prev, commercialFishingVesselIdsText: e.target.value }))} placeholder={"Yksi tunnus per rivi\nEsim. FIN12345"} />
                   </div>
                   <div style={styles.field}>
-                    <label>Yrityksen nimi</label>
-                    <input style={styles.input} value={accountForm.companyName} onChange={(e) => setAccountForm((prev) => ({ ...prev, companyName: e.target.value }))} placeholder="Yrityksen nimi" />
+                    <label>{displayCatchText("Yrityksen nimi", locale)}</label>
+                    <input style={styles.input} value={accountForm.companyName} onChange={(e) => setAccountForm((prev) => ({ ...prev, companyName: e.target.value }))} placeholder={displayCatchText("Yrityksen nimi", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Y-tunnus</label>
+                    <label>{displayCatchText("Y-tunnus", locale)}</label>
                     <input style={styles.input} value={accountForm.businessId} onChange={(e) => setAccountForm((prev) => ({ ...prev, businessId: e.target.value }))} placeholder="1234567-8" />
                   </div>
                   <div style={styles.field}>
-                    <label>Onko toiminta ALV-velvollista?</label>
+                    <label>{displayCatchText("Onko toiminta ALV-velvollista?", locale)}</label>
                     <select style={styles.input} value={accountForm.vatLiable ? "yes" : "no"} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatLiable: e.target.value === "yes", ...(e.target.value === "yes" ? {} : { vatNumber: "" }) }))}>
-                      <option value="no">Ei</option>
-                      <option value="yes">Kyllä</option>
+                      <option value="no">{displayCatchText("Ei", locale)}</option>
+                      <option value="yes">{displayCatchText("Kyllä", locale)}</option>
                     </select>
                   </div>
                   {accountForm.vatLiable ? (
                     <div style={styles.field}>
-                      <label>ALV-numero</label>
+                      <label>{displayCatchText("ALV-numero", locale)}</label>
                       <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder="Esim. FI12345678" />
                     </div>
                   ) : null}
                   <div style={styles.field}>
-                    <label>Osoite</label>
-                    <input style={styles.input} value={accountForm.address} onChange={(e) => setAccountForm((prev) => ({ ...prev, address: e.target.value, ...(accountBillingSameAsDelivery ? { billingAddress: e.target.value } : {}) }))} placeholder="Katuosoite" />
+                    <label>{displayCatchText("Osoite", locale)}</label>
+                    <input style={styles.input} value={accountForm.address} onChange={(e) => setAccountForm((prev) => ({ ...prev, address: e.target.value, ...(accountBillingSameAsDelivery ? { billingAddress: e.target.value } : {}) }))} placeholder={displayCatchText("Katuosoite", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Postinumero</label>
+                    <label>{displayCatchText("Postinumero", locale)}</label>
                     <input style={styles.input} value={accountForm.postcode} onChange={(e) => setAccountForm((prev) => ({ ...prev, postcode: e.target.value, ...(accountBillingSameAsDelivery ? { billingPostcode: e.target.value } : {}) }))} placeholder="00100" />
                   </div>
                   <div style={styles.field}>
-                    <label>Paikkakunta</label>
+                    <label>{displayCatchText("Paikkakunta", locale)}</label>
                     <MunicipalitySelect value={accountForm.city} onChange={(e) => setAccountForm((prev) => ({ ...prev, city: e.target.value, ...(accountBillingSameAsDelivery ? { billingCity: e.target.value } : {}) }))} />
                   </div>
                   <div style={{ ...styles.field, ...styles.fieldFull }}>
@@ -19944,76 +20491,76 @@ export default function App() {
                       const checked = e.target.checked;
                       setAccountBillingSameAsDelivery(checked);
                       if (checked) applyAccountAddressToBilling();
-                    }} /> Laskutusosoite sama kuin osoite</label>
+                    }} /> {displayCatchText("Laskutusosoite sama kuin osoite", locale)}</label>
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutusosoite</label>
-                    <input style={styles.input} value={accountForm.billingAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingAddress: e.target.value }))} placeholder="Katuosoite" />
+                    <label>{displayCatchText("Laskutusosoite", locale)}</label>
+                    <input style={styles.input} value={accountForm.billingAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingAddress: e.target.value }))} placeholder={displayCatchText("Katuosoite", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutus postinumero</label>
+                    <label>{displayCatchText("Laskutus postinumero", locale)}</label>
                     <input style={styles.input} value={accountForm.billingPostcode} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingPostcode: e.target.value }))} placeholder="00100" />
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutus paikkakunta</label>
+                    <label>{displayCatchText("Laskutus paikkakunta", locale)}</label>
                     <MunicipalitySelect value={accountForm.billingCity} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingCity: e.target.value }))} />
                   </div>
                   <div style={styles.field}>
-                    <label>Laskutussähköposti</label>
+                    <label>{displayCatchText("Laskutussähköposti", locale)}</label>
                     <input style={styles.input} type="email" value={accountForm.billingEmail} onChange={(e) => setAccountForm((prev) => ({ ...prev, billingEmail: e.target.value }))} placeholder="laskutus@yritys.fi" />
                   </div>
                   <div style={styles.field}>
-                    <label>Verkkolaskuosoite</label>
-                    <input style={styles.input} value={accountForm.einvoiceAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, einvoiceAddress: e.target.value }))} placeholder="Verkkolaskuosoite" />
+                    <label>{displayCatchText("Verkkolaskuosoite", locale)}</label>
+                    <input style={styles.input} value={accountForm.einvoiceAddress} onChange={(e) => setAccountForm((prev) => ({ ...prev, einvoiceAddress: e.target.value }))} placeholder={displayCatchText("Verkkolaskuosoite", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Sähköposti</label>
+                    <label>{displayCatchText("Sähköposti", locale)}</label>
                     <input style={styles.input} type="email" value={accountForm.contactEmail} onChange={(e) => setAccountForm((prev) => ({ ...prev, contactEmail: e.target.value }))} placeholder="yritys@yritys.fi" />
                   </div>
                   <div style={styles.field}>
-                    <label>Puhelinnumero</label>
-                    <input style={styles.input} value={accountForm.phone} onChange={(e) => setAccountForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder="Puhelinnumero" />
+                    <label>{displayCatchText("Puhelinnumero", locale)}</label>
+                    <input style={styles.input} value={accountForm.phone} onChange={(e) => setAccountForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder={displayCatchText("Puhelinnumero", locale)} />
                   </div>
                   <div style={styles.field}>
-                    <label>Vesityyppi etiketeille</label>
+                    <label>{displayCatchText("Vesityyppi etiketeille", locale)}</label>
                     <select style={styles.input} value={accountForm.waterType} onChange={(e) => setAccountForm((prev) => ({ ...prev, waterType: e.target.value }))}>
-                      <option value="">Valitse</option>
-                      <option value={WATER_TYPE_FRESH}>Makea vesi</option>
-                      <option value={WATER_TYPE_SEA}>Meri</option>
+                      <option value="">{displayCatchText("Valitse", locale)}</option>
+                      <option value={WATER_TYPE_FRESH}>{displayCatchText("Makea vesi", locale)}</option>
+                      <option value={WATER_TYPE_SEA}>{displayCatchText("Meri", locale)}</option>
                     </select>
                   </div>
                 </>
               )}
               <div style={{ ...styles.row, justifyContent: "flex-end" }}>
-                <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveOwnDetails} disabled={accountSaving}>{accountSaving ? "Tallennetaan..." : "Tallenna tiedot"}</button>
+                <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveOwnDetails} disabled={accountSaving}>{displayCatchText(accountSaving ? "Tallennetaan..." : "Tallenna tiedot", locale)}</button>
               </div>
             </div>
             {profile.role !== "owner" && !hasBuyerRoleOption ? (
               <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-                <strong>Pyydä lisäroolia</strong>
-                <div style={styles.muted}>Voit pyytää samalla sähköpostilla myös ostajaroolia. Ostajarooli avautuu heti, jos sähköposti on linkitetty ostajayritykseen.</div>
+                <strong>{displayCatchText("Pyydä lisäroolia", locale)}</strong>
+                <div style={styles.muted}>{displayCatchText("Voit pyytää samalla sähköpostilla myös ostajaroolia. Ostajarooli avautuu heti, jos sähköposti on linkitetty ostajayritykseen.", locale)}</div>
                 <div style={{ ...styles.row, justifyContent: "flex-end" }}>
                   {!hasBuyerRoleOption ? (
                     <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => handleRequestAdditionalRole("buyer")}>
-                      Pyydä ostajaroolia
+                      {displayCatchText("Pyydä ostajaroolia", locale)}
                     </button>
                   ) : null}
                 </div>
               </div>
             ) : null}
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fafc" }}>
-              <strong>Vaihda salasana</strong>
+              <strong>{displayCatchText("Vaihda salasana", locale)}</strong>
               <div style={styles.field}>
-                <label>Uusi salasana</label>
-                <input style={styles.input} type="password" value={passwordForm.newPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, newPassword: e.target.value }))} placeholder="Vähintään 8 merkkiä" />
+                <label>{displayCatchText("Uusi salasana", locale)}</label>
+                <input style={styles.input} type="password" value={passwordForm.newPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, newPassword: e.target.value }))} placeholder={displayCatchText("Vähintään 8 merkkiä", locale)} />
               </div>
               <div style={styles.field}>
-                <label>Uusi salasana uudelleen</label>
-                <input style={styles.input} type="password" value={passwordForm.confirmPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, confirmPassword: e.target.value }))} placeholder="Kirjoita salasana uudelleen" />
+                <label>{displayCatchText("Uusi salasana uudelleen", locale)}</label>
+                <input style={styles.input} type="password" value={passwordForm.confirmPassword} onChange={(e) => setPasswordForm((prev) => ({ ...prev, confirmPassword: e.target.value }))} placeholder={displayCatchText("Kirjoita salasana uudelleen", locale)} />
               </div>
-              <div style={styles.muted}>Salasanan vaihto tehdään heti nykyiselle käyttäjätilille.</div>
+              <div style={styles.muted}>{displayCatchText("Salasanan vaihto tehdään heti nykyiselle käyttäjätilille.", locale)}</div>
               <div style={{ ...styles.row, justifyContent: "flex-end" }}>
-                <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleChangePassword} disabled={passwordSaving}>{passwordSaving ? "Vaihdetaan..." : "Vaihda salasana"}</button>
+                <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleChangePassword} disabled={passwordSaving}>{displayCatchText(passwordSaving ? "Vaihdetaan..." : "Vaihda salasana", locale)}</button>
               </div>
             </div>
             {isAppleStoreKitAvailable() ? (
@@ -20035,20 +20582,20 @@ export default function App() {
           }}>
             {visibleAuthError ? (
               <div style={{ ...styles.noticeError, ...styles.toastCard }}>
-                {visibleAuthError}
-                <button type="button" style={styles.toastClose} onClick={() => setAuthError("")} aria-label="Sulje virheilmoitus">×</button>
+                {displayCatchText(visibleAuthError, locale)}
+                <button type="button" style={styles.toastClose} onClick={() => setAuthError("")} aria-label={displayCatchText("Sulje virheilmoitus", locale)}>×</button>
               </div>
             ) : null}
             {authWarning ? (
               <div style={{ ...styles.noticeWarning, ...styles.toastCard }}>
-                {authWarning}
-                <button type="button" style={styles.toastClose} onClick={() => setAuthWarning("")} aria-label="Sulje huomio">×</button>
+                {displayCatchText(authWarning, locale)}
+                <button type="button" style={styles.toastClose} onClick={() => setAuthWarning("")} aria-label={displayCatchText("Sulje huomio", locale)}>×</button>
               </div>
             ) : null}
             {authInfo ? (
               <div style={{ ...styles.noticeSuccess, ...styles.toastCard }}>
-                {authInfo}
-                <button type="button" style={styles.toastClose} onClick={() => setAuthInfo("")} aria-label="Sulje ilmoitus">×</button>
+                {displayCatchText(authInfo, locale)}
+                <button type="button" style={styles.toastClose} onClick={() => setAuthInfo("")} aria-label={displayCatchText("Sulje ilmoitus", locale)}>×</button>
               </div>
             ) : null}
           </div>
@@ -20066,8 +20613,8 @@ export default function App() {
             {isCompactTabs && (currentVisibleTabIndex > 0 || tabCarouselEdges.canScrollLeft) ? (
               <button
                 type="button"
-                aria-label={currentVisibleTabIndex > 0 ? `Siirry edelliselle välilehdelle: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex - 1]]}` : "Vieritä välilehtivalikko alkuun"}
-                title={currentVisibleTabIndex > 0 ? `Edellinen: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex - 1]]}` : "Valikon alkuun"}
+                aria-label={currentVisibleTabIndex > 0 ? `${locale === "sv" ? "Gå till föregående flik" : locale === "en" ? "Go to previous tab" : "Siirry edelliselle välilehdelle"}: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex - 1]]}` : displayCatchText("Vieritä välilehtivalikko alkuun", locale)}
+                title={currentVisibleTabIndex > 0 ? `${locale === "sv" ? "Föregående" : locale === "en" ? "Previous" : "Edellinen"}: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex - 1]]}` : displayCatchText("Valikon alkuun", locale)}
                 onClick={() => handleTabCarouselArrow(-1)}
                 style={{
                   position: "absolute",
@@ -20089,7 +20636,7 @@ export default function App() {
                 ‹
               </button>
             ) : null}
-            <div ref={tabsScrollRef} style={visibleTabStyle} aria-label="Sovelluksen näkymät" onScroll={(event) => updateTabCarouselEdges(event.currentTarget)}>
+            <div ref={tabsScrollRef} style={visibleTabStyle} aria-label={t("tabs.navigationAria")} onScroll={(event) => updateTabCarouselEdges(event.currentTarget)}>
               {visibleTabIds.map((tabId) => (
                 <button
                   key={tabId}
@@ -20106,8 +20653,8 @@ export default function App() {
             {isCompactTabs && currentVisibleTabIndex >= 0 && (currentVisibleTabIndex < visibleTabIds.length - 1 || tabCarouselEdges.canScrollRight) ? (
               <button
                 type="button"
-                aria-label={currentVisibleTabIndex < visibleTabIds.length - 1 ? `Siirry seuraavalle välilehdelle: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex + 1]]}` : "Vieritä välilehtivalikko loppuun"}
-                title={currentVisibleTabIndex < visibleTabIds.length - 1 ? `Seuraava: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex + 1]]}` : "Valikon loppuun"}
+                aria-label={currentVisibleTabIndex < visibleTabIds.length - 1 ? `${locale === "sv" ? "Gå till nästa flik" : locale === "en" ? "Go to next tab" : "Siirry seuraavalle välilehdelle"}: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex + 1]]}` : displayCatchText("Vieritä välilehtivalikko loppuun", locale)}
+                title={currentVisibleTabIndex < visibleTabIds.length - 1 ? `${locale === "sv" ? "Nästa" : locale === "en" ? "Next" : "Seuraava"}: ${visibleTabLabels[visibleTabIds[currentVisibleTabIndex + 1]]}` : displayCatchText("Valikon loppuun", locale)}
                 onClick={() => handleTabCarouselArrow(1)}
                 style={{
                   position: "absolute",
@@ -20136,11 +20683,11 @@ export default function App() {
           <div style={styles.stack}>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
               <div>
-                <div style={{ fontSize: viewportWidth < 560 ? 24 : 28, fontWeight: 900, color: "#0f172a" }}>Aloitus</div>
+                <div style={{ fontSize: viewportWidth < 560 ? 24 : 28, fontWeight: 900, color: "#0f172a" }}>{t("dashboard.title")}</div>
                 <div style={styles.muted}>
                   {profile.role === "processor"
-                    ? "Kirjaa uusi jaloste-erä tai aseta jaloste myyntiin."
-                    : "Valitse tärkein tehtävä: kirjaa uusi saalis tai myy jo kirjattu kalaerä."}
+                    ? t("dashboard.processorIntro")
+                    : t("dashboard.fisherIntro")}
                 </div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
@@ -20158,9 +20705,9 @@ export default function App() {
                   onClick={() => handleVisibleTabChange("add")}
                 >
                   <span style={{ display: "flex", width: "100%", flexDirection: "column", alignItems: "flex-start", gap: 5 }}>
-                    <strong style={{ fontSize: 19 }}>{profile.role === "processor" ? "Kirjaa jaloste-erä" : "Kirjaa uusi saalis"}</strong>
+                    <strong style={{ fontSize: 19 }}>{profile.role === "processor" ? t("dashboard.addProcessedTitle") : t("dashboard.addCatchTitle")}</strong>
                     <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.88 }}>
-                      {profile.role === "processor" ? "Tallenna uusi valmistettu erä." : "Tallenna pyyntitiedot ja uusi kalaerä."}
+                      {profile.role === "processor" ? t("dashboard.addProcessedDescription") : t("dashboard.addCatchDescription")}
                     </span>
                   </span>
                 </button>
@@ -20181,9 +20728,9 @@ export default function App() {
                   onClick={handleOpenCatchSales}
                 >
                   <span style={{ display: "flex", width: "100%", flexDirection: "column", alignItems: "flex-start", gap: 5 }}>
-                    <strong style={{ fontSize: 19 }}>{profile.role === "processor" ? "Myy jaloste-erä" : "Myy saalis yritysostajille"}</strong>
+                    <strong style={{ fontSize: 19 }}>{profile.role === "processor" ? t("dashboard.sellProcessedTitle") : t("dashboard.sellCatchTitle")}</strong>
                     <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.9 }}>
-                      {profile.role === "processor" ? "Kirjaa erä ja tarjoa sitä ostajille." : "Valitse kirjattu erä ja tarjoa sitä yritysostajille kiinteällä hinnalla."}
+                      {profile.role === "processor" ? t("dashboard.sellProcessedDescription") : t("dashboard.sellCatchDescription")}
                     </span>
                   </span>
                 </button>
@@ -20205,9 +20752,9 @@ export default function App() {
                     onClick={handleOpenConsumerSale}
                   >
                     <span style={{ display: "flex", width: "100%", flexDirection: "column", alignItems: "flex-start", gap: 5 }}>
-                      <strong style={{ fontSize: 19 }}>Myy suoraan kuluttajalle</strong>
+                      <strong style={{ fontSize: 19 }}>{t("dashboard.sellConsumerTitle")}</strong>
                       <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.9 }}>
-                        Kirjaa uusi saalis ja julkaise se vain kuluttajamarkkinapaikalle.
+                        {t("dashboard.sellConsumerDescription")}
                       </span>
                     </span>
                   </button>
@@ -20232,9 +20779,9 @@ export default function App() {
                     onClick={handleOpenCatchAuction}
                   >
                     <span style={{ display: "flex", width: "100%", flexDirection: "column", alignItems: "flex-start", gap: 5 }}>
-                      <strong style={{ fontSize: 19 }}>Myy saalis huutokaupassa</strong>
+                      <strong style={{ fontSize: 19 }}>{t("dashboard.sellAuctionTitle")}</strong>
                       <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.9 }}>
-                        {auctionsAvailable ? "Valitse kirjattu erä ja anna ostajien huutaa siitä." : "Huutokauppa ei ole juuri nyt käytettävissä."}
+                        {auctionsAvailable ? t("dashboard.sellAuctionAvailableDescription") : t("dashboard.sellAuctionUnavailableDescription")}
                       </span>
                     </span>
                   </button>
@@ -20243,8 +20790,8 @@ export default function App() {
             </div>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
               <div>
-                <strong style={{ fontSize: 18 }}>Myynnin hallinta</strong>
-                <div style={styles.muted}>Avaa tilaukset, myynnissä olevat erät ja niihin liittyvät toiminnot.</div>
+                <strong style={{ fontSize: 18 }}>{t("dashboard.managementTitle")}</strong>
+                <div style={styles.muted}>{t("dashboard.managementDescription")}</div>
               </div>
               <div style={{ ...styles.row, alignItems: "stretch" }}>
                 {["member", "owner"].includes(profile.role) ? (
@@ -20253,7 +20800,7 @@ export default function App() {
                     style={{ ...styles.button, flex: "1 1 220px", minHeight: 58, borderColor: "#67e8f9", color: "#155e75", background: "#ecfeff" }}
                     onClick={() => handleVisibleTabChange(CONSUMER_SALES_TAB)}
                   >
-                    Avaa kuluttajamyynti
+                    {t("dashboard.openConsumerSales")}
                   </button>
                 ) : null}
                 <button
@@ -20261,7 +20808,7 @@ export default function App() {
                   style={{ ...styles.button, flex: "1 1 220px", minHeight: 58, borderColor: "#86efac", color: "#166534", background: "#f0fdf4" }}
                   onClick={() => handleVisibleTabChange(WHOLESALE_SALES_TAB)}
                 >
-                  Avaa tukkumyynti
+                  {t("dashboard.openWholesaleSales")}
                 </button>
                 {auctionsAvailable && ["member", "owner"].includes(profile.role) ? (
                   <button
@@ -20269,32 +20816,32 @@ export default function App() {
                     style={{ ...styles.button, flex: "1 1 220px", minHeight: 58, borderColor: "#c4b5fd", color: "#6d28d9", background: "#f5f3ff" }}
                     onClick={() => handleVisibleTabChange("auctions")}
                   >
-                    Avaa huutokaupat
+                    {t("dashboard.openAuctions")}
                   </button>
                 ) : null}
               </div>
             </div>
             <div style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", padding: "4px 2px 0" }}>
-              {profile.role === "processor" ? "Yhteenveto omista jaloste-eristä" : "Yhteenveto omista saaliista"}
+              {profile.role === "processor" ? t("dashboard.processedSummaryTitle") : t("dashboard.catchSummaryTitle")}
             </div>
             <div style={grid3}>
               <div style={{ ...styles.card, ...styles.sectionCard }}>
                 <div style={styles.metric}>{profile.role === "processor" ? `${totals.totalProcessedKg.toFixed(1)} kg` : `${totals.totalKg.toFixed(1)} kg`}</div>
-                {profile.role !== "processor" && totals.totalPieces > 0 ? <div style={{ ...styles.metric, fontSize: 24 }}>{totals.totalPieces.toLocaleString("fi-FI")} kpl rapuja</div> : null}
-                <div style={styles.muted}>{profile.role === "processor" ? "Jalosteita yhteensä" : "Kokonaissaalis"}</div>
+                {profile.role !== "processor" && totals.totalPieces > 0 ? <div style={{ ...styles.metric, fontSize: 24 }}>{totals.totalPieces.toLocaleString("fi-FI")} {displayCatchText("kpl rapuja", locale)}</div> : null}
+                <div style={styles.muted}>{profile.role === "processor" ? t("dashboard.processedTotal") : t("dashboard.catchTotal")}</div>
               </div>
               <div style={{ ...styles.card, ...styles.sectionCard }}>
                 <div style={styles.metric}>{profile.role === "processor" ? `${totals.processedForSaleKg.toFixed(1)} kg` : `${totals.forSaleKg.toFixed(1)} kg`}</div>
-                {profile.role !== "processor" && totals.forSalePieces > 0 ? <div style={{ ...styles.metric, fontSize: 24 }}>{totals.forSalePieces.toLocaleString("fi-FI")} kpl rapuja</div> : null}
-                <div style={styles.muted}>Tarjolla ostajille</div>
+                {profile.role !== "processor" && totals.forSalePieces > 0 ? <div style={{ ...styles.metric, fontSize: 24 }}>{totals.forSalePieces.toLocaleString("fi-FI")} {displayCatchText("kpl rapuja", locale)}</div> : null}
+                <div style={styles.muted}>{t("dashboard.availableToBuyers")}</div>
               </div>
-              <div style={{ ...styles.card, ...styles.sectionCard }}><div style={styles.metric}>{profile.role === "processor" ? processedEntries.length : entries.length}</div><div style={styles.muted}>{profile.role === "processor" ? "Tallennettuja jaloste-eriä" : "Tallennettuja eriä"}</div></div>
+              <div style={{ ...styles.card, ...styles.sectionCard }}><div style={styles.metric}>{profile.role === "processor" ? processedEntries.length : entries.length}</div><div style={styles.muted}>{profile.role === "processor" ? t("dashboard.processedEntries") : t("dashboard.catchEntries")}</div></div>
             </div>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-              <strong>{profile.role === "processor" ? "Tuotetyyppien yhteenveto" : "Lajikohtainen yhteenveto"}</strong>
+              <strong>{profile.role === "processor" ? t("dashboard.productTypeSummary") : t("dashboard.speciesSummary")}</strong>
               {profile.role === "processor"
                 ? (totals.processedSummary.length === 0
-                  ? <div style={styles.muted}>Ei vielä jaloste-eriä.</div>
+                  ? <div style={styles.muted}>{t("dashboard.noProcessedEntries")}</div>
                   : totals.processedSummary.map((item) => (
                     <div key={item.productType} style={{ ...styles.stack, gap: 6 }}>
                       <div style={styles.rowBetween}><span>{item.productType}</span><span>{item.kilos.toFixed(1)} kg</span></div>
@@ -20302,10 +20849,10 @@ export default function App() {
                     </div>
                   )))
                 : (totals.speciesSummary.length === 0
-                  ? <div style={styles.muted}>Ei vielä saalistietoja.</div>
+                  ? <div style={styles.muted}>{t("dashboard.noCatchEntries")}</div>
                   : totals.speciesSummary.map((item) => (
                     <div key={item.species} style={{ ...styles.stack, gap: 6 }}>
-                      <div style={styles.rowBetween}><span>{item.species}</span><span>{item.unit === "kpl" ? item.quantity.toLocaleString("fi-FI") : item.quantity.toFixed(1)} {item.unit}</span></div>
+                      <div style={styles.rowBetween}><span>{displaySpeciesName(item.species, locale)}</span><span>{item.unit === "kpl" ? item.quantity.toLocaleString("fi-FI") : item.quantity.toFixed(1)} {displayCatchText(item.unit, locale)}</span></div>
                       <div style={styles.progress}><span style={{ ...styles.progressFill, width: `${Math.max((item.quantity / Math.max(item.unit === "kpl" ? totals.totalPieces : totals.totalKg, 1)) * 100, 4)}%` }} /></div>
                     </div>
                   )))}
@@ -20317,7 +20864,7 @@ export default function App() {
           profile.role === "processor" ? (
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
               <div style={{ ...styles.field, ...styles.fieldFull, ...styles.stack }}>
-                <label>Omat tuotteet</label>
+                <label>{displayCatchText("Omat tuotteet", locale)}</label>
                 <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
                   <select
                     style={{ ...styles.input, flex: "1 1 320px" }}
@@ -20357,7 +20904,7 @@ export default function App() {
                       );
                     }}
                   >
-                    <option value="">Valitse tallennettu tuote</option>
+                    <option value="">{displayCatchText("Valitse tallennettu tuote", locale)}</option>
                     {processedProducts.map((item) => (
                       <option key={item.id} value={item.id}>{item.templateName}</option>
                     ))}
@@ -20374,18 +20921,18 @@ export default function App() {
                         setProcessedRecipeRows([createProcessedRecipeRow()]);
                       }}
                     >
-                      Tyhjennä valinta
+                      {displayCatchText("Tyhjennä valinta", locale)}
                     </button>
                   ) : null}
                 </div>
-                <div style={styles.small}>Valitse aiemmin tallennettu tuote ja muokkaa sen tietoja tarvittaessa ennen erän tallennusta.</div>
+                <div style={styles.small}>{displayCatchText("Valitse aiemmin tallennettu tuote ja muokkaa sen tietoja tarvittaessa ennen erän tallennusta.", locale)}</div>
               </div>
               <div style={formGrid}>
-                <div style={styles.field}><label>Tuotantopäivä</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.productionDate} onChange={(e) => setProcessedForm({ ...processedForm, productionDate: e.target.value })} /></div>
-                <div style={styles.field}><label>Parasta ennen</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.bestBeforeDate} onChange={(e) => setProcessedForm({ ...processedForm, bestBeforeDate: e.target.value })} /></div>
-                <div style={styles.field}><label>Viimeinen käyttöpäivä</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.useByDate} onChange={(e) => setProcessedForm({ ...processedForm, useByDate: e.target.value })} /></div>
+                <div style={styles.field}><label>{displayCatchText("Tuotantopäivä", locale)}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.productionDate} onChange={(e) => setProcessedForm({ ...processedForm, productionDate: e.target.value })} /></div>
+                <div style={styles.field}><label>{displayCatchText("Parasta ennen", locale)}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.bestBeforeDate} onChange={(e) => setProcessedForm({ ...processedForm, bestBeforeDate: e.target.value })} /></div>
+                <div style={styles.field}><label>{displayCatchText("Viimeinen käyttöpäivä", locale)}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.useByDate} onChange={(e) => setProcessedForm({ ...processedForm, useByDate: e.target.value })} /></div>
                 <div style={styles.field}>
-                  <label>Vesialue / alkuperä</label>
+                  <label>{displayCatchText("Vesialue / alkuperä", locale)}</label>
                   <select
                     style={styles.input}
                     value={processedAreaSelector}
@@ -20398,17 +20945,17 @@ export default function App() {
                     }}
                   >
                     {defaultAreas.map((area) => <option key={area} value={area}>{area}</option>)}
-                    {savedCustomLakeAreas.length > 0 ? <option disabled value="__custom_lake_separator__">-- Omat järvialueet --</option> : null}
+                    {savedCustomLakeAreas.length > 0 ? <option disabled value="__custom_lake_separator__">{displayCatchText("-- Omat järvialueet --", locale)}</option> : null}
                     {savedCustomLakeAreas.map((area) => <option key={`lake-${area}`} value={area}>{area}</option>)}
-                    {savedCustomSeaAreas.length > 0 ? <option disabled value="__custom_sea_separator__">-- Omat merialueet --</option> : null}
+                    {savedCustomSeaAreas.length > 0 ? <option disabled value="__custom_sea_separator__">{displayCatchText("-- Omat merialueet --", locale)}</option> : null}
                     {savedCustomSeaAreas.map((area) => <option key={`sea-${area}`} value={area}>{area}</option>)}
-                    <option value={CUSTOM_LAKE_AREA_OPTION}>Muu järvi</option>
-                    <option value={CUSTOM_SEA_AREA_OPTION}>Merialue (muu)</option>
+                    <option value={CUSTOM_LAKE_AREA_OPTION}>{displayCatchText("Muu järvi", locale)}</option>
+                    <option value={CUSTOM_SEA_AREA_OPTION}>{displayCatchText("Merialue (muu)", locale)}</option>
                   </select>
                 </div>
                 {processedAreaSelector === CUSTOM_LAKE_AREA_OPTION || processedAreaSelector === CUSTOM_SEA_AREA_OPTION ? (
                   <div style={styles.field}>
-                    <label>{processedAreaSelector === CUSTOM_SEA_AREA_OPTION ? "Kirjoita merialue" : "Kirjoita järven nimi"}</label>
+                    <label>{displayCatchText(processedAreaSelector === CUSTOM_SEA_AREA_OPTION ? "Kirjoita merialue" : "Kirjoita järven nimi", locale)}</label>
                     <input
                       style={styles.input}
                       value={processedForm.area}
@@ -20417,33 +20964,33 @@ export default function App() {
                     />
                   </div>
                 ) : null}
-                <div style={styles.field}><label>Paikkakunta</label><MunicipalitySelect value={processedForm.municipality} onChange={(e) => setProcessedForm({ ...processedForm, municipality: e.target.value })} /></div>
-                <div style={styles.field}><label>Tuotenimi</label><input style={styles.input} value={processedForm.productName} onChange={(e) => setProcessedForm({ ...processedForm, productName: e.target.value })} placeholder="Esim. Kylmäsavulohi viipale" /></div>
-                <div style={styles.field}><label>Tuotetyyppi</label><select style={styles.input} value={processedForm.productType} onChange={(e) => setProcessedForm({ ...processedForm, productType: e.target.value })}>{processedProductTypes.map((item) => <option key={item} value={item}>{item}</option>)}</select></div>
+                <div style={styles.field}><label>{displayCatchText("Paikkakunta", locale)}</label><MunicipalitySelect value={processedForm.municipality} onChange={(e) => setProcessedForm({ ...processedForm, municipality: e.target.value })} /></div>
+                <div style={styles.field}><label>{displayCatchText("Tuotenimi", locale)}</label><input style={styles.input} value={processedForm.productName} onChange={(e) => setProcessedForm({ ...processedForm, productName: e.target.value })} placeholder={displayCatchText("Esim. Kylmäsavulohi viipale", locale)} /></div>
+                <div style={styles.field}><label>{displayCatchText("Tuotetyyppi", locale)}</label><select style={styles.input} value={processedForm.productType} onChange={(e) => setProcessedForm({ ...processedForm, productType: e.target.value })}>{processedProductTypes.map((item) => <option key={item} value={item}>{displayCatchText(item, locale)}</option>)}</select></div>
                 <div style={styles.field}>
-                  <label>Säilytys</label>
+                  <label>{displayCatchText("Säilytys", locale)}</label>
                   <select style={styles.input} value={processedForm.storageTemperature} onChange={(e) => setProcessedForm({ ...processedForm, storageTemperature: e.target.value })}>
-                    <option value="">Valitse</option>
+                    <option value="">{displayCatchText("Valitse", locale)}</option>
                     <option value="0-2 °C">0-2 °C</option>
                     <option value="-18 °C">-18 °C</option>
                   </select>
                 </div>
                 <div style={styles.field}>
-                  <label>Tuotteen tila</label>
+                  <label>{displayCatchText("Tuotteen tila", locale)}</label>
                   <select style={styles.input} value={processedForm.productState} onChange={(e) => setProcessedForm({ ...processedForm, productState: e.target.value })}>
-                    <option value="">Valitse tarvittaessa</option>
-                    <option value="Tuore">Tuore</option>
-                    <option value="Kypsennetty">Kypsennetty</option>
-                    <option value="Kypsennetty, pakastettu">Kypsennetty, pakastettu</option>
-                    <option value="Pakastettu">Pakastettu</option>
-                    <option value="Sulatettu">Sulatettu</option>
+                    <option value="">{displayCatchText("Valitse tarvittaessa", locale)}</option>
+                    <option value="Tuore">{displayCatchText("Tuore", locale)}</option>
+                    <option value="Kypsennetty">{displayCatchText("Kypsennetty", locale)}</option>
+                    <option value="Kypsennetty, pakastettu">{displayCatchText("Kypsennetty, pakastettu", locale)}</option>
+                    <option value="Pakastettu">{displayCatchText("Pakastettu", locale)}</option>
+                    <option value="Sulatettu">{displayCatchText("Sulatettu", locale)}</option>
                   </select>
                 </div>
-                <div style={styles.field}><label>Käsittelypaikka</label><input style={styles.input} value={processedForm.spot} onChange={(e) => setProcessedForm({ ...processedForm, spot: e.target.value })} placeholder="Esim. Kalalaitos Oy" /></div>
+                <div style={styles.field}><label>{displayCatchText("Käsittelypaikka", locale)}</label><input style={styles.input} value={processedForm.spot} onChange={(e) => setProcessedForm({ ...processedForm, spot: e.target.value })} placeholder={displayCatchText("Esim. Kalalaitos Oy", locale)} /></div>
                 <div style={{ ...styles.field, ...styles.fieldFull, ...styles.stack }}>
-                  <label>{profile.role === "processor" ? "Liitä omat ostetut YKP-raaka-aine-erät" : "Liitä kalastajan YKP-raaka-aine-erät"}</label>
+                  <label>{displayCatchText(profile.role === "processor" ? "Liitä omat ostetut YKP-raaka-aine-erät" : "Liitä kalastajan YKP-raaka-aine-erät", locale)}</label>
                   {availableSourceEntries.length === 0 ? (
-                    <div style={styles.noticeInfo}>{profile.role === "processor" ? "Ei vielä omia hyväksytysti ostettuja YKP-raaka-aine-eriä linkitettäväksi." : "Ei vielä batch-tunnuksella tallennettuja saaliseriä linkitettäväksi."}</div>
+                    <div style={styles.noticeInfo}>{displayCatchText(profile.role === "processor" ? "Ei vielä omia hyväksytysti ostettuja YKP-raaka-aine-eriä linkitettäväksi." : "Ei vielä batch-tunnuksella tallennettuja saaliseriä linkitettäväksi.", locale)}</div>
                   ) : (
                     <div style={{ ...styles.stack, gap: 10 }}>
                       {availableSourceEntries.map((entry) => {
@@ -20472,17 +21019,17 @@ export default function App() {
                   )}
                   {selectedProcessedSourceEntries.length > 0 ? (
                     <div style={{ ...styles.stack, gap: 8 }}>
-                      <div style={styles.small}>Valitut lähde-erät kulkevat jaloste-erän mukana jäljitettävyysketjussa.</div>
+                      <div style={styles.small}>{displayCatchText("Valitut lähde-erät kulkevat jaloste-erän mukana jäljitettävyysketjussa.", locale)}</div>
                       {selectedProcessedSourceEntries.map((entry) => (
                         <div key={entry.id} style={{ ...styles.entry, background: "#f8fbff" }}>
                           <div style={styles.rowBetween}>
                             <div style={{ ...styles.stack, gap: 6 }}>
-                              <div><strong>{formatSpeciesForSale(entry.species)}</strong></div>
+                              <div><strong>{displaySpeciesName(formatSpeciesForSale(entry.species), locale)}</strong></div>
                               <div style={styles.muted}>{entry.kilos} kg · {formatFinnishDate(entry.date)}</div>
                             </div>
                             <div style={styles.qrBlock}>
-                              <img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi lähde-erälle" style={styles.qrImage} />
-                              <div style={styles.small}>Lähde-erän QR</div>
+                              <img src={getBatchQrImageUrl(entry.batchId)} alt={displayCatchText("QR-koodi lähde-erälle", locale)} style={styles.qrImage} />
+                              <div style={styles.small}>{displayCatchText("Lähde-erän QR", locale)}</div>
                             </div>
                           </div>
                         </div>
@@ -20490,26 +21037,26 @@ export default function App() {
                     </div>
                   ) : null}
                 </div>
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Raaka-aine / lajiyhteenveto</label><textarea style={styles.textarea} value={processedForm.speciesSummary} onChange={(e) => setProcessedForm({ ...processedForm, speciesSummary: e.target.value })} placeholder="Esim. lohi fileenä, kuha fileenä, muikkumassa" /></div>
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Ainesosat</label><textarea style={styles.textarea} value={processedForm.ingredients} onChange={(e) => setProcessedForm({ ...processedForm, ingredients: e.target.value })} placeholder="Esim. Muikku (kala), suola" /></div>
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Allergeenit</label><textarea style={styles.textarea} value={processedForm.allergens} onChange={(e) => setProcessedForm({ ...processedForm, allergens: e.target.value })} placeholder="Esim. Kala" /></div>
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Säilytysohje</label><textarea style={styles.textarea} value={processedForm.storageInstructions} onChange={(e) => setProcessedForm({ ...processedForm, storageInstructions: e.target.value })} placeholder="Esim. Säilytys 0–3 °C" /></div>
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{displayCatchText("Raaka-aine / lajiyhteenveto", locale)}</label><textarea style={styles.textarea} value={processedForm.speciesSummary} onChange={(e) => setProcessedForm({ ...processedForm, speciesSummary: e.target.value })} placeholder={displayCatchText("Esim. lohi fileenä, kuha fileenä, muikkumassa", locale)} /></div>
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{displayCatchText("Ainesosat", locale)}</label><textarea style={styles.textarea} value={processedForm.ingredients} onChange={(e) => setProcessedForm({ ...processedForm, ingredients: e.target.value })} placeholder={displayCatchText("Esim. Muikku (kala), suola", locale)} /></div>
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{displayCatchText("Allergeenit", locale)}</label><textarea style={styles.textarea} value={processedForm.allergens} onChange={(e) => setProcessedForm({ ...processedForm, allergens: e.target.value })} placeholder={displayCatchText("Esim. Kala", locale)} /></div>
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{displayCatchText("Säilytysohje", locale)}</label><textarea style={styles.textarea} value={processedForm.storageInstructions} onChange={(e) => setProcessedForm({ ...processedForm, storageInstructions: e.target.value })} placeholder={displayCatchText("Esim. Säilytys 0–3 °C", locale)} /></div>
                 <div style={{ ...styles.field, ...styles.fieldFull, ...styles.stack }}>
-                  <label>Ravintoarvojen resepti (Fineli, %)</label>
-                  <div style={styles.noticeInfo}>Valitse jokaiselle ainesosalle Fineli-osuma itse. Ravintoarvot lasketaan automaattisesti per 100 g vain jalostepuolen etikettiä varten.</div>
-                  <div style={styles.small}>Vakioaineet toimivat myös ilman Fineliä: suola, vesi ja sokeri.</div>
+                  <label>{displayCatchText("Ravintoarvojen resepti (Fineli, %)", locale)}</label>
+                  <div style={styles.noticeInfo}>{displayCatchText("Valitse jokaiselle ainesosalle Fineli-osuma itse. Ravintoarvot lasketaan automaattisesti per 100 g vain jalostepuolen etikettiä varten.", locale)}</div>
+                  <div style={styles.small}>{displayCatchText("Vakioaineet toimivat myös ilman Fineliä: suola, vesi ja sokeri.", locale)}</div>
                   <div style={{ display: "grid", gap: 12 }}>
                     {processedRecipeRows.map((row, index) => (
                       <div key={row.id} style={{ ...styles.entry, background: "#f8fbff", padding: 14, gap: 12 }}>
                         <div style={{ ...styles.rowBetween, gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-                          <strong>Ainesosa {index + 1}</strong>
+                          <strong>{displayCatchText("Ainesosa", locale)} {index + 1}</strong>
                           <button type="button" style={styles.button} onClick={() => removeProcessedRecipeRow(row.id)}>
-                            {processedRecipeRows.length > 1 ? "Poista" : "Tyhjennä"}
+                            {displayCatchText(processedRecipeRows.length > 1 ? "Poista" : "Tyhjennä", locale)}
                           </button>
                         </div>
                         <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 1fr) 140px auto", gap: 12 }}>
                           <div style={styles.field}>
-                            <label>Ainesosan nimi</label>
+                            <label>{displayCatchText("Ainesosan nimi", locale)}</label>
                             <input
                               style={styles.input}
                               value={row.ingredientName}
@@ -20521,11 +21068,11 @@ export default function App() {
                                 searchResults: [],
                                 searchError: "",
                               })}
-                              placeholder="Esim. Hauki"
+                              placeholder={displayCatchText("Esim. Hauki", locale)}
                             />
                           </div>
                           <div style={styles.field}>
-                            <label>Osuus %</label>
+                            <label>{displayCatchText("Osuus %", locale)}</label>
                             <input
                               style={styles.input}
                               type="number"
@@ -20544,25 +21091,25 @@ export default function App() {
                               onClick={() => handleSearchProcessedRecipeRow(row.id)}
                               disabled={row.searchLoading}
                             >
-                              {row.searchLoading ? "Haetaan..." : "Hae Fineli"}
+                              {displayCatchText(row.searchLoading ? "Haetaan..." : "Hae Fineli", locale)}
                             </button>
                           </div>
                         </div>
                         <div style={styles.field}>
-                          <label>Valitse Fineli-tuote</label>
+                          <label>{displayCatchText("Valitse Fineli-tuote", locale)}</label>
                           <select
                             style={styles.input}
                             value={row.fineliFoodId}
                             onChange={(e) => handleSelectProcessedRecipeFood(row.id, e.target.value)}
                           >
-                            <option value="">{row.searchResults.length > 0 ? "Valitse haun tuloksista" : "Hae ensin Finelistä"}</option>
+                            <option value="">{displayCatchText(row.searchResults.length > 0 ? "Valitse haun tuloksista" : "Hae ensin Finelistä", locale)}</option>
                             {row.searchResults.map((item) => (
                               <option key={item.id} value={item.id}>{item.name}</option>
                             ))}
                           </select>
                         </div>
                         {row.fineliFoodName ? (
-                          <div style={styles.small}>Valittu Fineli-tuote: <strong>{row.fineliFoodName}</strong></div>
+                          <div style={styles.small}>{displayCatchText("Valittu Fineli-tuote:", locale)} <strong>{row.fineliFoodName}</strong></div>
                         ) : null}
                         <label style={{ ...styles.checkboxCard, background: "#fff" }}>
                           <input
@@ -20572,13 +21119,13 @@ export default function App() {
                               nutritionMode: e.target.checked ? "manual" : "fineli",
                             })}
                           />
-                          Syötä ravintoarvot käsin tälle ainesosalle
+                          {displayCatchText("Syötä ravintoarvot käsin tälle ainesosalle", locale)}
                         </label>
                         {row.nutritionMode === "manual" ? (
                           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
                             {PROCESSED_NUTRITION_FIELDS.map((field) => (
                               <div key={`${row.id}-${field.key}`} style={styles.field}>
-                                <label>{field.label} {field.unit}</label>
+                                <label>{displayCatchText(field.label, locale)} {field.unit}</label>
                                 <input
                                   style={styles.input}
                                   type="number"
@@ -20598,33 +21145,33 @@ export default function App() {
                     ))}
                   </div>
                   <div style={styles.row}>
-                    <button type="button" style={styles.button} onClick={addProcessedRecipeRow}>Lisää ainesosa</button>
+                    <button type="button" style={styles.button} onClick={addProcessedRecipeRow}>{displayCatchText("Lisää ainesosa", locale)}</button>
                   </div>
                   <div style={{ ...styles.entry, background: "#fff", gap: 12 }}>
-                    <strong>Ravintoarvot per 100 g</strong>
+                    <strong>{displayCatchText("Ravintoarvot per 100 g", locale)}</strong>
                     {processedNutritionRows.length > 0 ? (
                       <div style={{ display: "grid", gridTemplateColumns: "minmax(200px, 1fr) auto", gap: 8 }}>
                         {processedNutritionRows.map((row) => (
                           <React.Fragment key={row.key}>
-                            <div>{row.label}</div>
+                            <div>{displayCatchText(row.label, locale)}</div>
                             <div><strong>{row.value} {row.unit}</strong></div>
                           </React.Fragment>
                         ))}
                       </div>
                     ) : (
-                      <div style={styles.small}>Ravintoarvot muodostuvat tähän, kun kaikille reseptin riveille on valittu Fineli-tuote tai syötetty ravintoarvot käsin sekä prosentit.</div>
+                      <div style={styles.small}>{displayCatchText("Ravintoarvot muodostuvat tähän, kun kaikille reseptin riveille on valittu Fineli-tuote tai syötetty ravintoarvot käsin sekä prosentit.", locale)}</div>
                     )}
                     {processedNutritionPreview.hasRows && !processedNutritionPreview.complete ? (
-                      <div style={styles.noticeInfo}>Valitse kaikille reseptin riveille Fineli-osuma tai syötä rivin ravintoarvot käsin sekä prosenttiosuus, jotta ravintoarvot saadaan laskettua.</div>
+                      <div style={styles.noticeInfo}>{displayCatchText("Valitse kaikille reseptin riveille Fineli-osuma tai syötä rivin ravintoarvot käsin sekä prosenttiosuus, jotta ravintoarvot saadaan laskettua.", locale)}</div>
                     ) : null}
                     {processedNutritionPreview.totalPercentage > 0 && Math.abs(processedNutritionPreview.totalPercentage - 100) > 0.2 ? (
-                      <div style={styles.noticeInfo}>Prosenttien summa on nyt {processedNutritionPreview.totalPercentage.toLocaleString("fi-FI", { maximumFractionDigits: 1 })} %. Laskenta normalisoidaan automaattisesti per 100 g, mutta tarkin tulos saadaan kun summa on 100 %.</div>
+                      <div style={styles.noticeInfo}>{locale === "sv" ? "Procentandelarna är nu totalt" : "Prosenttien summa on nyt"} {processedNutritionPreview.totalPercentage.toLocaleString("fi-FI", { maximumFractionDigits: 1 })} %. {locale === "sv" ? "Beräkningen normaliseras automatiskt per 100 g, men resultatet blir noggrannast när summan är 100 %." : "Laskenta normalisoidaan automaattisesti per 100 g, mutta tarkin tulos saadaan kun summa on 100 %."}</div>
                     ) : null}
                   </div>
                 </div>
-                <div style={styles.field}><label>Määrä kg</label><input style={styles.input} type="number" value={processedForm.kilos} onChange={(e) => setProcessedForm({ ...processedForm, kilos: e.target.value })} placeholder="0" /></div>
-                <div style={styles.field}><label>Pakkauskoko g</label><input style={styles.input} type="number" value={processedForm.packageSizeG} onChange={(e) => setProcessedForm({ ...processedForm, packageSizeG: e.target.value })} placeholder="Esim. 500" /></div>
-                <div style={styles.field}><label>Pakkausten määrä</label><input style={styles.input} type="number" value={processedForm.packageCount} onChange={(e) => setProcessedForm({ ...processedForm, packageCount: e.target.value })} placeholder="Esim. 40" /></div>
+                <div style={styles.field}><label>{displayCatchText("Määrä kg", locale)}</label><input style={styles.input} type="number" value={processedForm.kilos} onChange={(e) => setProcessedForm({ ...processedForm, kilos: e.target.value })} placeholder="0" /></div>
+                <div style={styles.field}><label>{displayCatchText("Pakkauskoko g", locale)}</label><input style={styles.input} type="number" value={processedForm.packageSizeG} onChange={(e) => setProcessedForm({ ...processedForm, packageSizeG: e.target.value })} placeholder="Esim. 500" /></div>
+                <div style={styles.field}><label>{displayCatchText("Pakkausten määrä", locale)}</label><input style={styles.input} type="number" value={processedForm.packageCount} onChange={(e) => setProcessedForm({ ...processedForm, packageCount: e.target.value })} placeholder="Esim. 40" /></div>
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <label style={styles.checkboxCard}>
                     <input
@@ -20641,16 +21188,16 @@ export default function App() {
                         }),
                       }))}
                     />
-                    Laita jaloste-erä myyntiin
+                    {displayCatchText("Laita jaloste-erä myyntiin", locale)}
                   </label>
                 </div>
                 {processedForm.listForSale ? (
                   <>
-                <div style={styles.field}><label>Aikaisin toimitus</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.earliestDeliveryDate} onChange={(e) => setProcessedForm({ ...processedForm, earliestDeliveryDate: e.target.value })} /></div>
+                <div style={styles.field}><label>{displayCatchText("Aikaisin toimitus", locale)}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={processedForm.earliestDeliveryDate} onChange={(e) => setProcessedForm({ ...processedForm, earliestDeliveryDate: e.target.value })} /></div>
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <div style={{ ...styles.offerBox, ...styles.stack, ...(!DELIVERY_COMPETITION_AVAILABLE ? styles.disabledSection : null) }}>
-                    <label><input type="checkbox" checked={DELIVERY_COMPETITION_AVAILABLE && processedForm.deliveryPossible} disabled /> Kilpailuta kuljetus</label>
-                    <div style={styles.small}>Saatavilla myöhemmin. Tässä kohtaa voi jatkossa valita kuljetustavan, nouto-osoitteen tai lähimmän terminaalin ja toimituskohteet.</div>
+                    <label><input type="checkbox" checked={DELIVERY_COMPETITION_AVAILABLE && processedForm.deliveryPossible} disabled /> {displayCatchText("Kilpailuta kuljetus", locale)}</label>
+                    <div style={styles.small}>{displayCatchText("Saatavilla myöhemmin. Tässä kohtaa voi jatkossa valita kuljetustavan, nouto-osoitteen tai lähimmän terminaalin ja toimituskohteet.", locale)}</div>
                     {DELIVERY_COMPETITION_AVAILABLE && processedForm.deliveryPossible ? (
                       <>
                         <div style={styles.field}>
@@ -20825,7 +21372,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <div style={styles.field}><label>Toimitustapa</label><select style={styles.input} value={processedForm.deliveryMethod} onChange={(e) => {
+                    <div style={styles.field}><label>{displayCatchText("Toimitustapa", locale)}</label><select style={styles.input} value={processedForm.deliveryMethod} onChange={(e) => {
                       const nextMethod = e.target.value;
                       setProcessedForm((prev) => ({
                         ...prev,
@@ -20837,9 +21384,9 @@ export default function App() {
                           savedPickupAddress,
                         ),
                       }));
-                    }}>{deliveryMethods.map((method) => <option key={method} value={method}>{method}</option>)}</select></div>
+                    }}>{deliveryMethods.map((method) => <option key={method} value={method}>{displayCatchText(method, locale)}</option>)}</select></div>
                     <div style={styles.field}>
-                      <label>{processedForm.deliveryMethod === "Nouto" ? "Nouto-osoite" : "Toimitusalue"}</label>
+                      <label>{displayCatchText(processedForm.deliveryMethod === "Nouto" ? "Nouto-osoite" : "Toimitusalue", locale)}</label>
                       {processedForm.deliveryMethod === "Nouto" ? (
                         <input style={styles.input} value={resolveOfferDeliveryArea(processedForm.deliveryMethod, processedForm.deliveryArea, processedForm.deliveryDestinations, savedPickupAddress)} onChange={(e) => setProcessedForm({ ...processedForm, deliveryArea: e.target.value })} placeholder="Esim. Jalostamontie 4, Lappeenranta" />
                       ) : (
@@ -20851,12 +21398,12 @@ export default function App() {
                             deliveryArea: formatDeliveryDestinations(cities),
                           }))}
                           suggestions={[...suggestedProcessedDeliveryCities, ...availableProcessedDestinationCities]}
-                          label="Valitut toimituskaupungit"
+                          label={displayCatchText("Valitut toimituskaupungit", locale)}
                         />
                       )}
                     </div>
                     <div style={styles.field}>
-                      <label>Toimituskustannus €</label>
+                      <label>{displayCatchText("Toimituskustannus €", locale)}</label>
                       <input
                         style={styles.input}
                         type="text"
@@ -20869,16 +21416,16 @@ export default function App() {
                   </>
                 )}
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
-                  <label>Tarjoa jaloste-erää myyntiin</label>
+                  <label>{displayCatchText("Tarjoa jaloste-erää myyntiin", locale)}</label>
                   <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
-                    <label><input type="checkbox" checked={processedForm.offerToShops} onChange={(e) => setProcessedForm({ ...processedForm, offerToShops: e.target.checked })} /> Kauppoihin</label>
-                    <label><input type="checkbox" checked={processedForm.offerToRestaurants} onChange={(e) => setProcessedForm({ ...processedForm, offerToRestaurants: e.target.checked })} /> Ravintoloihin</label>
-                    <label><input type="checkbox" checked={processedForm.offerToWholesalers} onChange={(e) => setProcessedForm({ ...processedForm, offerToWholesalers: e.target.checked })} /> Tukkuihin</label>
+                    <label><input type="checkbox" checked={processedForm.offerToShops} onChange={(e) => setProcessedForm({ ...processedForm, offerToShops: e.target.checked })} /> {displayCatchText("Kauppoihin", locale)}</label>
+                    <label><input type="checkbox" checked={processedForm.offerToRestaurants} onChange={(e) => setProcessedForm({ ...processedForm, offerToRestaurants: e.target.checked })} /> {displayCatchText("Ravintoloihin", locale)}</label>
+                    <label><input type="checkbox" checked={processedForm.offerToWholesalers} onChange={(e) => setProcessedForm({ ...processedForm, offerToWholesalers: e.target.checked })} /> {displayCatchText("Tukkuihin", locale)}</label>
                   </div>
                 </div>
                   </>
                 ) : null}
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Lisätiedot</label><textarea style={styles.textarea} value={processedForm.notes} onChange={(e) => setProcessedForm({ ...processedForm, notes: e.target.value })} placeholder="Esim. allergeenit, säilytys, pakkausmuoto, toimitusrytmi" /></div>
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{displayCatchText("Lisätiedot", locale)}</label><textarea style={styles.textarea} value={processedForm.notes} onChange={(e) => setProcessedForm({ ...processedForm, notes: e.target.value })} placeholder={displayCatchText("Esim. allergeenit, säilytys, pakkausmuoto, toimitusrytmi", locale)} /></div>
               </div>
               <div style={{ ...styles.rowBetween, gap: 16, alignItems: "center", flexWrap: "wrap" }}>
                 <label style={{ ...styles.row, gap: 8, fontWeight: 600, color: "#334155" }}>
@@ -20887,7 +21434,7 @@ export default function App() {
                     checked={saveProcessedAsProduct}
                     onChange={(e) => setSaveProcessedAsProduct(e.target.checked)}
                   />
-                  <span>Tallenna erä omiin tuotteisiin</span>
+                  <span>{displayCatchText("Tallenna erä omiin tuotteisiin", locale)}</span>
                 </label>
                 <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveProcessed} disabled={saving}>{saving ? "Tallennetaan..." : shouldSendProcessedOffer ? "Tallenna jaloste-erä ja lähetä tarjous" : "Tallenna jaloste-erä"}</button>
               </div>
@@ -20895,9 +21442,9 @@ export default function App() {
           ) : (
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
               <div style={formGrid}>
-                <div style={styles.field}><label>Pyyntipäivämäärä</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" min={isMarineCatchForm(form, catchAreaSelector) ? undefined : `${currentCalendarYear - 1}-01-01`} max={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></div>
+                <div style={styles.field}><label>{t("catchForm.date")}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" min={isMarineCatchForm(form, catchAreaSelector) ? undefined : `${currentCalendarYear - 1}-01-01`} max={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></div>
                 <div style={styles.field}>
-                  <label>Kalastamisalue</label>
+                  <label>{t("catchForm.area")}</label>
                   <select
                     style={styles.input}
                     value={catchAreaSelector}
@@ -20939,27 +21486,27 @@ export default function App() {
                       }
                     }}
                   >
-                    <optgroup label="Sisävedet">
+                    <optgroup label={t("catchForm.inland")}>
                       {defaultAreas.filter((area) => !legacyMarineAreaNames.has(area)).map((area) => <option key={area} value={area}>{area}</option>)}
                     </optgroup>
-                    {savedCustomLakeAreas.length > 0 ? <option disabled value="__custom_lake_separator__">-- Omat järvialueet --</option> : null}
+                    {savedCustomLakeAreas.length > 0 ? <option disabled value="__custom_lake_separator__">{displayCatchText("-- Omat järvialueet --", locale)}</option> : null}
                     {savedCustomLakeAreas.map((area) => <option key={`catch-lake-${area}`} value={area}>{area}</option>)}
-                    <optgroup label="Viralliset merialueet">
+                    <optgroup label={t("catchForm.marine")}>
                       {officialMarineAreas.map((area) => (
                         <option key={`marine-${area.icesSubdivision}`} value={area.name}>
                           {area.name} – ICES {area.icesSubdivision}
                         </option>
                       ))}
                     </optgroup>
-                    {savedCustomSeaAreas.length > 0 ? <option disabled value="__custom_sea_separator__">-- Omat merialueet --</option> : null}
+                    {savedCustomSeaAreas.length > 0 ? <option disabled value="__custom_sea_separator__">{displayCatchText("-- Omat merialueet --", locale)}</option> : null}
                     {savedCustomSeaAreas.map((area) => <option key={`catch-sea-${area}`} value={area}>{area}</option>)}
-                    <option value={CUSTOM_LAKE_AREA_OPTION}>Muu järvi</option>
-                    <option value={CUSTOM_SEA_AREA_OPTION}>Merialue (muu)</option>
+                    <option value={CUSTOM_LAKE_AREA_OPTION}>{t("catchForm.otherLake")}</option>
+                    <option value={CUSTOM_SEA_AREA_OPTION}>{t("catchForm.otherSea")}</option>
                   </select>
                 </div>
                 {catchAreaSelector === CUSTOM_LAKE_AREA_OPTION || catchAreaSelector === CUSTOM_SEA_AREA_OPTION ? (
                   <div style={styles.field}>
-                    <label>{catchAreaSelector === CUSTOM_SEA_AREA_OPTION ? "Kirjoita merialue" : "Kirjoita järven nimi"}</label>
+                    <label>{displayCatchText(catchAreaSelector === CUSTOM_SEA_AREA_OPTION ? "Kirjoita merialue" : "Kirjoita järven nimi", locale)}</label>
                     <input
                       style={styles.input}
                       value={form.area}
@@ -20971,7 +21518,7 @@ export default function App() {
                 {isMarineCatchForm(form, catchAreaSelector) ? (
                   <>
                     <div style={styles.field}>
-                      <label>ICES-osa-alue</label>
+                      <label>{displayCatchText("ICES-osa-alue", locale)}</label>
                       <select
                         style={styles.input}
                         value={form.icesSubdivision}
@@ -20981,7 +21528,7 @@ export default function App() {
                           statisticalRectangle: e.target.value === prev.icesSubdivision ? prev.statisticalRectangle : "",
                         }))}
                       >
-                        <option value="">Valitse</option>
+                        <option value="">{displayCatchText("Valitse", locale)}</option>
                         {officialMarineAreas.map((area) => (
                           <option key={area.icesSubdivision} value={area.icesSubdivision}>
                             {area.icesSubdivision} – {area.name}
@@ -20990,14 +21537,14 @@ export default function App() {
                       </select>
                     </div>
                     <div style={styles.field}>
-                      <label>Tilastoruutu</label>
+                      <label>{displayCatchText("Tilastoruutu", locale)}</label>
                       <select
                         style={styles.input}
                         value={form.statisticalRectangle}
                         onChange={(e) => setForm((prev) => ({ ...prev, statisticalRectangle: e.target.value }))}
                         disabled={!form.icesSubdivision}
                       >
-                        <option value="">{form.icesSubdivision ? "Valitse tilastoruutu" : "Valitse ensin ICES-osa-alue"}</option>
+                        <option value="">{displayCatchText(form.icesSubdivision ? "Valitse tilastoruutu" : "Valitse ensin ICES-osa-alue", locale)}</option>
                         {(marineStatisticalRectanglesBySubdivision[form.icesSubdivision] || []).map((rectangle) => (
                           <option key={rectangle} value={rectangle}>{rectangle}</option>
                         ))}
@@ -21007,29 +21554,29 @@ export default function App() {
                 ) : null}
                 {isMarineCatchForm(form, catchAreaSelector) ? (
                   <div style={{ ...styles.field, ...styles.fieldFull, ...styles.noticeInfo }}>
-                    Merialueen valinta avaa rannikkokalastusilmoituksen lisätiedot. Sisävesien lomake ja raportti säilyvät ennallaan.
+                    {displayCatchText("Merialueen valinta avaa rannikkokalastusilmoituksen lisätiedot. Sisävesien lomake ja raportti säilyvät ennallaan.", locale)}
                   </div>
                 ) : null}
                 <div style={styles.field}>
-                  <label>Paikkakunta</label>
+                  <label>{t("catchForm.municipality")}</label>
                   <MunicipalitySelect value={form.municipality} onChange={(e) => setForm({ ...form, municipality: e.target.value })} />
                 </div>
                 <div style={styles.field}>
-                  <label>Purkamispaikka (pakollinen)</label>
+                  <label>{t("catchForm.landing")}</label>
                   <LandingPlaceInput
                     value={form.landingPlace}
                     onChange={(e) => setForm({ ...form, landingPlace: e.target.value })}
                     options={landingPlaceOptions}
                   />
                   <div style={{ ...styles.small, marginTop: 6 }}>
-                    Kirjoita uusi purkamispaikka tai valitse aiemmin käytetty paikka kolmiosta. Uusi paikka tulee listaan saaliin tallennuksen jälkeen.
+                    {displayCatchText("Kirjoita uusi purkamispaikka tai valitse aiemmin käytetty paikka kolmiosta. Uusi paikka tulee listaan saaliin tallennuksen jälkeen.", locale)}
                   </div>
                 </div>
-                <div style={styles.field}><label>Tarkempi pyyntipaikka</label><input style={styles.input} value={form.spot} onChange={(e) => setForm({ ...form, spot: e.target.value })} placeholder="Esim. Isoselkä" /></div>
-                <div style={styles.field}><label>Kirjaaja</label><input style={styles.input} value={profile.display_name} disabled /></div>
+                <div style={styles.field}><label>{t("catchForm.spot")}</label><input style={styles.input} value={form.spot} onChange={(e) => setForm({ ...form, spot: e.target.value })} placeholder={locale === "sv" ? "T.ex. Isoselkä" : locale === "en" ? "E.g. Isoselkä" : "Esim. Isoselkä"} /></div>
+                <div style={styles.field}><label>{t("catchForm.recorder")}</label><input style={styles.input} value={profile.display_name} disabled /></div>
                 {commercialFishingVesselOptions.length > 0 ? (
                   <div style={styles.field}>
-                    <label>Käytetty kaupallinen kalastusalus</label>
+                    <label>{t("catchForm.vessel")}</label>
                     <label style={{ ...styles.row, gap: 8, marginBottom: 8, fontWeight: 500, color: "#334155" }}>
                       <input
                         type="checkbox"
@@ -21041,7 +21588,7 @@ export default function App() {
                             selectedVesselId: e.target.checked ? "" : (prev.selectedVesselId || commercialFishingVesselOptions[0] || ""),
                           }))}
                       />
-                      <span>Kalastus ilman alusta</span>
+                      <span>{t("catchMore.noVessel")}</span>
                     </label>
                     <select
                       style={styles.input}
@@ -21058,14 +21605,14 @@ export default function App() {
                   </div>
                 ) : (
                   <div style={styles.field}>
-                    <label>Käytetty kaupallinen kalastusalus</label>
+                    <label>{t("catchForm.vessel")}</label>
                     <label style={{ ...styles.row, gap: 8, marginTop: 8, fontWeight: 500, color: "#334155" }}>
                       <input
                         type="checkbox"
                         checked={Boolean(form.fishingWithoutVessel)}
                         onChange={(e) => setForm((prev) => ({ ...prev, fishingWithoutVessel: e.target.checked }))}
                       />
-                      <span>Kalastus ilman alusta</span>
+                      <span>{t("catchMore.noVessel")}</span>
                     </label>
                   </div>
                 )}
@@ -21078,9 +21625,9 @@ export default function App() {
                           checked={Boolean(form.managementFishing)}
                           onChange={(e) => setForm((prev) => ({ ...prev, managementFishing: e.target.checked }))}
                         />
-                        <span>Hoitokalastus</span>
+                        <span>{t("catchMore.management")}</span>
                       </label>
-                      <div style={styles.small}>Merkitse tämä erikseen käytetystä pyydyksestä.</div>
+                      <div style={styles.small}>{t("catchMore.managementHelp")}</div>
                     </div>
                     <div style={styles.field}>
                       <label style={{ ...styles.row, gap: 8, marginTop: 8, fontWeight: 500, color: "#334155" }}>
@@ -21098,28 +21645,28 @@ export default function App() {
                             if (effortOnly) setSpeciesRows([createSpeciesRow()]);
                           }}
                         />
-                        <span>Tallenna pyyntiponnistus ilman saalista</span>
+                        <span>{t("catchMore.effort")}</span>
                       </label>
-                      <div style={styles.small}>Vuoden 2025 ilmoituksessa kalastuspäivän ja pyydyksen tiedot voidaan tallentaa myös ilman saalismäärää.</div>
+                      <div style={styles.small}>{displayCatchText("Vuoden 2025 ilmoituksessa kalastuspäivän ja pyydyksen tiedot voidaan tallentaa myös ilman saalismäärää.", locale)}</div>
                     </div>
                   </>
                 ) : null}
                 <div style={{ ...styles.field, ...styles.fieldFull, ...styles.speciesBox, ...styles.stack }}>
                   <div style={{ ...styles.rowBetween, gap: 12, alignItems: "center" }}>
                     <div>
-                      <label>KALAERÄ</label>
-                      <div style={{ ...styles.small, marginTop: 4 }}>Onko saaliissa useampaa kalalajia? Lisää jokainen laji omalle rivilleen.</div>
+                      <label>{t("catchMore.batch")}</label>
+                      <div style={{ ...styles.small, marginTop: 4 }}>{t("catchMore.speciesHelp")}</div>
                     </div>
                     <button
                       style={{ ...styles.button, ...styles.primaryButton, fontWeight: 800, whiteSpace: "nowrap", boxShadow: "0 7px 16px rgba(13, 148, 136, 0.22)" }}
                       type="button"
                       onClick={addSpeciesRow}
-                      aria-label="Lisää toinen kalalaji kalaerään"
+                      aria-label={t("catchMore.speciesAria")}
                     >
-                      + Lisää toinen laji
+                      {t("catchMore.addSpecies")}
                     </button>
                   </div>
-                  {form.effortOnly ? <div style={styles.noticeInfo}>Saalismäärät jätetään tyhjiksi, koska tallennat vain pyyntiponnistuksen.</div> : null}
+                  {form.effortOnly ? <div style={styles.noticeInfo}>{displayCatchText("Saalismäärät jätetään tyhjiksi, koska tallennat vain pyyntiponnistuksen.", locale)}</div> : null}
                   {speciesRows.map((row, index) => {
                     const isCrayfishRow = isCrayfishSpecies(getSpeciesRowLabel(row));
                     const requiresInlandKgAndCount = !isMarineCatchForm(form, catchAreaSelector) && isInlandDualQuantitySpecies(getSpeciesRowLabel(row));
@@ -21138,12 +21685,12 @@ export default function App() {
                           : {}),
                       }}>
                         <div style={styles.field}>
-                          <label>Laji {index + 1}</label>
+                          <label>{t("catchMore.species")} {index + 1}</label>
                           <FishSpeciesInput value={row.species} onChange={(e) => updateSpeciesRow(row.id, "species", e.target.value)} disabled={form.effortOnly} />
-                          {row.species === "Muu" ? <input style={{ ...styles.input, marginTop: 8 }} placeholder="Kirjoita kalalaji" value={row.customSpecies} onChange={(e) => updateSpeciesRow(row.id, "customSpecies", e.target.value)} /> : null}
+                          {row.species === "Muu" ? <input style={{ ...styles.input, marginTop: 8 }} placeholder={displayCatchText("Kirjoita kalalaji", locale)} value={row.customSpecies} onChange={(e) => updateSpeciesRow(row.id, "customSpecies", e.target.value)} /> : null}
                           {requiresLandingDeclaration ? (
                             <div style={{ ...styles.small, color: "#b91c1c", marginTop: 6 }}>
-                              Lohi ja turska ilmoitetaan päiväkohtaisella purkamisilmoituksella, ei rannikkokalastusilmoituksella.
+                              {displayCatchText("Lohi ja turska ilmoitetaan päiväkohtaisella purkamisilmoituksella, ei rannikkokalastusilmoituksella.", locale)}
                             </div>
                           ) : null}
                         </div>
@@ -21151,27 +21698,27 @@ export default function App() {
                           <label>Kg</label>
                           <input style={styles.input} type="number" min="0" step={isMarineCatchForm(form, catchAreaSelector) ? "any" : "1"} placeholder="0" value={row.kilos} disabled={form.effortOnly} onChange={(e) => updateSpeciesRow(row.id, "kilos", e.target.value)} />
                           {isCrayfishRow && getCrayfishAverageWeightGrams(getSpeciesRowLabel(row)) != null ? (
-                            <div style={styles.small}>Täytetään kappalemäärästä Luken keskipainolla ({getCrayfishAverageWeightGrams(getSpeciesRowLabel(row)).toLocaleString("fi-FI", { maximumFractionDigits: 2 })} g/kpl). Voit korjata punnittuun painoon.</div>
+                            <div style={styles.small}>{displayCatchText("Täytetään kappalemäärästä Luken keskipainolla", locale)} ({getCrayfishAverageWeightGrams(getSpeciesRowLabel(row)).toLocaleString("fi-FI", { maximumFractionDigits: 2 })} g/{locale === "sv" ? "st" : locale === "en" ? "pcs" : "kpl"}). {displayCatchText("Voit korjata punnittuun painoon.", locale)}</div>
                           ) : null}
                         </div>
                         <div style={styles.field}>
-                          <label>{`${form.saleMode === "auction" ? "Huutokaupan lähtöhinta" : form.saleMode === "fixed" ? "Kiinteä myyntihinta" : "Hinta"} ALV 0 % (€/${getSpeciesPriceUnit(getSpeciesRowLabel(row))})`}</label>
+                          <label>{`${displayCatchText(form.saleMode === "auction" ? "Huutokaupan lähtöhinta" : form.saleMode === "fixed" ? "Kiinteä myyntihinta" : "Hinta", locale)} ${displayCatchText("ALV", locale)} 0 % (€/${getSpeciesPriceUnit(getSpeciesRowLabel(row))})`}</label>
                           <input
                             style={styles.input}
                             type="text"
                             inputMode="decimal"
-                            placeholder={isCrayfishRow ? "Esim. 2,00" : "Esim. 5,50"}
+                            placeholder={`${locale === "sv" ? "T.ex." : locale === "en" ? "E.g." : "Esim."} ${isCrayfishRow ? "2,00" : "5,50"}`}
                             value={row.price_per_kg}
                             onChange={(e) => updateSpeciesRow(row.id, "price_per_kg", e.target.value)}
                           />
                         </div>
                         <div style={styles.field}>
-                          <label>{`${form.saleMode === "auction" ? "Huutokaupan lähtöhinta" : form.saleMode === "fixed" ? "Kiinteä myyntihinta" : "Hinta"} sis. ALV ${formatVatPercent()} % (€/${getSpeciesPriceUnit(getSpeciesRowLabel(row))})`}</label>
+                          <label>{`${displayCatchText(form.saleMode === "auction" ? "Huutokaupan lähtöhinta" : form.saleMode === "fixed" ? "Kiinteä myyntihinta" : "Hinta", locale)} ${displayCatchText("sis. ALV", locale)} ${formatVatPercent()} % (€/${getSpeciesPriceUnit(getSpeciesRowLabel(row))})`}</label>
                           <input
                             style={styles.input}
                             type="text"
                             inputMode="decimal"
-                            placeholder={isCrayfishRow ? "Esim. 2,27" : "Esim. 6,24"}
+                            placeholder={`${locale === "sv" ? "T.ex." : locale === "en" ? "E.g." : "Esim."} ${isCrayfishRow ? "2,27" : "6,24"}`}
                             value={row.price_per_kg_gross_input !== ""
                               ? row.price_per_kg_gross_input
                               : row.price_per_kg === "" || row.price_per_kg == null
@@ -21181,30 +21728,40 @@ export default function App() {
                           />
                         </div>
                         <div style={styles.field}>
-                          <label>{requiresInlandKgAndCount ? "Kpl (pakollinen)" : "Kpl/kg (valinnainen)"}</label>
-                          <input style={styles.input} type="number" min="0" step="1" placeholder={isCrayfishRow ? "0" : "Esim. 20"} value={row.count} disabled={form.effortOnly} onChange={(e) => updateSpeciesRow(row.id, "count", e.target.value)} />
-                          {!requiresInlandKgAndCount ? <div style={styles.small}>Valinnainen tieto, tärkeä erityisesti pienten kalojen osalta.</div> : <div style={styles.small}>Viranomaisilmoituksessa vaaditaan sekä kilot että kappaleet.</div>}
+                          <label>{displayCatchText(requiresInlandKgAndCount ? "Kpl (pakollinen)" : "Kpl/kg (valinnainen)", locale)}</label>
+                          <input
+                            style={styles.input}
+                            type={requiresInlandKgAndCount ? "number" : "text"}
+                            inputMode={requiresInlandKgAndCount ? "numeric" : "decimal"}
+                            min={requiresInlandKgAndCount ? "0" : undefined}
+                            step={requiresInlandKgAndCount ? "1" : undefined}
+                            placeholder={isCrayfishRow ? "0" : `${locale === "sv" ? "T.ex." : locale === "en" ? "E.g." : "Esim."} ${requiresInlandKgAndCount ? "20" : "0,5"}`}
+                            value={row.count}
+                            disabled={form.effortOnly}
+                            onChange={(e) => updateSpeciesRow(row.id, "count", e.target.value)}
+                          />
+                          {!requiresInlandKgAndCount ? <div style={styles.small}>{displayCatchText("Valinnainen tieto. Voit käyttää desimaalipilkkua, esimerkiksi 0,5 kpl/kg.", locale)}</div> : <div style={styles.small}>{displayCatchText("Viranomaisilmoituksessa vaaditaan sekä kilot että kappaleet.", locale)}</div>}
                         </div>
-                        <div style={styles.row}><button style={styles.button} type="button" onClick={() => duplicateSpeciesRow(row.id)}>Kopioi</button><button style={styles.button} type="button" onClick={() => removeSpeciesRow(row.id)}>Poista</button></div>
+                        <div style={styles.row}><button style={styles.button} type="button" onClick={() => duplicateSpeciesRow(row.id)}>{t("catchMore.copy")}</button><button style={styles.button} type="button" onClick={() => removeSpeciesRow(row.id)}>{t("catchMore.remove")}</button></div>
                       </div>
                     );
                   })}
                 </div>
-                <div style={styles.field}><label>{isMarineCatchForm(form, catchAreaSelector) ? "Merialueen pyydys" : "Pyydys"}</label>
+                <div style={styles.field}><label>{isMarineCatchForm(form, catchAreaSelector) ? t("catchMore.marineGear") : t("catchMore.gear")}</label>
                   {isMarineCatchForm(form, catchAreaSelector) ? (
                     <select style={styles.input} value={form.gear} onChange={(event) => applyCatchGearSelection(event.target.value)}>
-                      {marineGearTypes.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+                      {marineGearTypes.map((item) => <option key={item.name} value={item.name}>{displayGearName(item.name, locale)}</option>)}
                     </select>
                   ) : (
                     <details style={{ position: "relative" }}>
                       <summary style={{ ...styles.input, cursor: "pointer", listStyle: "none", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <span>{form.inlandGearPresetId ? formatInlandGearPresetLabel(savedInlandGearPresets.find((preset) => preset.id === form.inlandGearPresetId)) : form.gear}</span>
+                        <span>{form.inlandGearPresetId ? formatInlandGearPresetLabel(savedInlandGearPresets.find((preset) => preset.id === form.inlandGearPresetId), (name) => displayGearName(name, locale)) : displayGearName(form.gear, locale)}</span>
                         <span aria-hidden="true">⌄</span>
                       </summary>
                       <div style={{ marginTop: 6, border: "1px solid #cbd5e1", borderRadius: 12, background: "#ffffff", padding: 10, display: "grid", gap: 6, boxShadow: "0 6px 16px rgba(15, 23, 42, 0.08)" }}>
                         {savedInlandGearPresets.length > 0 ? (
                           <>
-                            <div style={{ padding: "2px 4px 4px", color: "#0f766e", fontWeight: 800, fontSize: 14 }}>Tallennetut pyydykset</div>
+                            <div style={{ padding: "2px 4px 4px", color: "#0f766e", fontWeight: 800, fontSize: 14 }}>{t("catchMore.savedGear")}</div>
                             {savedInlandGearPresets.map((preset) => (
                               <button
                                 key={preset.id}
@@ -21215,14 +21772,14 @@ export default function App() {
                                   event.currentTarget.closest("details")?.removeAttribute("open");
                                 }}
                               >
-                                {formatInlandGearPresetLabel(preset)}
+                                {formatInlandGearPresetLabel(preset, (name) => displayGearName(name, locale))}
                               </button>
                             ))}
                           </>
                         ) : (
-                          <div style={{ padding: "2px 4px 4px", color: "#64748b", fontSize: 14 }}>Ei vielä tallennettuja pyydyksiä.</div>
+                          <div style={{ padding: "2px 4px 4px", color: "#64748b", fontSize: 14 }}>{t("catchMore.noGear")}</div>
                         )}
-                        <div style={{ marginTop: 4, padding: "8px 4px 4px", borderTop: "1px solid #e2e8f0", color: "#475569", fontWeight: 800, fontSize: 14 }}>Valitse pyydystyyppi</div>
+                        <div style={{ marginTop: 4, padding: "8px 4px 4px", borderTop: "1px solid #e2e8f0", color: "#475569", fontWeight: 800, fontSize: 14 }}>{t("catchMore.chooseGear")}</div>
                         {gearTypes.map((gear) => (
                           <button
                             key={gear}
@@ -21233,31 +21790,31 @@ export default function App() {
                               event.currentTarget.closest("details")?.removeAttribute("open");
                             }}
                           >
-                            {gear}
+                            {displayGearName(gear, locale)}
                           </button>
                         ))}
                       </div>
                     </details>
                   )}
                   {!isMarineCatchForm(form, catchAreaSelector) ? (
-                    <div style={styles.small}>Tallennetun pyydyksen valinta täyttää sen tekniset tiedot automaattisesti.</div>
+                    <div style={styles.small}>{displayCatchText("Tallennetun pyydyksen valinta täyttää sen tekniset tiedot automaattisesti.", locale)}</div>
                   ) : null}
                   {isMarineCatchForm(form, catchAreaSelector) && form.marineGearCode ? (
-                    <div style={styles.small}>Virallinen pyydyskoodi: {form.marineGearCode}</div>
-                  ) : form.inlandGearCode ? <div style={styles.small}>Virallinen sisävesipyydyskoodi: {form.inlandGearCode}</div> : null}
+                    <div style={styles.small}>{displayCatchText("Virallinen pyydyskoodi", locale)}: {form.marineGearCode}</div>
+                  ) : form.inlandGearCode ? <div style={styles.small}>{displayCatchText("Virallinen sisävesipyydyskoodi", locale)}: {form.inlandGearCode}</div> : null}
                 </div>
                 <div style={styles.field}>
-                  <label>Vesityyppi</label>
+                  <label>{t("catchMore.water")}</label>
                   <select style={styles.input} value={form.waterType} disabled={isMarineCatchForm(form, catchAreaSelector)} onChange={(e) => setForm((prev) => ({ ...prev, waterType: e.target.value }))}>
-                    <option value="">Valitse</option>
-                    <option value={WATER_TYPE_FRESH}>Makea vesi</option>
-                    <option value={WATER_TYPE_SEA}>Meri</option>
+                    <option value="">{t("catchMore.choose")}</option>
+                    <option value={WATER_TYPE_FRESH}>{t("catchMore.fresh")}</option>
+                    <option value={WATER_TYPE_SEA}>{t("catchMore.sea")}</option>
                   </select>
                 </div>
                 {isMarineCatchForm(form, catchAreaSelector) ? (
                   <>
                     <div style={styles.field}>
-                      <label>Kalastustapa / aluksen pituus</label>
+                      <label>{displayCatchText("Kalastustapa / aluksen pituus", locale)}</label>
                       <select
                         style={styles.input}
                         value={form.vesselLengthClass}
@@ -21271,13 +21828,13 @@ export default function App() {
                           }));
                         }}
                       >
-                        <option value="">Valitse</option>
-                        <option value="under_10m">Alle 10 m alus</option>
-                        <option value="at_least_10m">Vähintään 10 m alus</option>
-                        <option value="without_vessel">Kalastus ilman alusta</option>
+                        <option value="">{displayCatchText("Valitse", locale)}</option>
+                        <option value="under_10m">{displayCatchText("Alle 10 m alus", locale)}</option>
+                        <option value="at_least_10m">{displayCatchText("Vähintään 10 m alus", locale)}</option>
+                        <option value="without_vessel">{displayCatchText("Kalastus ilman alusta", locale)}</option>
                       </select>
                       {form.vesselLengthClass === "at_least_10m" ? (
-                        <div style={styles.small}>Vähintään 10 metrin aluksella käytetään aluskohtaista kalastuspäiväkirjaa, ei rannikkokalastusilmoitusta.</div>
+                        <div style={styles.small}>{displayCatchText("Vähintään 10 metrin aluksella käytetään aluskohtaista kalastuspäiväkirjaa, ei rannikkokalastusilmoitusta.", locale)}</div>
                       ) : null}
                     </div>
                     <div style={{ ...styles.field, ...styles.fieldFull }}>
@@ -21287,14 +21844,14 @@ export default function App() {
                           checked={String(form.releasedCatchDetails || "").length > 0}
                           onChange={(e) => setForm((prev) => ({ ...prev, releasedCatchDetails: e.target.checked ? " " : "" }))}
                         />{" "}
-                        Vapautettu tai poisheitetty saalis
+                        {displayCatchText("Vapautettu tai poisheitetty saalis", locale)}
                       </label>
                       {String(form.releasedCatchDetails || "").length > 0 ? (
                         <textarea
                           style={styles.textarea}
                           value={form.releasedCatchDetails.trimStart()}
                           onChange={(e) => setForm((prev) => ({ ...prev, releasedCatchDetails: e.target.value || " " }))}
-                          placeholder="Ilmoita laji, määrä kg ja vapautettiinko vai poisheitettiinkö saalis."
+                          placeholder={displayCatchText("Ilmoita laji, määrä kg ja vapautettiinko vai poisheitettiinkö saalis.", locale)}
                         />
                       ) : null}
                     </div>
@@ -21305,14 +21862,14 @@ export default function App() {
                           checked={String(form.incidentalBycatchDetails || "").length > 0}
                           onChange={(e) => setForm((prev) => ({ ...prev, incidentalBycatchDetails: e.target.checked ? " " : "" }))}
                         />{" "}
-                        Tahattomat sivusaaliit
+                        {displayCatchText("Tahattomat sivusaaliit", locale)}
                       </label>
                       {String(form.incidentalBycatchDetails || "").length > 0 ? (
                         <textarea
                           style={styles.textarea}
                           value={form.incidentalBycatchDetails.trimStart()}
                           onChange={(e) => setForm((prev) => ({ ...prev, incidentalBycatchDetails: e.target.value || " " }))}
-                          placeholder="Ilmoita laji tai eläinryhmä, lukumäärä ja vapautettiinko eläin elävänä."
+                          placeholder={displayCatchText("Ilmoita laji tai eläinryhmä, lukumäärä ja vapautettiinko eläin elävänä.", locale)}
                         />
                       ) : null}
                     </div>
@@ -21323,14 +21880,14 @@ export default function App() {
                           checked={String(form.lostGearDetails || "").length > 0}
                           onChange={(e) => setForm((prev) => ({ ...prev, lostGearDetails: e.target.checked ? " " : "" }))}
                         />{" "}
-                        Kadonneet tai tuhoutuneet pyydykset
+                        {displayCatchText("Kadonneet tai tuhoutuneet pyydykset", locale)}
                       </label>
                       {String(form.lostGearDetails || "").length > 0 ? (
                         <textarea
                           style={styles.textarea}
                           value={form.lostGearDetails.trimStart()}
                           onChange={(e) => setForm((prev) => ({ ...prev, lostGearDetails: e.target.value || " " }))}
-                          placeholder="Ilmoita pyydystyyppi, määrä ja mitä pyydyksille tapahtui."
+                          placeholder={displayCatchText("Ilmoita pyydystyyppi, määrä ja mitä pyydyksille tapahtui.", locale)}
                         />
                       ) : null}
                     </div>
@@ -21339,7 +21896,7 @@ export default function App() {
                 {isMarineCatchForm(form, catchAreaSelector) ? (
                   <>
                     <div style={styles.field}>
-                      <label>Pyydysten lkm (pakollinen)</label>
+                      <label>{displayCatchText("Pyydysten lkm (pakollinen)", locale)}</label>
                       <input
                         style={styles.input}
                         type="number"
@@ -21347,11 +21904,11 @@ export default function App() {
                         step="1"
                         value={form.gearCount}
                         onChange={(e) => setForm((prev) => ({ ...prev, gearCount: e.target.value }))}
-                        placeholder="Esim. 30"
+                        placeholder={locale === "sv" ? "T.ex. 30" : locale === "en" ? "E.g. 30" : "Esim. 30"}
                       />
                     </div>
                     <div style={styles.field}>
-                      <label>Pyyntipäiviä (pakollinen)</label>
+                      <label>{displayCatchText("Pyyntipäiviä (pakollinen)", locale)}</label>
                       <input
                         style={styles.input}
                         type="number"
@@ -21359,13 +21916,13 @@ export default function App() {
                         step="any"
                         value={form.fishingDurationDays}
                         onChange={(e) => setForm((prev) => ({ ...prev, fishingDurationDays: e.target.value }))}
-                        placeholder="Esim. 2"
+                        placeholder={locale === "sv" ? "T.ex. 2" : locale === "en" ? "E.g. 2" : "Esim. 2"}
                       />
-                      <div style={{ ...styles.small, marginTop: 6 }}>Aika päivinä edellisestä kokemiskerrasta.</div>
+                      <div style={{ ...styles.small, marginTop: 6 }}>{displayCatchText("Aika päivinä edellisestä kokemiskerrasta.", locale)}</div>
                     </div>
                     {!isMarineFykeGear(form.marineGearCode) ? (
                       <div style={styles.field}>
-                        <label>Kalastusaika tunneissa (valinnainen)</label>
+                        <label>{displayCatchText("Kalastusaika tunneissa (valinnainen)", locale)}</label>
                         <input
                           style={styles.input}
                           type="number"
@@ -21373,9 +21930,9 @@ export default function App() {
                           step="any"
                           value={form.fishingSecondaryValue}
                           onChange={(e) => setForm((prev) => ({ ...prev, fishingSecondaryValue: e.target.value }))}
-                          placeholder="Esim. 36"
+                          placeholder={locale === "sv" ? "T.ex. 36" : locale === "en" ? "E.g. 36" : "Esim. 36"}
                         />
-                        <div style={{ ...styles.small, marginTop: 6 }}>Keskimääräinen aika edellisestä kokemiskerrasta; ei koske rysäkalastusta.</div>
+                        <div style={{ ...styles.small, marginTop: 6 }}>{displayCatchText("Keskimääräinen aika edellisestä kokemiskerrasta; ei koske rysäkalastusta.", locale)}</div>
                       </div>
                     ) : null}
                   </>
@@ -21383,7 +21940,7 @@ export default function App() {
                   <>
                     {catchGearUsesCount(form.gear) ? (
                       <div style={styles.field}>
-                        <label>Pyydysten määrä</label>
+                        <label>{t("catchSale.gearCount")}</label>
                         <input
                           style={styles.input}
                           type="number"
@@ -21392,15 +21949,15 @@ export default function App() {
                           value={currentInlandGearMeta?.fixedCount === 1 ? "1" : form.gearCount}
                           disabled={currentInlandGearMeta?.fixedCount === 1}
                           onChange={(e) => setForm({ ...form, gearCount: e.target.value })}
-                          placeholder="Esim. 30"
+                          placeholder={locale === "sv" ? "T.ex. 30" : locale === "en" ? "E.g. 30" : "Esim. 30"}
                         />
-                        {currentInlandGearMeta?.fixedCount === 1 ? <div style={styles.small}>Määrä on viranomaisjärjestelmässä aina 1.</div> : null}
+                        {currentInlandGearMeta?.fixedCount === 1 ? <div style={styles.small}>{displayCatchText("Määrä on viranomaisjärjestelmässä aina 1.", locale)}</div> : null}
                       </div>
                     ) : null}
                     {getFishingDurationFieldMeta(form.gear).splitFields ? (
                       <>
                         <div style={styles.field}>
-                          <label>{getFishingDurationFieldMeta(form.gear).durationLabel}</label>
+                          <label>{displayEffortText(getFishingDurationFieldMeta(form.gear).durationLabel, locale)}</label>
                           <RememberedTextInput
                             value={form.fishingDurationDays}
                             onChange={(e) => setForm((prev) => ({ ...prev, fishingDurationDays: e.target.value }))}
@@ -21410,7 +21967,7 @@ export default function App() {
                           />
                         </div>
                         <div style={styles.field}>
-                          <label>{getFishingDurationFieldMeta(form.gear).speedLabel}</label>
+                          <label>{displayEffortText(getFishingDurationFieldMeta(form.gear).speedLabel, locale)}</label>
                           <RememberedTextInput
                             value={form.fishingSecondaryValue}
                             onChange={(e) => setForm((prev) => ({ ...prev, fishingSecondaryValue: e.target.value }))}
@@ -21421,13 +21978,13 @@ export default function App() {
                         </div>
                         <div style={{ ...styles.field, ...styles.fieldFull }}>
                           <div style={{ ...styles.small, marginTop: 6 }}>
-                            {getFishingDurationFieldMeta(form.gear).help}
+                            {displayEffortText(getFishingDurationFieldMeta(form.gear).help, locale)}
                           </div>
                         </div>
                       </>
                     ) : (
                       <div style={styles.field}>
-                        <label>{getFishingDurationFieldMeta(form.gear).label}</label>
+                        <label>{displayEffortText(getFishingDurationFieldMeta(form.gear).label, locale)}</label>
                         <RememberedTextInput
                           value={form.fishingDurationDays}
                           onChange={(e) => setForm({ ...form, fishingDurationDays: e.target.value })}
@@ -21436,7 +21993,7 @@ export default function App() {
                           listId="fishing-duration-options"
                         />
                         <div style={{ ...styles.small, marginTop: 6 }}>
-                          {getFishingDurationFieldMeta(form.gear).help}
+                          {displayEffortText(getFishingDurationFieldMeta(form.gear).help, locale)}
                         </div>
                       </div>
                     )}
@@ -21444,56 +22001,56 @@ export default function App() {
                 )}
                 {!isMarineCatchForm(form, catchAreaSelector) && currentInlandTechnicalFields.includes("mesh") ? (
                   <div style={styles.field}>
-                    <label>Solmuväli (mm)</label>
-                    <input style={styles.input} type="text" inputMode="decimal" value={form.netMeshSize} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", netMeshSize: e.target.value })} placeholder="Esim. 55" />
+                    <label>{t("catchSale.mesh")}</label>
+                    <input style={styles.input} type="text" inputMode="decimal" value={form.netMeshSize} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", netMeshSize: e.target.value })} placeholder={locale === "sv" ? "T.ex. 55" : locale === "en" ? "E.g. 55" : "Esim. 55"} />
                   </div>
                 ) : null}
                 {!isMarineCatchForm(form, catchAreaSelector) && currentInlandTechnicalFields.includes("height") ? (
                   <div style={styles.field}>
-                    <label>Korkeus (m)</label>
-                    <input style={styles.input} type="text" inputMode="decimal" value={form.netHeight} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", netHeight: e.target.value })} placeholder="Esim. 3,5" />
+                    <label>{t("catchSale.height")}</label>
+                    <input style={styles.input} type="text" inputMode="decimal" value={form.netHeight} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", netHeight: e.target.value })} placeholder={locale === "sv" ? "T.ex. 3,5" : locale === "en" ? "E.g. 3,5" : "Esim. 3,5"} />
                   </div>
                 ) : null}
                 {!isMarineCatchForm(form, catchAreaSelector) && currentInlandTechnicalFields.includes("length") ? (
                   <div style={styles.field}>
-                    <label>Pituus (m)</label>
-                    <input style={styles.input} type="text" inputMode="decimal" value={form.gearLength} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", gearLength: e.target.value })} placeholder="Esim. 30" />
+                    <label>{t("catchSale.length")}</label>
+                    <input style={styles.input} type="text" inputMode="decimal" value={form.gearLength} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", gearLength: e.target.value })} placeholder={locale === "sv" ? "T.ex. 30" : locale === "en" ? "E.g. 30" : "Esim. 30"} />
                     {currentInlandGearMeta?.code === "21" && Number(parseLocaleNumber(form.gearLength) || 0) > 0 && Number(parseLocaleNumber(form.gearCount) || 0) > 0 ? (
-                      <div style={styles.small}>Verkkojen kokonaispituus: {Number(parseLocaleNumber(form.gearLength)) * Number(parseLocaleNumber(form.gearCount))} m</div>
+                      <div style={styles.small}>{displayCatchText("Verkkojen kokonaispituus", locale)}: {Number(parseLocaleNumber(form.gearLength)) * Number(parseLocaleNumber(form.gearCount))} m</div>
                     ) : null}
                   </div>
                 ) : null}
                 {!isMarineCatchForm(form, catchAreaSelector) && currentInlandTechnicalFields.includes("width") ? (
                   <div style={styles.field}>
-                    <label>Leveys (m)</label>
-                    <input style={styles.input} type="text" inputMode="decimal" value={form.gearWidth} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", gearWidth: e.target.value })} placeholder="Esim. 30" />
+                    <label>{t("catchSale.width")}</label>
+                    <input style={styles.input} type="text" inputMode="decimal" value={form.gearWidth} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", gearWidth: e.target.value })} placeholder={locale === "sv" ? "T.ex. 30" : locale === "en" ? "E.g. 30" : "Esim. 30"} />
                   </div>
                 ) : null}
                 {!isMarineCatchForm(form, catchAreaSelector) && currentInlandGearMeta?.requiresOtherName ? (
                   <div style={styles.field}>
-                    <label>Muu pyydys, mikä?</label>
-                    <input style={styles.input} value={form.otherGearName} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", otherGearName: e.target.value })} placeholder="Kirjoita pyydyksen nimi" />
+                    <label>{displayCatchText("Muu pyydys, mikä?", locale)}</label>
+                    <input style={styles.input} value={form.otherGearName} onChange={(e) => setForm({ ...form, inlandGearPresetId: "", otherGearName: e.target.value })} placeholder={displayCatchText("Kirjoita pyydyksen nimi", locale)} />
                   </div>
                 ) : null}
                 {isMarineCatchForm(form, catchAreaSelector) && normalizeCatchGearValue(form.gear) === "Verkko" ? (
                   <>
                     <div style={styles.field}>
-                      <label>Verkon korkeus</label>
+                      <label>{displayCatchText("Verkon korkeus", locale)}</label>
                       <RememberedTextInput
                         value={form.netHeight}
                         onChange={(e) => setForm({ ...form, netHeight: e.target.value })}
                         options={savedNetHeightOptions}
-                        placeholder="Esim. 3 m"
+                        placeholder={locale === "sv" ? "T.ex. 3 m" : locale === "en" ? "E.g. 3 m" : "Esim. 3 m"}
                         listId="net-height-options"
                       />
                     </div>
                     <div style={styles.field}>
-                      <label>Verkon solmuväli</label>
+                      <label>{displayCatchText("Verkon solmuväli", locale)}</label>
                       <RememberedTextInput
                         value={form.netMeshSize}
                         onChange={(e) => setForm({ ...form, netMeshSize: e.target.value })}
                         options={savedNetMeshSizeOptions}
-                        placeholder="Esim. 55 mm"
+                        placeholder={locale === "sv" ? "T.ex. 55 mm" : locale === "en" ? "E.g. 55 mm" : "Esim. 55 mm"}
                         listId="net-mesh-options"
                       />
                     </div>
@@ -21501,27 +22058,27 @@ export default function App() {
                 ) : null}
                 {isMarineCatchForm(form, catchAreaSelector) && normalizeCatchGearValue(form.gear) === "Rysä" ? (
                   <div style={styles.field}>
-                    <label>Rysän korkeus</label>
+                    <label>{displayCatchText("Rysän korkeus", locale)}</label>
                     <RememberedTextInput
                       value={form.fykeHeight}
                       onChange={(e) => setForm({ ...form, fykeHeight: e.target.value })}
                       options={savedFykeHeightOptions}
-                      placeholder="Esim. 2,5 m"
+                      placeholder={locale === "sv" ? "T.ex. 2,5 m" : locale === "en" ? "E.g. 2,5 m" : "Esim. 2,5 m"}
                       listId="fyke-height-options"
                     />
                   </div>
                 ) : null}
                 <div style={{ ...styles.field, ...styles.fieldFull, ...styles.stack }}>
-                  <label>Myyntitapa</label>
+                  <label>{t("catchSale.method")}</label>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
                     {[
-                      { value: "none", title: "Ei myyntiin", detail: "Tallenna erä vain saaliskirjanpitoon." },
-                      { value: "fixed", title: "Myy kiinteällä hinnalla", detail: "Lähetä erä valituille ostajaryhmille annetulla hinnalla." },
-                      { value: "auction", title: "Myy saalis huutokaupassa", detail: "Ostajat kilpailevat erästä huutamalla hintaa ylöspäin." },
-                      { value: "consumer", title: "Myy suoraan kuluttajille", detail: "Julkaise erä vain kuluttajamarkkinapaikalle noudettavaksi." },
+                      { value: "none", title: t("catchSale.none"), detail: t("catchSale.noneHelp") },
+                      { value: "fixed", title: t("catchSale.fixed"), detail: t("catchSale.fixedHelp") },
+                      { value: "auction", title: t("catchSale.auction"), detail: t("catchSale.auctionHelp") },
+                      { value: "consumer", title: t("catchSale.consumer"), detail: t("catchSale.consumerHelp") },
                     ].map((option) => {
                       const selected = form.saleMode === option.value;
-                      const disabled = (form.effortOnly && option.value !== "none") || (fisherPremiumRequired && option.value !== "none") || (option.value === "auction" && !auctionsAvailable);
+                      const disabled = (form.effortOnly && option.value !== "none") || (fisherPremiumRequired && !["none", "consumer"].includes(option.value)) || (option.value === "auction" && !auctionsAvailable);
                       const optionColors = option.value === "none"
                         ? selected
                           ? { background: "linear-gradient(135deg, #64748b, #475569)", border: "#475569", color: "#ffffff", shadow: "rgba(71, 85, 105, 0.25)" }
@@ -21580,7 +22137,7 @@ export default function App() {
                           <span style={{ display: "flex", width: "100%", flexDirection: "column", alignItems: "flex-start", gap: 7 }}>
                             <span style={{ display: "flex", width: "100%", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                               <strong style={{ fontSize: 17 }}>{option.title}</strong>
-                              {selected ? <span style={{ padding: "4px 8px", borderRadius: 999, background: "rgba(255,255,255,0.2)", fontSize: 11, fontWeight: 900, whiteSpace: "nowrap" }}>✓ Valittu</span> : null}
+                              {selected ? <span style={{ padding: "4px 8px", borderRadius: 999, background: "rgba(255,255,255,0.2)", fontSize: 11, fontWeight: 900, whiteSpace: "nowrap" }}>{displayCatchText("✓ Valittu", locale)}</span> : null}
                             </span>
                             <span style={{ ...styles.small, color: optionColors.color, opacity: 0.88 }}>{option.detail}</span>
                           </span>
@@ -21589,32 +22146,32 @@ export default function App() {
                     })}
                   </div>
                 </div>
-                {fisherPremiumRequired ? (
+                {fisherPremiumRequired && form.saleMode !== "consumer" ? (
                   <div style={{ ...styles.field, ...styles.fieldFull }}>
                     <div style={styles.noticeWarning}>
-                      {buildFisherPremiumMessage("Myyntiin tarjoaminen")}
+                      {displayCatchText(buildFisherPremiumMessage("Myyntiin tarjoaminen"), locale)}
                     </div>
                   </div>
                 ) : null}
                 {form.listForSale ? (
                   <>
                 {form.saleMode !== "consumer" ? <div style={{ ...styles.field, ...styles.fieldFull }}>
-                  <label>Pakkaustapa</label>
+                  <label>{displayCatchText("Pakkaustapa", locale)}</label>
                   <select
                     style={styles.input}
                     value={form.packaging}
                     onChange={(e) => setForm((prev) => ({ ...prev, packaging: e.target.value }))}
                   >
-                    <option value="">Valitse, miten kalaerä on pakattu</option>
-                    {FISH_PACKAGING_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                    <option value="">{displayCatchText("Valitse, miten kalaerä on pakattu", locale)}</option>
+                    {FISH_PACKAGING_OPTIONS.map((option) => <option key={option} value={option}>{displayCatchText(option, locale)}</option>)}
                   </select>
-                  <div style={styles.small}>Pakkaustapa näkyy yritysostajalle sekä kiinteähintaisessa tarjouksessa että huutokaupassa.</div>
+                  <div style={styles.small}>{displayCatchText("Pakkaustapa näkyy yritysostajalle sekä kiinteähintaisessa tarjouksessa että huutokaupassa.", locale)}</div>
                 </div> : null}
                 {form.saleMode === "consumer" ? (
                   <div style={{ ...styles.field, ...styles.fieldFull, ...styles.offerBox, ...styles.stack, background: "#ecfeff", borderColor: "#67e8f9" }}>
-                    <div><strong>Suoraan kuluttajille</strong><div style={styles.small}>Tämä erä julkaistaan vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetä tarjousta eikä erää avata huutokauppaan.</div></div>
+                    <div><strong>{displayCatchText("Suoraan kuluttajille", locale)}</strong><div style={styles.small}>{displayCatchText("Tämä erä julkaistaan vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetä tarjousta eikä erää avata huutokauppaan.", locale)}</div></div>
                     <div style={styles.field}>
-                      <label>Myyntiyksikkö</label>
+                      <label>{displayCatchText("Myyntiyksikkö", locale)}</label>
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
                         {[
                           { value: "package", title: "Valmiit pakkaukset", detail: "Esimerkiksi 0,5 kg, 1 kg ja 2 kg pakkaukset." },
@@ -21631,69 +22188,69 @@ export default function App() {
                               style={{ ...styles.button, minHeight: 88, textAlign: "left", justifyContent: "flex-start", background: selected ? "#0f766e" : "#fff", color: selected ? "#fff" : "#134e4a", borderColor: selected ? "#0f766e" : "#99f6e4" }}
                               onClick={() => setForm((prev) => ({ ...prev, consumerSaleUnitType: option.value, consumerVariants: [createConsumerSaleVariant(option.value)] }))}
                             >
-                              <span><strong>{selected ? "✓ " : ""}{option.title}</strong><span style={{ display: "block", marginTop: 5, fontSize: 13, opacity: 0.86 }}>{option.detail}</span></span>
+                              <span><strong>{selected ? "✓ " : ""}{displayCatchText(option.title, locale)}</strong><span style={{ display: "block", marginTop: 5, fontSize: 13, opacity: 0.86 }}>{displayCatchText(option.detail, locale)}</span></span>
                             </button>
                           );
                         })}
                       </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
-                      <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>Tuotteen nimi</label><input style={styles.input} value={form.consumerProductName} onChange={(event) => setForm((prev) => ({ ...prev, consumerProductName: event.target.value, consumerProductNameAutoFilled: false }))} placeholder={formatSpeciesForSale(getSpeciesRowLabel(speciesRows[0])) || "Esim. Tuore kokonainen kuha"} /><div style={styles.small}>Nimi täytetään automaattisesti kalalajista, mutta voit muokata sitä kuluttajalle kuvaavammaksi.</div></div>
+                      <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>{displayCatchText("Tuotteen nimi", locale)}</label><input style={styles.input} value={form.consumerProductName} onChange={(event) => setForm((prev) => ({ ...prev, consumerProductName: event.target.value, consumerProductNameAutoFilled: false }))} placeholder={formatSpeciesForSale(getSpeciesRowLabel(speciesRows[0])) || "Esim. Tuore kokonainen kuha"} /><div style={styles.small}>{displayCatchText("Nimi täytetään automaattisesti kalalajista, mutta voit muokata sitä kuluttajalle kuvaavammaksi.", locale)}</div></div>
                       <div style={{ ...styles.field, gridColumn: "1 / -1", border: "1px solid #99f6e4", borderRadius: 14, padding: 12, background: "rgba(255,255,255,0.75)" }}>
-                        <label>Tuotteen tai saaliin kuva (valinnainen)</label>
-                        <div style={styles.small}>Kuva näkyy kuluttajamarkkinapaikalla. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.</div>
+                        <label>{displayCatchText("Tuotteen tai saaliin kuva (valinnainen)", locale)}</label>
+                        <div style={styles.small}>{displayCatchText("Kuva näkyy kuluttajamarkkinapaikalla. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.", locale)}</div>
                         <div style={{ ...styles.row, alignItems: "center", flexWrap: "wrap", marginTop: 9 }}>
                           <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
-                            {consumerImageFile ? "Vaihda kuva" : "Valitse kuva"}
+                            {displayCatchText(consumerImageFile ? "Vaihda kuva" : "Valitse kuva", locale)}
                             <input type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleConsumerImageSelection} />
                           </label>
                           <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
-                            Ota kuva
+                            {displayCatchText("Ota kuva", locale)}
                             <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleConsumerImageSelection} />
                           </label>
                           {consumerImageFile ? <span style={{ ...styles.small, overflowWrap: "anywhere" }}>{consumerImageFile.name}</span> : null}
-                          {consumerImageFile ? <button type="button" style={styles.button} onClick={() => { setConsumerImageFile(null); setConsumerImagePreviewUrl(""); }}>Poista kuva</button> : null}
+                          {consumerImageFile ? <button type="button" style={styles.button} onClick={() => { setConsumerImageFile(null); setConsumerImagePreviewUrl(""); }}>{displayCatchText("Poista kuva", locale)}</button> : null}
                         </div>
-                        {consumerImagePreviewUrl ? <img src={consumerImagePreviewUrl} alt="Kuluttajamyynnin kuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #99f6e4" }} /> : null}
+                        {consumerImagePreviewUrl ? <img src={consumerImagePreviewUrl} alt={displayCatchText("Kuluttajamyynnin kuvan esikatselu", locale)} style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #99f6e4" }} /> : null}
                       </div>
                       {(form.consumerVariants || []).map((variant, variantIndex) => (
                         <div key={variant.id} style={{ ...styles.field, gridColumn: "1 / -1", border: "1px solid #99f6e4", borderRadius: 14, padding: 12, background: "rgba(255,255,255,0.75)" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", marginBottom: 10 }}>
-                            <strong>{form.consumerSaleUnitType === "piece" ? `Rapukokoluokka ${variantIndex + 1}` : form.consumerSaleUnitType === "whole_fish" ? `Kokoluokka ${variantIndex + 1}` : `Pakkauskoko ${variantIndex + 1}`}</strong>
-                            {(form.consumerVariants || []).length > 1 ? <button type="button" onClick={() => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.filter((item) => item.id !== variant.id) }))}>Poista</button> : null}
+                            <strong>{displayCatchText(form.consumerSaleUnitType === "piece" ? "Rapukokoluokka" : form.consumerSaleUnitType === "whole_fish" ? "Kokoluokka" : "Pakkauskoko", locale)} {variantIndex + 1}</strong>
+                            {(form.consumerVariants || []).length > 1 ? <button type="button" onClick={() => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.filter((item) => item.id !== variant.id) }))}>{t("catchMore.remove")}</button> : null}
                           </div>
                           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
                             <div style={styles.field}>
-                              <label>{form.consumerSaleUnitType === "piece" ? "Rapujen kokoluokka" : form.consumerSaleUnitType === "whole_fish" ? "Kokoluokan nimi" : "Pakkauksen nimi"}</label>
+                              <label>{displayCatchText(form.consumerSaleUnitType === "piece" ? "Rapujen kokoluokka" : form.consumerSaleUnitType === "whole_fish" ? "Kokoluokan nimi" : "Pakkauksen nimi", locale)}</label>
                               <input style={styles.input} value={variant.label} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, label: event.target.value } : item) }))} placeholder={form.consumerSaleUnitType === "piece" ? "Esim. 12+ cm" : form.consumerSaleUnitType === "whole_fish" ? "Esim. Kuha 1,2–1,8 kg" : "Esim. 1 kg pakkaus"} />
                             </div>
                             {form.consumerSaleUnitType === "package" ? (
                               <>
-                                <div style={styles.field}><label>Pakkauksen koko kg</label><input style={styles.input} inputMode="decimal" value={variant.packageSizeKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, packageSizeKg: event.target.value } : item) }))} placeholder="1,0" /></div>
-                                <div style={styles.field}><label>Hinta / pakkaus sis. ALV (€)</label><input style={styles.input} inputMode="decimal" value={variant.unitPrice} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, unitPrice: event.target.value, priceAutoFilled: false } : item) }))} placeholder="12,90" /></div>
+                                <div style={styles.field}><label>{displayCatchText("Pakkauksen koko kg", locale)}</label><input style={styles.input} inputMode="decimal" value={variant.packageSizeKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, packageSizeKg: event.target.value } : item) }))} placeholder="1,0" /></div>
+                                <div style={styles.field}><label>{displayCatchText("Hinta / pakkaus sis. ALV (€)", locale)}</label><input style={styles.input} inputMode="decimal" value={variant.unitPrice} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, unitPrice: event.target.value, priceAutoFilled: false } : item) }))} placeholder="12,90" /></div>
                               </>
                             ) : form.consumerSaleUnitType === "piece" ? (
-                              <div style={styles.field}><label>Kappalehinta sis. ALV (€ / rapu)</label><input style={styles.input} inputMode="decimal" value={variant.unitPrice} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, unitPrice: event.target.value, priceAutoFilled: false } : item) }))} placeholder="3,50" /></div>
+                              <div style={styles.field}><label>{displayCatchText("Kappalehinta sis. ALV (€ / rapu)", locale)}</label><input style={styles.input} inputMode="decimal" value={variant.unitPrice} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, unitPrice: event.target.value, priceAutoFilled: false } : item) }))} placeholder="3,50" /></div>
                             ) : (
                               <>
-                                <div style={styles.field}><label>Pienin paino kg / kala</label><input style={styles.input} inputMode="decimal" value={variant.minWeightKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, minWeightKg: event.target.value } : item) }))} placeholder="0,8" /></div>
-                                <div style={styles.field}><label>Suurin paino kg / kala</label><input style={styles.input} inputMode="decimal" value={variant.maxWeightKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, maxWeightKg: event.target.value } : item) }))} placeholder="1,2" /></div>
-                                <div style={styles.field}><label>Kilohinta sis. ALV (€ / kg)</label><input style={styles.input} inputMode="decimal" value={variant.pricePerKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, pricePerKg: event.target.value, priceAutoFilled: false } : item) }))} placeholder="16,90" /></div>
+                                <div style={styles.field}><label>{displayCatchText("Pienin paino kg / kala", locale)}</label><input style={styles.input} inputMode="decimal" value={variant.minWeightKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, minWeightKg: event.target.value } : item) }))} placeholder="0,8" /></div>
+                                <div style={styles.field}><label>{displayCatchText("Suurin paino kg / kala", locale)}</label><input style={styles.input} inputMode="decimal" value={variant.maxWeightKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, maxWeightKg: event.target.value } : item) }))} placeholder="1,2" /></div>
+                                <div style={styles.field}><label>{displayCatchText("Kilohinta sis. ALV (€ / kg)", locale)}</label><input style={styles.input} inputMode="decimal" value={variant.pricePerKg} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, pricePerKg: event.target.value, priceAutoFilled: false } : item) }))} placeholder="16,90" /></div>
                               </>
                             )}
-                            <div style={styles.field}><label>{form.consumerSaleUnitType === "piece" ? "Rapuja myyntiin (kpl)" : form.consumerSaleUnitType === "whole_fish" ? "Kaloja myyntiin (kpl)" : "Pakkauksia myyntiin (kpl)"}</label><input style={styles.input} type="number" min="1" step="1" value={variant.availableUnits} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, availableUnits: event.target.value } : item) }))} /></div>
+                            <div style={styles.field}><label>{displayCatchText(form.consumerSaleUnitType === "piece" ? "Rapuja myyntiin (kpl)" : form.consumerSaleUnitType === "whole_fish" ? "Kaloja myyntiin (kpl)" : "Pakkauksia myyntiin (kpl)", locale)}</label><input style={styles.input} type="number" min="1" step="1" value={variant.availableUnits} onChange={(event) => setForm((prev) => ({ ...prev, consumerVariants: prev.consumerVariants.map((item) => item.id === variant.id ? { ...item, availableUnits: event.target.value } : item) }))} /></div>
                           </div>
                         </div>
                       ))}
-                      <button type="button" style={{ ...styles.button, gridColumn: "1 / -1", justifySelf: "start" }} onClick={() => setForm((prev) => ({ ...prev, consumerVariants: [...(prev.consumerVariants || []), createConsumerSaleVariant(prev.consumerSaleUnitType)] }))}>+ Lisää {form.consumerSaleUnitType === "piece" ? "rapukokoluokka" : form.consumerSaleUnitType === "whole_fish" ? "kokoluokka" : "pakkauskoko"}</button>
-                      <div style={styles.field}><label>Noutopaikan paikkakunta</label><MunicipalitySelect value={form.consumerPickupMunicipality || ""} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupMunicipality: event.target.value }))} /></div>
-                      <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>Nouto-osoite tai tarkka noutopaikka</label><input style={styles.input} value={form.consumerPickupLocation || ""} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupLocation: event.target.value, consumerPickupLocationEdited: true }))} placeholder="Esim. Puumalan satama, Satamatie 2" /></div>
-                      <div style={styles.field}><label>Noutopäivä</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={form.consumerPickupDate} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupDate: event.target.value }))} /></div>
-                      <div style={styles.field}><label>Noudettavissa alkaen</label><input style={styles.input} type="time" value={form.consumerPickupStartTime} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupStartTime: event.target.value }))} /></div>
-                      <div style={styles.field}><label>Noudettavissa asti</label><input style={styles.input} type="time" value={form.consumerPickupEndTime} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupEndTime: event.target.value }))} /></div>
-                      <div style={styles.field}><label>Tilaukset viimeistään (tuntia ennen noutoa)</label><input style={styles.input} type="number" min="0" step="0.5" value={form.consumerOrderDeadlineHours} onChange={(event) => setForm((prev) => ({ ...prev, consumerOrderDeadlineHours: event.target.value }))} placeholder="2" /><div style={styles.small}>Esimerkiksi 2 sulkee tilaamisen kaksi tuntia ennen noutoajan alkua.</div></div>
+                      <button type="button" style={{ ...styles.button, gridColumn: "1 / -1", justifySelf: "start" }} onClick={() => setForm((prev) => ({ ...prev, consumerVariants: [...(prev.consumerVariants || []), createConsumerSaleVariant(prev.consumerSaleUnitType)] }))}>{displayCatchText(form.consumerSaleUnitType === "piece" ? "+ Lisää rapukokoluokka" : form.consumerSaleUnitType === "whole_fish" ? "+ Lisää kokoluokka" : "+ Lisää pakkauskoko", locale)}</button>
+                      <div style={styles.field}><label>{displayCatchText("Noutopaikan paikkakunta", locale)}</label><MunicipalitySelect value={form.consumerPickupMunicipality || ""} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupMunicipality: event.target.value }))} /></div>
+                      <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>{displayCatchText("Nouto-osoite tai tarkka noutopaikka", locale)}</label><input style={styles.input} value={form.consumerPickupLocation || ""} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupLocation: event.target.value, consumerPickupLocationEdited: true }))} placeholder={locale === "sv" ? "T.ex. Puumalan satama, Satamatie 2" : locale === "en" ? "E.g. Puumalan satama, Satamatie 2" : "Esim. Puumalan satama, Satamatie 2"} /></div>
+                      <div style={styles.field}><label>{displayCatchText("Noutopäivä", locale)}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={form.consumerPickupDate} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupDate: event.target.value }))} /></div>
+                      <div style={styles.field}><label>{displayCatchText("Noudettavissa alkaen", locale)}</label><input style={styles.input} type="time" value={form.consumerPickupStartTime} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupStartTime: event.target.value }))} /></div>
+                      <div style={styles.field}><label>{displayCatchText("Noudettavissa asti", locale)}</label><input style={styles.input} type="time" value={form.consumerPickupEndTime} onChange={(event) => setForm((prev) => ({ ...prev, consumerPickupEndTime: event.target.value }))} /></div>
+                      <div style={styles.field}><label>{displayCatchText("Tilaukset viimeistään (tuntia ennen noutoa)", locale)}</label><input style={styles.input} type="number" min="0" step="0.5" value={form.consumerOrderDeadlineHours} onChange={(event) => setForm((prev) => ({ ...prev, consumerOrderDeadlineHours: event.target.value }))} placeholder="2" /><div style={styles.small}>{displayCatchText("Esimerkiksi 2 sulkee tilaamisen kaksi tuntia ennen noutoajan alkua.", locale)}</div></div>
                       <div style={{ ...styles.field, gridColumn: "1 / -1" }}>
-                        <label>Maksutavat (valitse vähintään yksi)</label>
+                        <label>{displayCatchText("Maksutavat (valitse vähintään yksi)", locale)}</label>
                         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                           {CONSUMER_PAYMENT_METHOD_OPTIONS.map((method) => {
                             const selected = (form.consumerPaymentMethods || []).includes(method);
@@ -21714,42 +22271,42 @@ export default function App() {
                             );
                           })}
                         </div>
-                        <div style={styles.small}>Valitut maksutavat näytetään kuluttajalle ennen varausta ja varausvahvistuksessa.</div>
+                        <div style={styles.small}>{displayCatchText("Valitut maksutavat näytetään kuluttajalle ennen varausta ja varausvahvistuksessa.", locale)}</div>
                       </div>
-                      <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>Kuluttajalle näkyvä kuvaus</label><textarea style={styles.textarea} value={form.consumerDescription} onChange={(event) => setForm((prev) => ({ ...prev, consumerDescription: event.target.value }))} placeholder="Kerro käsittelystä, tuoreudesta ja noudosta." /></div>
-                      <label style={{ ...styles.field, gridColumn: "1 / -1", display: "flex", flexDirection: "row", alignItems: "center", gap: 9 }}><input type="checkbox" checked={Boolean(form.consumerIsThawed)} onChange={(event) => setForm((prev) => ({ ...prev, consumerIsThawed: event.target.checked }))} /><span>Tuote on sulatettu ennen myyntiä</span></label>
+                      <div style={{ ...styles.field, gridColumn: "1 / -1" }}><label>{displayCatchText("Kuluttajalle näkyvä kuvaus", locale)}</label><textarea style={styles.textarea} value={form.consumerDescription} onChange={(event) => setForm((prev) => ({ ...prev, consumerDescription: event.target.value }))} placeholder={displayCatchText("Kerro käsittelystä, tuoreudesta ja noudosta.", locale)} /></div>
+                      <label style={{ ...styles.field, gridColumn: "1 / -1", display: "flex", flexDirection: "row", alignItems: "center", gap: 9 }}><input type="checkbox" checked={Boolean(form.consumerIsThawed)} onChange={(event) => setForm((prev) => ({ ...prev, consumerIsThawed: event.target.checked }))} /><span>{displayCatchText("Tuote on sulatettu ennen myyntiä", locale)}</span></label>
                     </div>
-                    <div style={styles.small}>{form.consumerSaleUnitType === "piece" ? "Kuluttaja voi varata samalla kertaa useita rapukokoluokkia. Jokaisen koon saldo vähenee varatulla kappalemäärällä." : form.consumerSaleUnitType === "whole_fish" ? "Kuluttaja varaa kappalemäärän. Sovellus näyttää paino- ja hinta-arvion, ja lopullinen hinta lasketaan punnitusta painosta noudon yhteydessä." : "Kuluttaja voi yhdistää samaan varaukseen useita pakkauskokoja, esimerkiksi 4 × 1 kg + 1 × 0,5 kg."}</div>
-                    <div style={styles.noticeInfo}>Kuluttaja maksaa suoraan kalastajalle valitulla maksutavalla. Palvelu kirjaa jokaisesta tehdystä tilauksesta 8 % komission verottomasta myyntiarvosta myös silloin, jos tilausta ei myöhemmin noudeta tai se perutaan.</div>
+                    <div style={styles.small}>{displayCatchText(form.consumerSaleUnitType === "piece" ? "Kuluttaja voi varata samalla kertaa useita rapukokoluokkia. Jokaisen koon saldo vähenee varatulla kappalemäärällä." : form.consumerSaleUnitType === "whole_fish" ? "Kuluttaja varaa kappalemäärän. Sovellus näyttää paino- ja hinta-arvion, ja lopullinen hinta lasketaan punnitusta painosta noudon yhteydessä." : "Kuluttaja voi yhdistää samaan varaukseen useita pakkauskokoja, esimerkiksi 4 × 1 kg + 1 × 0,5 kg.", locale)}</div>
+                    <div style={styles.noticeInfo}>{displayCatchText("Kuluttaja maksaa suoraan kalastajalle valitulla maksutavalla. Palvelukomissio on Premiumissa 5 % + ALV ja ilmaisversiossa 8 % + ALV verottomasta myyntiarvosta. Perutusta tilauksesta ei peritä komissiota.", locale)}</div>
                   </div>
                 ) : null}
                 {form.saleMode === "auction" ? (
                   <div style={{ ...styles.field, ...styles.fieldFull, ...styles.offerBox, ...styles.stack }}>
-                    <strong>Huutokaupan asetukset</strong>
+                    <strong>{displayCatchText("Huutokaupan asetukset", locale)}</strong>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
                       {speciesRows.map((row, index) => {
                         const speciesLabel = getSpeciesRowLabel(row) || `Kalaerä ${index + 1}`;
                         const priceUnit = getSpeciesPriceUnit(speciesLabel);
                         return (
                           <div key={`auction-start-${row.id}`} style={styles.field}>
-                            <label>{`${speciesRows.length > 1 ? `Lähtöhinta – ${speciesLabel}` : "Lähtöhinta"} ALV 0 % (€/${priceUnit})`}</label>
+                            <label>{`${displayCatchText("Lähtöhinta", locale)}${speciesRows.length > 1 ? ` – ${displaySpeciesName(speciesLabel, locale)}` : ""} ${displayCatchText("ALV", locale)} 0 % (€/${priceUnit})`}</label>
                             <input
                               style={styles.input}
                               type="text"
                               inputMode="decimal"
                               value={row.price_per_kg}
                               onChange={(e) => updateSpeciesRow(row.id, "price_per_kg", e.target.value)}
-                              placeholder="Esim. 4,00"
+                              placeholder={locale === "sv" ? "T.ex. 4,00" : locale === "en" ? "E.g. 4,00" : "Esim. 4,00"}
                             />
-                            <div style={styles.small}>Sama lähtöhinta kuin kalaerän hintakentässä. Voit vielä muuttaa sitä tässä ennen huutokaupan aloittamista.</div>
+                            <div style={styles.small}>{displayCatchText("Sama lähtöhinta kuin kalaerän hintakentässä. Voit vielä muuttaa sitä tässä ennen huutokaupan aloittamista.", locale)}</div>
                           </div>
                         );
                       })}
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
-                      <div style={styles.field}><label>Kesto</label><select style={styles.input} value={form.auctionDurationMinutes} onChange={(e) => setForm((prev) => ({ ...prev, auctionDurationMinutes: Number(e.target.value) }))}>{AUCTION_DURATION_OPTIONS.map((option) => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}</select></div>
+                      <div style={styles.field}><label>{displayCatchText("Kesto", locale)}</label><select style={styles.input} value={form.auctionDurationMinutes} onChange={(e) => setForm((prev) => ({ ...prev, auctionDurationMinutes: Number(e.target.value) }))}>{AUCTION_DURATION_OPTIONS.map((option) => <option key={option.minutes} value={option.minutes}>{displayCatchText(option.label, locale)}</option>)}</select></div>
                       <div style={styles.field}>
-                        <label>Minimikorotus €/{auctionContainsOnlyCrayfish ? "kpl" : "kg"}</label>
+                        <label>{displayCatchText("Minimikorotus", locale)} €/{auctionContainsOnlyCrayfish ? (locale === "sv" ? "st" : locale === "en" ? "pcs" : "kpl") : "kg"}</label>
                         <input
                           style={styles.input}
                           inputMode="decimal"
@@ -21758,22 +22315,22 @@ export default function App() {
                           onChange={(e) => setForm((prev) => ({ ...prev, auctionMinimumIncrement: e.target.value }))}
                           placeholder={auctionContainsOnlyCrayfish ? "0,05" : "Esim. 0,20"}
                         />
-                        {auctionContainsOnlyCrayfish ? <div style={styles.small}>Rapuhuutokaupan minimikorotus on 0,05 €/kpl.</div> : speciesRows.some((row) => isCrayfishSpecies(getSpeciesRowLabel(row))) ? <div style={styles.small}>Rapuerille käytetään automaattisesti minimikorotusta 0,05 €/kpl.</div> : null}
+                        {auctionContainsOnlyCrayfish ? <div style={styles.small}>{displayCatchText("Rapuhuutokaupan minimikorotus on 0,05 €/kpl.", locale)}</div> : speciesRows.some((row) => isCrayfishSpecies(getSpeciesRowLabel(row))) ? <div style={styles.small}>{displayCatchText("Rapuerille käytetään automaattisesti minimikorotusta 0,05 €/kpl.", locale)}</div> : null}
                       </div>
-                      <div style={styles.field}><label>Pohjahinta €/kg (valinnainen)</label><input style={styles.input} inputMode="decimal" value={form.auctionReservePrice} onChange={(e) => setForm((prev) => ({ ...prev, auctionReservePrice: e.target.value }))} placeholder="Esim. 6,00" /></div>
+                      <div style={styles.field}><label>{displayCatchText("Pohjahinta €/kg (valinnainen)", locale)}</label><input style={styles.input} inputMode="decimal" value={form.auctionReservePrice} onChange={(e) => setForm((prev) => ({ ...prev, auctionReservePrice: e.target.value }))} placeholder={locale === "sv" ? "T.ex. 6,00" : locale === "en" ? "E.g. 6,00" : "Esim. 6,00"} /></div>
                     </div>
                     <div style={styles.noticeInfo}>
-                      <strong>Mitä pohjahinta tarkoittaa?</strong><br />
-                      Pohjahinta on alin hinta, jolla suostut myymään erän. Ostajat eivät näe sen euromäärää. Jos korkein huuto jää pohjahinnan alle, erää ei myydä. Jätä kenttä tyhjäksi, jos korkein hyväksytty huuto saa voittaa lähtöhinnasta alkaen.
+                      <strong>{displayCatchText("Mitä pohjahinta tarkoittaa?", locale)}</strong><br />
+                      {displayCatchText("Pohjahinta on alin hinta, jolla suostut myymään erän. Ostajat eivät näe sen euromäärää. Jos korkein huuto jää pohjahinnan alle, erää ei myydä. Jätä kenttä tyhjäksi, jos korkein hyväksytty huuto saa voittaa lähtöhinnasta alkaen.", locale)}
                     </div>
-                    <div style={styles.small}>Viimeisten 3 minuutin aikana tehty hyväksytty huuto siirtää päättymisen aina 3 minuutin päähän viimeisestä huudosta.</div>
+                    <div style={styles.small}>{displayCatchText("Viimeisten 3 minuutin aikana tehty hyväksytty huuto siirtää päättymisen aina 3 minuutin päähän viimeisestä huudosta.", locale)}</div>
                   </div>
                 ) : null}
-                {form.saleMode !== "consumer" ? <div style={styles.field}><label>Aikaisin toimitus</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={form.earliestDeliveryDate} onChange={(e) => setForm({ ...form, earliestDeliveryDate: e.target.value })} /></div> : null}
+                {form.saleMode !== "consumer" ? <div style={styles.field}><label>{displayCatchText("Aikaisin toimitus", locale)}</label><input style={{ ...styles.input, ...styles.dateInput }} type="date" value={form.earliestDeliveryDate} onChange={(e) => setForm({ ...form, earliestDeliveryDate: e.target.value })} /></div> : null}
                 {form.saleMode === "fixed" ? <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <div style={{ ...styles.offerBox, ...styles.stack, ...(!DELIVERY_COMPETITION_AVAILABLE ? styles.disabledSection : null) }}>
-                    <label><input type="checkbox" checked={DELIVERY_COMPETITION_AVAILABLE && form.deliveryPossible} disabled /> Kilpailuta kuljetus</label>
-                    <div style={styles.small}>Saatavilla myöhemmin. Tässä kohtaa voi jatkossa valita kuljetustavan, nouto-osoitteen tai lähimmän terminaalin ja toimituskohteet.</div>
+                    <label><input type="checkbox" checked={DELIVERY_COMPETITION_AVAILABLE && form.deliveryPossible} disabled /> {displayCatchText("Kilpailuta kuljetus", locale)}</label>
+                    <div style={styles.small}>{displayCatchText("Saatavilla myöhemmin. Tässä kohtaa voi jatkossa valita kuljetustavan, nouto-osoitteen tai lähimmän terminaalin ja toimituskohteet.", locale)}</div>
                     {DELIVERY_COMPETITION_AVAILABLE && form.deliveryPossible ? (
                       <>
                         <div style={styles.field}>
@@ -21950,7 +22507,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <div style={styles.field}><label>Toimitustapa</label><select style={styles.input} value={normalizeFishermanDeliveryMethod(form.deliveryMethod)} onChange={(e) => {
+                    <div style={styles.field}><label>{displayCatchText("Toimitustapa", locale)}</label><select style={styles.input} value={normalizeFishermanDeliveryMethod(form.deliveryMethod)} onChange={(e) => {
                       const nextMethod = e.target.value;
                       setForm((prev) => ({
                         ...prev,
@@ -21959,13 +22516,13 @@ export default function App() {
                           ? savedPickupAddress
                           : formatDeliveryDestinations(prev.deliveryDestinations),
                       }));
-                    }}>{fishermanDeliveryMethods.map((method) => <option key={method} value={method}>{method}</option>)}</select></div>
+                    }}>{fishermanDeliveryMethods.map((method) => <option key={method} value={method}>{displayCatchText(method, locale)}</option>)}</select></div>
                     <div style={styles.field}>
-                      <label>{normalizeFishermanDeliveryMethod(form.deliveryMethod) === "Nouto" ? "Nouto-osoite" : "Toimitusalue"}</label>
+                      <label>{displayCatchText(normalizeFishermanDeliveryMethod(form.deliveryMethod) === "Nouto" ? "Nouto-osoite" : "Toimitusalue", locale)}</label>
                       {normalizeFishermanDeliveryMethod(form.deliveryMethod) === "Nouto" ? (
                         <input
                           style={styles.input}
-                          placeholder="Esim. Satamakatu 1, Kuopio"
+                          placeholder={displayCatchText("Esim. Satamakatu 1, Kuopio", locale)}
                           value={resolveOfferDeliveryArea(normalizeFishermanDeliveryMethod(form.deliveryMethod), form.deliveryArea, form.deliveryDestinations, savedPickupAddress)}
                           onChange={(e) => setForm({ ...form, deliveryArea: e.target.value })}
                         />
@@ -21978,17 +22535,17 @@ export default function App() {
                             deliveryArea: formatDeliveryDestinations(cities),
                           }))}
                           suggestions={[...suggestedDeliveryCities, ...availableDestinationCities]}
-                          label="Valitut toimituskaupungit"
+                          label={displayCatchText("Valitut toimituskaupungit", locale)}
                         />
                       )}
                     </div>
                     <div style={styles.field}>
-                      <label>Toimituskustannus €</label>
+                      <label>{displayCatchText("Toimituskustannus €", locale)}</label>
                       <input
                         style={styles.input}
                         type="text"
                         inputMode="decimal"
-                        placeholder="Esim. 90,00"
+                        placeholder={locale === "sv" ? "T.ex. 90,00" : locale === "en" ? "E.g. 90,00" : "Esim. 90,00"}
                         value={form.deliveryCost}
                         onChange={(e) => setForm({ ...form, deliveryCost: e.target.value })}
                       />
@@ -21999,42 +22556,42 @@ export default function App() {
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <div style={{ ...styles.offerBox, ...styles.stack }}>
                     <div style={{ ...styles.field, border: "1px solid #86efac", borderRadius: 14, padding: 12, background: "rgba(255,255,255,0.72)" }}>
-                      <label>Tuotteen tai saaliin kuva (valinnainen)</label>
-                      <div style={styles.small}>Kuva näkyy tarjouksen vastaanottaville yritysostajille. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.</div>
+                      <label>{displayCatchText("Tuotteen tai saaliin kuva (valinnainen)", locale)}</label>
+                      <div style={styles.small}>{displayCatchText("Kuva näkyy tarjouksen vastaanottaville yritysostajille. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.", locale)}</div>
                       <div style={{ ...styles.row, alignItems: "center", flexWrap: "wrap", marginTop: 9 }}>
                         <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
-                          {fixedPriceOfferImageFile ? "Vaihda kuva" : "Valitse kuva"}
+                          {displayCatchText(fixedPriceOfferImageFile ? "Vaihda kuva" : "Valitse kuva", locale)}
                           <input type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
                         </label>
                         <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
-                          Ota kuva
+                          {displayCatchText("Ota kuva", locale)}
                           <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
                         </label>
                         {fixedPriceOfferImageFile ? <span style={{ ...styles.small, overflowWrap: "anywhere" }}>{fixedPriceOfferImageFile.name}</span> : null}
-                        {fixedPriceOfferImageFile ? <button type="button" style={styles.button} onClick={() => { setFixedPriceOfferImageFile(null); setFixedPriceOfferImagePreviewUrl(""); }}>Poista kuva</button> : null}
+                        {fixedPriceOfferImageFile ? <button type="button" style={styles.button} onClick={() => { setFixedPriceOfferImageFile(null); setFixedPriceOfferImagePreviewUrl(""); }}>{displayCatchText("Poista kuva", locale)}</button> : null}
                       </div>
-                      {fixedPriceOfferImagePreviewUrl ? <img src={fixedPriceOfferImagePreviewUrl} alt="Tarjouskuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #86efac" }} /> : null}
+                      {fixedPriceOfferImagePreviewUrl ? <img src={fixedPriceOfferImagePreviewUrl} alt={displayCatchText("Tarjouskuvan esikatselu", locale)} style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #86efac" }} /> : null}
                     </div>
                     <div>
-                      <label>Tarjoa erää myyntiin</label>
-                      <div style={styles.small}>Valitse, lähetetäänkö kalaerä ostajaryhmille vai vain nimetyille sopimusostajille.</div>
+                      <label>{displayCatchText("Tarjoa erää myyntiin", locale)}</label>
+                      <div style={styles.small}>{displayCatchText("Valitse, lähetetäänkö kalaerä ostajaryhmille vai vain nimetyille sopimusostajille.", locale)}</div>
                     </div>
                     <div style={styles.checkboxRow}>
                       <label style={styles.checkboxCard}>
                         <input type="radio" name="offerAudience" checked={form.offerAudience !== "selected"} onChange={() => setForm((prev) => ({ ...prev, offerAudience: "groups", selectedBuyerIds: [] }))} />
-                        Ostajaryhmille
+                        {displayCatchText("Ostajaryhmille", locale)}
                       </label>
                       <label style={styles.checkboxCard}>
                         <input type="radio" name="offerAudience" checked={form.offerAudience === "selected"} onChange={() => setForm((prev) => ({ ...prev, offerAudience: "selected", offerToShops: false, offerToRestaurants: false, offerToWholesalers: false }))} />
-                        Vain tietyille ostajille
+                        {displayCatchText("Vain tietyille ostajille", locale)}
                       </label>
                     </div>
                     {form.offerAudience === "selected" ? (
                       <div style={{ ...styles.stack, gap: 8 }}>
-                        <strong>Valitse tarjouksen vastaanottajat</strong>
-                        <div style={styles.small}>Erä ja tarjous näkyvät vain valituille ostajille. Voit valita yhden tai useamman sopimusostajan.</div>
+                        <strong>{displayCatchText("Valitse tarjouksen vastaanottajat", locale)}</strong>
+                        <div style={styles.small}>{displayCatchText("Erä ja tarjous näkyvät vain valituille ostajille. Voit valita yhden tai useamman sopimusostajan.", locale)}</div>
                         {(buyers || []).filter((buyer) => buyer.is_active).length === 0 ? (
-                          <div style={styles.noticeInfo}>Aktiivisia ostajia ei löytynyt. Pyydä ylläpitäjää lisäämään sopimusostaja ensin.</div>
+                          <div style={styles.noticeInfo}>{displayCatchText("Aktiivisia ostajia ei löytynyt. Pyydä ylläpitäjää lisäämään sopimusostaja ensin.", locale)}</div>
                         ) : (
                           <div style={{ ...styles.stack, gap: 10 }}>
                             <select
@@ -22049,12 +22606,12 @@ export default function App() {
                                 }));
                               }}
                             >
-                              <option value="">Valitse ostaja pudotusvalikosta</option>
+                              <option value="">{displayCatchText("Valitse ostaja pudotusvalikosta", locale)}</option>
                               {(buyers || [])
                                 .filter((buyer) => buyer.is_active && !form.selectedBuyerIds.includes(String(buyer.id)))
                                 .map((buyer) => (
                                   <option key={buyer.id} value={String(buyer.id)}>
-                                    {buyer.company_name || "Nimetön ostajayritys"}
+                                    {buyer.company_name || displayCatchText("Nimetön ostajayritys", locale)}
                                   </option>
                                 ))}
                             </select>
@@ -22066,7 +22623,7 @@ export default function App() {
                                   return (
                                     <div key={buyerId} style={{ ...styles.checkboxCard, justifyContent: "space-between" }}>
                                       <span>
-                                        <strong>{buyer.company_name || "Nimetön ostajayritys"}</strong>
+                                        <strong>{buyer.company_name || displayCatchText("Nimetön ostajayritys", locale)}</strong>
                                       </span>
                                       <button
                                         type="button"
@@ -22076,7 +22633,7 @@ export default function App() {
                                           selectedBuyerIds: prev.selectedBuyerIds.filter((id) => id !== buyerId),
                                         }))}
                                       >
-                                        Poista
+                                        {t("catchMore.remove")}
                                       </button>
                                     </div>
                                   );
@@ -22085,13 +22642,13 @@ export default function App() {
                             ) : null}
                           </div>
                         )}
-                        {form.selectedBuyerIds.length > 0 ? <div style={styles.noticeSuccess}>{form.selectedBuyerIds.length} ostajaa valittu.</div> : null}
+                        {form.selectedBuyerIds.length > 0 ? <div style={styles.noticeSuccess}>{form.selectedBuyerIds.length} {displayCatchText("ostajaa valittu.", locale)}</div> : null}
                       </div>
                     ) : (
                       <div style={styles.checkboxRow}>
-                        <label style={styles.checkboxCard}><input type="checkbox" checked={form.offerToShops} onChange={(e) => setForm({ ...form, offerToShops: e.target.checked })} /> Kauppoihin</label>
-                        <label style={styles.checkboxCard}><input type="checkbox" checked={form.offerToRestaurants} onChange={(e) => setForm({ ...form, offerToRestaurants: e.target.checked })} /> Ravintoloihin</label>
-                        <label style={styles.checkboxCard}><input type="checkbox" checked={form.offerToWholesalers} onChange={(e) => setForm({ ...form, offerToWholesalers: e.target.checked })} /> Tukkuihin</label>
+                        <label style={styles.checkboxCard}><input type="checkbox" checked={form.offerToShops} onChange={(e) => setForm({ ...form, offerToShops: e.target.checked })} /> {displayCatchText("Kauppoihin", locale)}</label>
+                        <label style={styles.checkboxCard}><input type="checkbox" checked={form.offerToRestaurants} onChange={(e) => setForm({ ...form, offerToRestaurants: e.target.checked })} /> {displayCatchText("Ravintoloihin", locale)}</label>
+                        <label style={styles.checkboxCard}><input type="checkbox" checked={form.offerToWholesalers} onChange={(e) => setForm({ ...form, offerToWholesalers: e.target.checked })} /> {displayCatchText("Tukkuihin", locale)}</label>
                       </div>
                     )}
                   </div>
@@ -22099,17 +22656,17 @@ export default function App() {
                 ) : null}
                   </>
                 ) : null}
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Lisätiedot</label><textarea style={styles.textarea} placeholder="Esim. laatu, jäähdytys, toimitus, huomioita" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{t("catchSale.notes")}</label><textarea style={styles.textarea} placeholder={displayCatchText("Esim. laatu, jäähdytys, toimitus, huomioita", locale)} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
                 {form.saleMode === "auction" ? (
                   <div style={{ ...styles.field, ...styles.fieldFull }}>
                     <div style={{ ...styles.offerBox, ...styles.stack, background: "#eff6ff", borderColor: "#93c5fd" }}>
                       <div>
-                        <label>Huutokaupan kuva (valinnainen)</label>
-                        <div style={styles.small}>Kuva näkyy ostajille huutokaupan yhteydessä. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.</div>
+                        <label>{displayCatchText("Huutokaupan kuva (valinnainen)", locale)}</label>
+                        <div style={styles.small}>{displayCatchText("Kuva näkyy ostajille huutokaupan yhteydessä. JPG-, PNG- ja WebP-kuvat pienennetään tarvittaessa automaattisesti.", locale)}</div>
                       </div>
                       <div style={{ ...styles.row, alignItems: "center", flexWrap: "wrap" }}>
                         <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
-                          {auctionImageFile ? "Vaihda kuva" : "Valitse kuva"}
+                          {displayCatchText(auctionImageFile ? "Vaihda kuva" : "Valitse kuva", locale)}
                           <input
                             type="file"
                             accept="image/jpeg,image/png,image/webp"
@@ -22118,7 +22675,7 @@ export default function App() {
                           />
                         </label>
                         <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
-                          Ota kuva
+                          {displayCatchText("Ota kuva", locale)}
                           <input
                             type="file"
                             accept="image/*"
@@ -22129,17 +22686,17 @@ export default function App() {
                         </label>
                         {auctionImageFile ? <span style={{ ...styles.small, overflowWrap: "anywhere" }}>{auctionImageFile.name}</span> : null}
                         {auctionImageFile ? (
-                          <button type="button" style={styles.button} onClick={() => { setAuctionImageFile(null); setAuctionImagePreviewUrl(""); }}>Poista kuva</button>
+                          <button type="button" style={styles.button} onClick={() => { setAuctionImageFile(null); setAuctionImagePreviewUrl(""); }}>{displayCatchText("Poista kuva", locale)}</button>
                         ) : null}
                       </div>
                       {auctionImagePreviewUrl ? (
-                        <img src={auctionImagePreviewUrl} alt="Huutokauppakuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, objectFit: "cover", borderRadius: 12, border: "1px solid #bfdbfe" }} />
+                        <img src={auctionImagePreviewUrl} alt={displayCatchText("Huutokauppakuvan esikatselu", locale)} style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, objectFit: "cover", borderRadius: 12, border: "1px solid #bfdbfe" }} />
                       ) : null}
                     </div>
                   </div>
                 ) : null}
               </div>
-              <div style={{ ...styles.row, justifyContent: "flex-end" }}><button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSave} disabled={saving}>{saving ? "Tallennetaan..." : isCatchAuction ? "Tallenna saalis ja aloita huutokauppa" : isConsumerSale ? "Tallenna ja julkaise kuluttajille" : shouldSendOffer ? "Tallenna saalis ja lähetä tarjous" : "Tallenna saalis"}</button></div>
+              <div style={{ ...styles.row, justifyContent: "flex-end" }}><button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSave} disabled={saving}>{saving ? t("catchSale.saving") : isCatchAuction ? t("catchSale.saveAuction") : isConsumerSale ? t("catchSale.saveConsumer") : shouldSendOffer ? t("catchSale.saveOffer") : t("catchSale.save")}</button></div>
             </div>
           )
         ) : null}
@@ -22147,12 +22704,12 @@ export default function App() {
         {activeTab === "entries" ? (
           profile.role === "processor" ? (
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-              <div style={styles.rowBetween}><strong>Omat jaloste-erät</strong><input style={{ ...styles.input, maxWidth: 360 }} placeholder="Hae tuotteella, alueella tai käsittelyllä..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+              <div style={styles.rowBetween}><strong>{displayCatchText("Omat jaloste-erät", locale)}</strong><input style={{ ...styles.input, maxWidth: 360 }} placeholder={displayCatchText("Hae tuotteella, alueella tai käsittelyllä...", locale)} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
               {processedEntries.filter((entry) => {
                 const q = search.trim().toLowerCase();
                 if (!q) return true;
                 return [entry.productName, entry.productType, entry.processingMethod, entry.speciesSummary, entry.area, entry.municipality, entry.spot, entry.notes, entry.ownerName].join(" ").toLowerCase().includes(q);
-              }).length === 0 ? <div style={styles.muted}>Ei hakutuloksia.</div> : processedEntries.filter((entry) => {
+              }).length === 0 ? <div style={styles.muted}>{displayCatchText("Ei hakutuloksia.", locale)}</div> : processedEntries.filter((entry) => {
                 const q = search.trim().toLowerCase();
                 if (!q) return true;
                 return [entry.productName, entry.productType, entry.processingMethod, entry.speciesSummary, entry.area, entry.municipality, entry.spot, entry.notes, entry.ownerName].join(" ").toLowerCase().includes(q);
@@ -22168,22 +22725,22 @@ export default function App() {
                         {entry.packageCount !== "" ? <span style={styles.badge}>{entry.packageCount} pkt</span> : null}
                       </div>
                       <div style={styles.muted}>{entry.productionDate} · {entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
-                      {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
-                      <div style={styles.muted}>Raaka-aine: {entry.speciesSummary || "-"}</div>
+                      {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                      <div style={styles.muted}>{displayCatchText("Raaka-aine", locale)}: {entry.speciesSummary || "-"}</div>
                       {Array.isArray(entry.sourceBatches) && entry.sourceBatches.length > 0 ? (
                         <div style={{ ...styles.stack, gap: 8, marginTop: 8 }}>
-                          <div style={styles.muted}><strong>Linkitetyt lähde-erät</strong></div>
+                          <div style={styles.muted}><strong>{displayCatchText("Linkitetyt lähde-erät", locale)}</strong></div>
                           {entry.sourceBatches.map((source) => (
                             <div key={`${entry.id}-${source.batchId}-${source.sourceEntryId || source.species}`} style={{ ...styles.entry, background: "#f8fbff", padding: 12 }}>
                               <div style={styles.rowBetween}>
                                 <div style={{ ...styles.stack, gap: 6 }}>
-                                  <div style={styles.muted}>Laji: {formatSpeciesForSale(source.species)}</div>
-                                  <div style={styles.muted}>Määrä: {source.kilos !== "" && source.kilos != null ? `${source.kilos} kg` : "-"}</div>
+                                  <div style={styles.muted}>{displayCatchText("Laji", locale)}: {displaySpeciesName(formatSpeciesForSale(source.species), locale)}</div>
+                                  <div style={styles.muted}>{displayCatchText("Määrä", locale)}: {source.kilos !== "" && source.kilos != null ? `${source.kilos} kg` : "-"}</div>
                                 </div>
                                 {source.qrImageUrl ? (
                                   <div style={styles.qrBlock}>
-                                    <img src={source.qrImageUrl} alt="QR-koodi lähde-erälle" style={styles.qrImage} />
-                                    <div style={styles.small}>Lähde-erän QR</div>
+                                    <img src={source.qrImageUrl} alt={displayCatchText("QR-koodi lähde-erälle", locale)} style={styles.qrImage} />
+                                    <div style={styles.small}>{displayCatchText("Lähde-erän QR", locale)}</div>
                                   </div>
                                 ) : null}
                               </div>
@@ -22191,16 +22748,16 @@ export default function App() {
                           ))}
                         </div>
                       ) : null}
-                      <div style={styles.muted}>Parasta ennen: {entry.bestBeforeDate || "-"}</div>
+                      <div style={styles.muted}>{displayCatchText("Parasta ennen", locale)}: {entry.bestBeforeDate || "-"}</div>
                       {isEntryOfferedForSale(entry) ? (
                         <div style={styles.muted}>Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"}</div>
                       ) : null}
                       {entry.notes ? <div style={styles.muted}>{entry.notes}</div> : null}
                     </div>
                     <div style={{ ...styles.stack, gap: 8, alignItems: "flex-end" }}>
-                      <button style={styles.button} onClick={() => openProcessedLabelPrint(entry, PROCESSED_LABEL_FORMAT_4X3)}>Tulosta 4x3 etiketti</button>
-                      <button style={styles.button} onClick={() => openProcessedLabelPrint(entry, PROCESSED_LABEL_FORMAT_4X6)}>Tulosta 4x6 etiketti</button>
-                      <button style={styles.button} onClick={() => handleDeleteProcessedEntry(entry)}>Poista jaloste-erä</button>
+                      <button style={styles.button} onClick={() => openProcessedLabelPrint(entry, PROCESSED_LABEL_FORMAT_4X3)}>{displayCatchText("Tulosta 4x3 etiketti", locale)}</button>
+                      <button style={styles.button} onClick={() => openProcessedLabelPrint(entry, PROCESSED_LABEL_FORMAT_4X6)}>{displayCatchText("Tulosta 4x6 etiketti", locale)}</button>
+                      <button style={styles.button} onClick={() => handleDeleteProcessedEntry(entry)}>{displayCatchText("Poista jaloste-erä", locale)}</button>
                     </div>
                   </div>
                 </div>
@@ -22210,31 +22767,31 @@ export default function App() {
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
               {salesSelectionMode ? (
                 <div id="catch-entry-sales" style={{ ...styles.noticeInfo, borderColor: "#86efac", background: "#f0fdf4", color: "#166534" }}>
-                  <strong>Valitse myytävä saaliserä.</strong>{" "}
-                  Valitse haluamasi, vielä myymätön erä ja paina “Myy yritysostajille” tai “Myy suoraan kuluttajalle”. Jos saalista ei ole vielä kirjattu, siirry ensin Lisää saalis -näkymään.
+                  <strong>{displayCatchText("Valitse myytävä saaliserä.", locale)}</strong>{" "}
+                  {displayCatchText("Valitse haluamasi, vielä myymätön erä ja paina “Myy yritysostajille” tai “Myy suoraan kuluttajalle”. Jos saalista ei ole vielä kirjattu, siirry ensin Lisää saalis -näkymään.", locale)}
                 </div>
               ) : null}
-              <div style={styles.rowBetween}><strong>{profile.role === "owner" && entryScope === "all" ? "Kaikkien saaliit" : "Omat saaliit"}</strong><input style={{ ...styles.input, maxWidth: 360 }} placeholder="Hae lajilla, paikalla, pyydyksellä..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-              {groupedFilteredEntries.length === 0 ? <div style={styles.muted}>Ei hakutuloksia.</div> : groupedFilteredEntries.map((group) => (
+              <div style={styles.rowBetween}><strong>{displayCatchText(profile.role === "owner" && entryScope === "all" ? "Kaikkien saaliit" : "Omat saaliit", locale)}</strong><input style={{ ...styles.input, maxWidth: 360 }} placeholder={displayCatchText("Hae lajilla, paikalla, pyydyksellä...", locale)} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+              {groupedFilteredEntries.length === 0 ? <div style={styles.muted}>{displayCatchText("Ei hakutuloksia.", locale)}</div> : groupedFilteredEntries.map((group) => (
                 <div key={group.key} style={{ ...styles.stack, gap: 12 }}>
                   <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, background: "#f8fbff" }}>
                     <div style={styles.rowBetween}>
-                      <strong style={{ textTransform: "capitalize" }}>{group.label}</strong>
+                      <strong style={{ textTransform: "capitalize" }}>{(locale === "sv" || locale === "en") && group.key !== "unknown" ? new Intl.DateTimeFormat(locale === "sv" ? "sv-FI" : "en-GB", { month: "long", year: "numeric" }).format(new Date(`${group.key}-01T00:00:00`)) : displayCatchText(group.label, locale)}</strong>
                       <div style={styles.entryBadges}>
-                        <span style={styles.badge}>{group.entries.length} erää</span>
-                        {group.totalKilos > 0 ? <span style={styles.badge}>{group.totalKilos.toFixed(1)} kg yhteensä</span> : null}
-                        {group.totalPieces > 0 ? <span style={styles.badge}>{group.totalPieces.toLocaleString("fi-FI")} kpl rapuja yhteensä</span> : null}
-                        {group.forSaleKilos > 0 ? <span style={styles.badge}>{group.forSaleKilos.toFixed(1)} kg myynnissä</span> : null}
-                        {group.forSalePieces > 0 ? <span style={styles.badge}>{group.forSalePieces.toLocaleString("fi-FI")} kpl rapuja myynnissä</span> : null}
+                        <span style={styles.badge}>{group.entries.length} {displayCatchText("erää", locale)}</span>
+                        {group.totalKilos > 0 ? <span style={styles.badge}>{group.totalKilos.toFixed(1)} {displayCatchText("kg yhteensä", locale)}</span> : null}
+                        {group.totalPieces > 0 ? <span style={styles.badge}>{group.totalPieces.toLocaleString("fi-FI")} {displayCatchText("kpl rapuja yhteensä", locale)}</span> : null}
+                        {group.forSaleKilos > 0 ? <span style={styles.badge}>{group.forSaleKilos.toFixed(1)} {displayCatchText("kg myynnissä", locale)}</span> : null}
+                        {group.forSalePieces > 0 ? <span style={styles.badge}>{group.forSalePieces.toLocaleString("fi-FI")} {displayCatchText("kpl rapuja myynnissä", locale)}</span> : null}
                       </div>
                     </div>
                     {group.speciesSummary.length > 0 ? (
                       <div style={{ ...styles.stack, gap: 8 }}>
-                        <div style={styles.muted}><strong>Kalalajit kuukaudelta</strong></div>
+                        <div style={styles.muted}><strong>{displayCatchText("Kalalajit kuukaudelta", locale)}</strong></div>
                         {group.speciesSummary.map((item) => (
                           <div key={item.species} style={styles.rowBetween}>
-                            <span>{item.species}</span>
-                            <span>{item.unit === "kpl" ? item.quantity.toLocaleString("fi-FI") : item.quantity.toFixed(1)} {item.unit}</span>
+                            <span>{displaySpeciesName(item.species, locale)}</span>
+                            <span>{item.unit === "kpl" ? item.quantity.toLocaleString("fi-FI") : item.quantity.toFixed(1)} {displayCatchText(item.unit, locale)}</span>
                           </div>
                         ))}
                       </div>
@@ -22245,44 +22802,44 @@ export default function App() {
                       <div style={styles.entryHeader}>
                         <div>
                           <div style={{ fontSize: 24, fontWeight: 800, color: "#0f172a", lineHeight: 1.1, marginBottom: 6 }}>
-                            {formatSpeciesForSale(entry.species)}
+                            {displaySpeciesName(formatSpeciesForSale(entry.species), locale)}
                           </div>
                           <div style={{ fontSize: 18, fontWeight: 700, color: "#1d4ed8", marginBottom: 10 }}>
-                            Pyyntipäivä: {formatFinnishDate(entry.date, "-")}
+                            {displayCatchText("Pyyntipäivä", locale)}: {formatFinnishDate(entry.date, "-")}
                           </div>
                           <div style={styles.entryBadges}>
-                            <span style={styles.badge}>{formatCatchEntryQuantity(entry)}</span>
-                            <span style={styles.badge}>{formatCatchGearDisplay(entry)}</span>
+                            <span style={styles.badge}>{locale === "sv" ? formatCatchEntryQuantity(entry).replace(/ kpl$/, " st") : locale === "en" ? formatCatchEntryQuantity(entry).replace(/ kpl$/, " pcs") : formatCatchEntryQuantity(entry)}</span>
+                            <span style={styles.badge}>{formatCatchGearDisplay(entry, locale)}</span>
                             <span style={styles.badge}>{entry.ownerName}</span>
-                            {entry.pendingOfflineSync ? <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74", color: "#9a3412" }}>Odottaa synkronointia</span> : null}
+                            {entry.pendingOfflineSync ? <span style={{ ...styles.badge, background: "#fff7ed", borderColor: "#fdba74", color: "#9a3412" }}>{displayCatchText("Odottaa synkronointia", locale)}</span> : null}
                           </div>
                           <div style={styles.muted}>{entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
-                          {entry.landingPlace ? <div style={styles.muted}>Purkamispaikka: {entry.landingPlace}</div> : null}
-                          {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>QR-koodi erälle</div></div> : null}
-                          {entry.pricePerKg !== "" && entry.pricePerKg != null ? <div style={styles.muted}>Hinta ALV 0 %: {formatEntryPrice(entry.species, entry.pricePerKg)}</div> : null}
-                          {entry.pricePerKg !== "" && entry.pricePerKg != null ? <div style={styles.muted}>{`Hinta sis. ALV ${formatVatPercent()} %:`} {formatEntryGrossPrice(entry.species, entry.pricePerKg)}</div> : null}
-                          {entry.gearCount ? <div style={styles.muted}>Pyydysten määrä: {entry.gearCount}</div> : null}
-                          {entry.fishingDurationDays ? <div style={styles.muted}>Pyyntiaika: {entry.fishingDurationDays}</div> : null}
+                          {entry.landingPlace ? <div style={styles.muted}>{displayCatchText("Purkamispaikka", locale)}: {entry.landingPlace}</div> : null}
+                          {entry.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(entry.batchId)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                          {entry.pricePerKg !== "" && entry.pricePerKg != null ? <div style={styles.muted}>{displayOfferPriceText("Hinta ALV 0 %", locale)}: {formatEntryPrice(entry.species, entry.pricePerKg)}</div> : null}
+                          {entry.pricePerKg !== "" && entry.pricePerKg != null ? <div style={styles.muted}>{displayOfferPriceText("Hinta sis. ALV", locale)} {formatVatPercent()} %: {formatEntryGrossPrice(entry.species, entry.pricePerKg)}</div> : null}
+                          {entry.gearCount ? <div style={styles.muted}>{displayCatchText("Pyydysten määrä", locale)}: {entry.gearCount}</div> : null}
+                          {entry.fishingDurationDays ? <div style={styles.muted}>{displayCatchText("Pyyntiaika", locale)}: {entry.fishingDurationDays}</div> : null}
                           {getEntryConsumerListings(entry).length > 0 ? (
                             <div style={{ ...styles.noticeInfo, marginTop: 10, display: "grid", gap: 10 }}>
-                              <div><strong>Suoraan kuluttajille</strong> · {getEntryConsumerListings(entry).length} {getEntryConsumerListings(entry).length === 1 ? "erä" : "erää"}</div>
+                              <div><strong>{displayCatchText("Suoraan kuluttajille", locale)}</strong> · {getEntryConsumerListings(entry).length} {displayCatchText(getEntryConsumerListings(entry).length === 1 ? "erä" : "erää", locale)}</div>
                               {getEntryConsumerListings(entry).map((listing, listingIndex) => (
                                 <div key={listing.id} style={{ display: "grid", gap: 6, paddingTop: listingIndex > 0 ? 9 : 0, borderTop: listingIndex > 0 ? "1px solid #99f6e4" : "none" }}>
-                                  <div style={styles.small}>{listing.status === "published" ? "Myynnissä" : listing.status === "sold_out" ? "Loppuunmyyty" : listing.status}{Number(listing.allocated_pieces || 0) > 0 ? ` · varattu listaukseen ${Number(listing.allocated_pieces).toLocaleString("fi-FI")} kpl` : Number(listing.allocated_kilos || 0) > 0 ? ` · varattu listaukseen ${Number(listing.allocated_kilos).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg` : ""}</div>
+                                  <div style={styles.small}>{displayCatchText(listing.status === "published" ? "Myynnissä" : listing.status === "sold_out" ? "Loppuunmyyty" : listing.status, locale)}{Number(listing.allocated_pieces || 0) > 0 ? ` · ${displayCatchText("varattu listaukseen", locale)} ${Number(listing.allocated_pieces).toLocaleString("fi-FI")} ${displayCatchText("kpl", locale)}` : Number(listing.allocated_kilos || 0) > 0 ? ` · ${displayCatchText("varattu listaukseen", locale)} ${Number(listing.allocated_kilos).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg` : ""}</div>
                                   <div style={{ ...styles.small, overflowWrap: "anywhere" }}>{getConsumerListingUrl(listing.id, getPublicAppBaseUrl())}</div>
                                   <div style={styles.row}>
-                                    <button type="button" style={{ ...styles.button, fontWeight: 800 }} onClick={() => openConsumerListingLink(listing)}>Avaa myynti-ilmoitus</button>
-                                    <button type="button" style={styles.button} onClick={() => copyConsumerListingLink(listing)}>Kopioi linkki</button>
+                                    <button type="button" style={{ ...styles.button, fontWeight: 800 }} onClick={() => openConsumerListingLink(listing)}>{displayCatchText("Avaa myynti-ilmoitus", locale)}</button>
+                                    <button type="button" style={styles.button} onClick={() => copyConsumerListingLink(listing)}>{displayCatchText("Kopioi linkki", locale)}</button>
                                   </div>
                                 </div>
                               ))}
                             </div>
                           ) : null}
                           {isEntryOfferedForSale(entry) ? (
-                            <div style={styles.muted}>Yritysmyynnissä {Number(entry.businessSaleKilos || entry.kilos || 0).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg · Toimitus: {entry.deliveryMethod || "-"} · {entry.deliveryArea || "-"} · Kulu {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · Aikaisin {entry.earliestDeliveryDate || "-"}</div>
+                            <div style={styles.muted}>{displayCatchText("Yritysmyynnissä", locale)} {Number(entry.businessSaleKilos || entry.kilos || 0).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg · {displayCatchText("Toimitus", locale)}: {displayCatchText(entry.deliveryMethod || "-", locale)} · {entry.deliveryArea || "-"} · {displayCatchText("Kulu", locale)} {entry.deliveryCost !== "" && entry.deliveryCost != null ? `${entry.deliveryCost} €` : "-"} · {displayCatchText("Aikaisin", locale)} {entry.earliestDeliveryDate || "-"}</div>
                           ) : null}
-                          {entry.commercialFishingId ? <div style={styles.muted}>Kaupallisen kalastajan tunnus: {entry.commercialFishingId}</div> : null}
-                          {entry.pendingOfflineSync ? <div style={{ ...styles.small, marginTop: 8, color: "#9a3412" }}>Tallennettu turvallisesti tähän puhelimeen. Myynti ja muokkaus avautuvat, kun yhteys palautuu ja erä on synkronoitu.</div> : null}
+                          {entry.commercialFishingId ? <div style={styles.muted}>{displayCatchText("Kaupallisen kalastajan tunnus", locale)}: {entry.commercialFishingId}</div> : null}
+                          {entry.pendingOfflineSync ? <div style={{ ...styles.small, marginTop: 8, color: "#9a3412" }}>{displayCatchText("Tallennettu turvallisesti tähän puhelimeen. Myynti ja muokkaus avautuvat, kun yhteys palautuu ja erä on synkronoitu.", locale)}</div> : null}
                         </div>
                         <div style={styles.row}>
                           {String(entry.ownerUserId || profile.id) === String(profile.id) && !entry.pendingOfflineSync ? (
@@ -22292,7 +22849,7 @@ export default function App() {
                                 style={styles.button}
                                 onClick={() => openCatchEntryEdit(entry)}
                               >
-                                Muokkaa kalaerää
+                                {displayCatchText("Muokkaa kalaerää", locale)}
                               </button>
                               {!isEntryOfferedForSale(entry) ? (
                                 <button
@@ -22306,7 +22863,7 @@ export default function App() {
                                   }}
                                   onClick={() => openCatchSaleDialog(entry)}
                                 >
-                                  Myy yritysostajille
+                                  {displayCatchText("Myy yritysostajille", locale)}
                                 </button>
                               ) : null}
                               {!isEntryOfferedForSale(entry) ? (
@@ -22321,33 +22878,33 @@ export default function App() {
                                   }}
                                   onClick={() => openSavedCatchConsumerSaleDialog(entry)}
                                 >
-                                  Myy suoraan kuluttajalle
+                                  {displayCatchText("Myy suoraan kuluttajalle", locale)}
                                 </button>
                               ) : (
                                 <button
                                   type="button"
                                   style={{ ...styles.button, opacity: 0.62, cursor: "not-allowed" }}
                                   disabled
-                                  title="Erä on jo yritysmyynnissä"
+                                  title={displayCatchText("Erä on jo yritysmyynnissä", locale)}
                                 >
-                                  Kuluttajamyynti estetty
+                                  {displayCatchText("Kuluttajamyynti estetty", locale)}
                                 </button>
                               )}
                             </>
                           ) : null}
                           {canPrintCatchLabels(entry) ? (
                             <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => { setLabelPrintEntry(entry); setLabelPrintCount(isThermalCatchLabelFormat(labelPrintFormat) ? 1 : 10); setLabelPrintCrayfishSize(getCrayfishSizeLabel(entry.species)); setLabelPrintPieceCount(""); setLabelPrintWeightKg(""); setLabelPrintProductForm(getCatchLabelProductForm(entry.species)); setLabelPrintProductState(isCrayfishSpecies(entry.species) ? "live" : "fresh"); setLabelPrintFreezeDate(""); setLabelPrintBestBeforeDate(""); setLabelPrintUseByDate(""); }}>
-                              Tulosta etiketit
+                              {displayCatchText("Tulosta etiketit", locale)}
                             </button>
                           ) : profile.role === "member" && !hasFisherPremium ? (
                             <button
                               style={styles.button}
                               onClick={() => showFisherPremiumRequired("Etikettien tulostus")}
                             >
-                              Tulosta etiketit (Premium)
+                              {displayCatchText("Tulosta etiketit (Premium)", locale)}
                             </button>
                           ) : null}
-                          <button style={styles.button} onClick={() => handleDeleteEntry(entry)}>Poista saalistieto</button>
+                          <button style={styles.button} onClick={() => handleDeleteEntry(entry)}>{displayCatchText("Poista saalistieto", locale)}</button>
                         </div>
                       </div>
                     </div>
@@ -22362,7 +22919,7 @@ export default function App() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Muokkaa kalaerää"
+            aria-label={displayCatchText("Muokkaa kalaerää", locale)}
             style={{ position: "fixed", inset: 0, zIndex: 4000, display: "grid", placeItems: "center", padding: 14, background: "rgba(15, 35, 27, 0.66)" }}
             onMouseDown={(event) => {
               if (event.target === event.currentTarget && !catchEditSaving) {
@@ -22374,25 +22931,25 @@ export default function App() {
             <div style={{ width: "min(720px, 100%)", maxHeight: "calc(100vh - 28px)", overflowY: "auto", background: "#fff", borderRadius: 18, padding: 20, boxShadow: "0 24px 60px rgba(15, 23, 42, 0.3)", display: "grid", gap: 14 }}>
               <div style={styles.rowBetween}>
                 <div>
-                  <strong style={{ fontSize: 22 }}>Muokkaa kalaerää</strong>
-                  <div style={styles.small}>{formatSpeciesForSale(editingCatchEntry.species)} · jäljitettävyystunnus ei muutu</div>
+                  <strong style={{ fontSize: 22 }}>{displayCatchText("Muokkaa kalaerää", locale)}</strong>
+                  <div style={styles.small}>{displaySpeciesName(formatSpeciesForSale(editingCatchEntry.species), locale)} · {displayCatchText("jäljitettävyystunnus ei muutu", locale)}</div>
                 </div>
-                <button type="button" style={styles.button} disabled={catchEditSaving} onClick={() => { setEditingCatchEntry(null); setEditingCatchDraft(null); }}>Sulje</button>
+                <button type="button" style={styles.button} disabled={catchEditSaving} onClick={() => { setEditingCatchEntry(null); setEditingCatchDraft(null); }}>{displayCatchText("Sulje", locale)}</button>
               </div>
               <div style={{ ...styles.noticeInfo, margin: 0 }}>
-                Täydennä vanhan erän puuttuvat tiedot tai korjaa esimerkiksi punnituksen jälkeen tarkentunut kokonaispaino. Sisävesierässä pyydystiedot tarkistetaan tallennettaessa, jotta saalisilmoitus voidaan muodostaa myöhemmin. Myynnissä olevaa tai kuluttajille julkaistua erää ei voi muokata ennen kuin se poistetaan myynnistä.
+                {displayCatchText("Täydennä vanhan erän puuttuvat tiedot tai korjaa esimerkiksi punnituksen jälkeen tarkentunut kokonaispaino. Sisävesierässä pyydystiedot tarkistetaan tallennettaessa, jotta saalisilmoitus voidaan muodostaa myöhemmin. Myynnissä olevaa tai kuluttajille julkaistua erää ei voi muokata ennen kuin se poistetaan myynnistä.", locale)}
               </div>
               <div style={{ ...styles.formGrid, gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
-                <div style={styles.field}><label>Pyyntipäivä</label><input style={styles.input} type="date" value={editingCatchDraft.date} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, date: event.target.value }))} /></div>
-                <div style={styles.field}><label>Paino kg</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.kilos} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, kilos: event.target.value }))} /></div>
-                <div style={styles.field}><label>Kappalemäärä</label><input style={styles.input} inputMode="numeric" value={editingCatchDraft.count} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, count: event.target.value }))} /></div>
-                <div style={styles.field}><label>Alue / järvi</label><input style={styles.input} value={editingCatchDraft.area} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, area: event.target.value }))} /></div>
-                <div style={styles.field}><label>Paikkakunta</label><input style={styles.input} value={editingCatchDraft.municipality} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, municipality: event.target.value }))} /></div>
-                <div style={styles.field}><label>Purkamispaikka</label><input style={styles.input} value={editingCatchDraft.landingPlace} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, landingPlace: event.target.value }))} /></div>
-                <div style={styles.field}><label>Tarkempi paikka</label><input style={styles.input} value={editingCatchDraft.spot} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, spot: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Pyyntipäivä", locale)}</label><input style={styles.input} type="date" value={editingCatchDraft.date} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, date: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Paino kg", locale)}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.kilos} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, kilos: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Kappalemäärä", locale)}</label><input style={styles.input} inputMode="numeric" value={editingCatchDraft.count} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, count: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Alue / järvi", locale)}</label><input style={styles.input} value={editingCatchDraft.area} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, area: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Paikkakunta", locale)}</label><input style={styles.input} value={editingCatchDraft.municipality} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, municipality: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Purkamispaikka", locale)}</label><input style={styles.input} value={editingCatchDraft.landingPlace} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, landingPlace: event.target.value }))} /></div>
+                <div style={styles.field}><label>{displayCatchText("Tarkempi paikka", locale)}</label><input style={styles.input} value={editingCatchDraft.spot} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, spot: event.target.value }))} /></div>
                 {String(editingCatchEntry.waterType || "") !== WATER_TYPE_SEA ? (
                   <div style={styles.field}>
-                    <label>Pyydys</label>
+                    <label>{displayCatchText("Pyydys", locale)}</label>
                     <select
                       style={styles.input}
                       value={editingCatchDraft.inlandGearCode || getInlandGearCode(editingCatchDraft.gear)}
@@ -22406,28 +22963,28 @@ export default function App() {
                         }));
                       }}
                     >
-                      <option value="">Valitse pyydys</option>
-                      {INLAND_GEAR_CATALOG.map((gear) => <option key={gear.code} value={gear.code}>{gear.name}</option>)}
+                      <option value="">{displayCatchText("Valitse pyydys", locale)}</option>
+                      {INLAND_GEAR_CATALOG.map((gear) => <option key={gear.code} value={gear.code}>{displayGearName(gear.name, locale)}</option>)}
                     </select>
                   </div>
-                ) : <div style={styles.field}><label>Pyydys</label><input style={styles.input} value={editingCatchDraft.gear} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gear: event.target.value }))} /></div>}
-                <div style={styles.field}><label>Pyydysten määrä</label><input style={styles.input} inputMode="numeric" value={editingCatchDraft.gearCount} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearCount: event.target.value }))} /></div>
+                ) : <div style={styles.field}><label>{displayCatchText("Pyydys", locale)}</label><input style={styles.input} value={editingCatchDraft.gear} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gear: event.target.value }))} /></div>}
+                <div style={styles.field}><label>{displayCatchText("Pyydysten määrä", locale)}</label><input style={styles.input} inputMode="numeric" value={editingCatchDraft.gearCount} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearCount: event.target.value }))} /></div>
                 <div style={styles.field}>
-                  <label>{getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.effort === "time" ? "Pyyntiaika (hh:mm)" : "Pyyntipäivät"}</label>
-                  <input style={styles.input} value={editingCatchDraft.fishingDurationDays} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingDurationDays: event.target.value }))} placeholder={getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.effort === "time" ? "Esim. 06:30" : "Esim. 2"} />
+                  <label>{displayCatchText(displayEffortText(getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.effort === "time" ? "Pyyntiaika (hh:mm)" : "Pyyntipäivät", locale), locale)}</label>
+                  <input style={styles.input} value={editingCatchDraft.fishingDurationDays} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingDurationDays: event.target.value }))} placeholder={`${locale === "sv" ? "T.ex." : locale === "en" ? "E.g." : "Esim."} ${getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.effort === "time" ? "06:30" : "2"}`} />
                 </div>
-                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.secondaryField === "speed" ? <div style={styles.field}><label>Vetonopeus (m/min)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.fishingSecondaryValue} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingSecondaryValue: event.target.value }))} /></div> : null}
-                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.secondaryField === "haulLength" ? <div style={styles.field}><label>Vedon pituus (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.fishingSecondaryValue} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingSecondaryValue: event.target.value }))} /></div> : null}
-                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("mesh") ? <div style={styles.field}><label>Solmuväli (mm)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.netMeshSize} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, netMeshSize: event.target.value }))} /></div> : null}
-                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("height") ? <div style={styles.field}><label>Korkeus (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.netHeight} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, netHeight: event.target.value }))} /></div> : null}
-                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("length") ? <div style={styles.field}><label>Pituus (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.gearLength} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearLength: event.target.value }))} /></div> : null}
-                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("width") ? <div style={styles.field}><label>Leveys (m)</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.gearWidth} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearWidth: event.target.value }))} /></div> : null}
-                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.requiresOtherName ? <div style={styles.field}><label>Muu pyydys, mikä?</label><input style={styles.input} value={editingCatchDraft.otherGearName} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, otherGearName: event.target.value }))} /></div> : null}
-                <div style={{ ...styles.field, ...styles.fieldFull }}><label>Lisätiedot</label><textarea style={styles.textarea} value={editingCatchDraft.notes} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, notes: event.target.value }))} /></div>
+                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.secondaryField === "speed" ? <div style={styles.field}><label>{displayEffortText("Vetonopeus (m/min)", locale)}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.fishingSecondaryValue} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingSecondaryValue: event.target.value }))} /></div> : null}
+                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.secondaryField === "haulLength" ? <div style={styles.field}><label>{displayEffortText("Vedon pituus (m)", locale)}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.fishingSecondaryValue} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, fishingSecondaryValue: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("mesh") ? <div style={styles.field}><label>{t("catchSale.mesh")}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.netMeshSize} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, netMeshSize: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("height") ? <div style={styles.field}><label>{t("catchSale.height")}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.netHeight} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, netHeight: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("length") ? <div style={styles.field}><label>{t("catchSale.length")}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.gearLength} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearLength: event.target.value }))} /></div> : null}
+                {getInlandGearTechnicalFields(editingCatchDraft.inlandGearCode || editingCatchDraft.gear).includes("width") ? <div style={styles.field}><label>{t("catchSale.width")}</label><input style={styles.input} inputMode="decimal" value={editingCatchDraft.gearWidth} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, gearWidth: event.target.value }))} /></div> : null}
+                {getInlandGearMeta(editingCatchDraft.inlandGearCode || editingCatchDraft.gear)?.requiresOtherName ? <div style={styles.field}><label>{displayCatchText("Muu pyydys, mikä?", locale)}</label><input style={styles.input} value={editingCatchDraft.otherGearName} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, otherGearName: event.target.value }))} /></div> : null}
+                <div style={{ ...styles.field, ...styles.fieldFull }}><label>{displayCatchText("Lisätiedot", locale)}</label><textarea style={styles.textarea} value={editingCatchDraft.notes} onChange={(event) => setEditingCatchDraft((current) => ({ ...current, notes: event.target.value }))} /></div>
               </div>
               <div style={{ ...styles.row, justifyContent: "flex-end" }}>
-                <button type="button" style={styles.button} disabled={catchEditSaving} onClick={() => { setEditingCatchEntry(null); setEditingCatchDraft(null); }}>Peruuta</button>
-                <button type="button" style={{ ...styles.button, ...styles.primaryButton }} disabled={catchEditSaving} onClick={saveCatchEntryEdit}>{catchEditSaving ? "Tallennetaan…" : "Tallenna muutokset"}</button>
+                <button type="button" style={styles.button} disabled={catchEditSaving} onClick={() => { setEditingCatchEntry(null); setEditingCatchDraft(null); }}>{displayCatchText("Peruuta", locale)}</button>
+                <button type="button" style={{ ...styles.button, ...styles.primaryButton }} disabled={catchEditSaving} onClick={saveCatchEntryEdit}>{displayCatchText(catchEditSaving ? "Tallennetaan…" : "Tallenna muutokset", locale)}</button>
               </div>
             </div>
           </div>
@@ -22466,7 +23023,7 @@ export default function App() {
           <AuctionsView profile={profile} buyerRecord={linkedBuyerRecord} entries={entries} notificationTarget={pendingAuctionTarget} onNotificationTargetHandled={handleAuctionTargetHandled} onTradeCreated={() => setRefreshTick((previous) => previous + 1)} onCreateDeliveryNote={handleCreateAuctionDeliveryNote} onOpenAccountDetails={openAccountDetails} createRequestKey={auctionCreateRequestKey} />
         ) : null}
 
-        {activeTab === "reports" ? <ReportsView entries={entries} processedEntries={processedEntries} offers={offers} profile={profile} /> : null}
+        {activeTab === "reports" ? <ReportsView entries={entries} processedEntries={processedEntries} offers={offers} profile={profile} setAuthError={setAuthError} setAuthInfo={setAuthInfo} /> : null}
 
         {activeTab === "operations" && profile.role === "owner" ? (
           <AdminOperationsView
@@ -22490,6 +23047,7 @@ export default function App() {
             billingFilter={billingFilter}
             setBillingFilter={setBillingFilter}
             onUpdateBillingStatus={handleUpdateOwnerCommissionStatus}
+            onCreateCommissionInvoice={handleCreateOwnerCommissionInvoice}
           />
         ) : null}
 
@@ -22522,17 +23080,17 @@ export default function App() {
         {activeTab === "buyers" && profile.role === "owner" ? (
           <div style={grid2}>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-              <div style={styles.noticeInfo}>Owner näkee ostajarekisterin. Tavalliset käyttäjät eivät näe ostajien tietoja.
+              <div style={styles.noticeInfo}>{locale === "sv" ? "Ägaren ser köparregistret. Vanliga användare ser inte köparnas uppgifter. Erbjudanden skickas till grossister när partiets storlek är minst grossistens minimigräns, till restauranger när den inte överstiger restaurangens maximigräns och till butiker när den ligger mellan butikens minimi- och maximigräns. Varje köpare får ett eget e-postmeddelande och ser inte de andra köparnas kontaktuppgifter." : <>Owner näkee ostajarekisterin. Tavalliset käyttäjät eivät näe ostajien tietoja.
 
 Tarjouslogiikka:
 • Tukut: tarjous lähetetään vain jos erän koko on vähintään tukun määrittämä minimimäärä (min kg).
 • Ravintolat: tarjous lähetetään vain jos erän koko on enintään ravintolan määrittämä maksimimäärä (max kg).
 • Kaupat: tarjous lähetetään vain jos erän koko on kaupan min- ja max-rajan välissä.
 
-Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe toistensa yhteystietoja.</div>
-              <div style={styles.field}><label>Yritys</label><input style={styles.input} value={buyerForm.company_name} onChange={(e) => setBuyerForm((prev) => ({ ...prev, company_name: e.target.value }))} placeholder="Esim. Ravintola Saimaa" /></div>
+Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe toistensa yhteystietoja.</>}</div>
+              <div style={styles.field}><label>{displayCatchText("Yritys", locale)}</label><input style={styles.input} value={buyerForm.company_name} onChange={(e) => setBuyerForm((prev) => ({ ...prev, company_name: e.target.value }))} placeholder={displayCatchText("Esim. Ravintola Saimaa", locale)} /></div>
               <div style={styles.field}>
-                <label>Roolit</label>
+                <label>{displayCatchText("Roolit", locale)}</label>
                 <div style={{ ...styles.row, flexWrap: "wrap", gap: 12 }}>
                   {["ravintola", "tukku", "kauppa"].map((buyerTypeOption) => (
                     <label key={buyerTypeOption} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -22544,67 +23102,67 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                           buyer_type: toggleBuyerTypeSelection(prev.buyer_type, buyerTypeOption, e.target.checked),
                         }))}
                       />
-                      {buyerTypeTextLabel(buyerTypeOption)}
+                      {displayCatchText(buyerTypeTextLabel(buyerTypeOption), locale)}
                     </label>
                   ))}
                 </div>
               </div>
-              <div style={styles.field}><label>Yhteyshenkilö</label><input style={styles.input} value={buyerForm.contact_name} onChange={(e) => setBuyerForm((prev) => ({ ...prev, contact_name: e.target.value }))} placeholder="Nimi" /></div>
-              <div style={styles.field}><label>Sähköposti</label><input style={styles.input} type="email" value={buyerForm.email} onChange={(e) => setBuyerForm((prev) => ({ ...prev, email: e.target.value }))} placeholder="email@yritys.fi" /></div>
-              <div style={styles.field}><label>Puhelin</label><input style={styles.input} value={buyerForm.phone} onChange={(e) => setBuyerForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder="Puhelin" /></div>
-              <div style={styles.field}><label>Paikkakunta</label><MunicipalitySelect value={buyerForm.city} onChange={(e) => setBuyerForm((prev) => ({ ...prev, city: e.target.value }))} /></div>
-              <div style={styles.field}><label>Min kg</label><input style={styles.input} type="number" value={buyerForm.min_kg} onChange={(e) => setBuyerForm((prev) => ({ ...prev, min_kg: e.target.value }))} placeholder="Esim. tukkuille" /></div>
-              <div style={styles.field}><label>Max kg</label><input style={styles.input} type="number" value={buyerForm.max_kg} onChange={(e) => setBuyerForm((prev) => ({ ...prev, max_kg: e.target.value }))} placeholder="Esim. ravintoloille" /></div>
-              <div style={{ ...styles.noticeInfo, marginTop: -4 }}>Jätä tyhjäksi tai aseta 0, jos ostajalla ei ole määrärajaa.</div>
-              <div style={styles.field}><label><input type="checkbox" checked={buyerForm.is_active} onChange={(e) => setBuyerForm((prev) => ({ ...prev, is_active: e.target.checked }))} /> Aktiivinen</label></div>
-              <div style={styles.field}><label><input type="checkbox" checked={buyerForm.auction_email_enabled !== false} onChange={(e) => setBuyerForm((prev) => ({ ...prev, auction_email_enabled: e.target.checked }))} /> Huutokauppailmoitukset sähköpostiin</label></div>
-              <div style={styles.field}><label>Toimitusosoite</label><input style={styles.input} value={buyerForm.delivery_address} onChange={(e) => setBuyerForm((prev) => ({ ...prev, delivery_address: e.target.value, ...(buyerBillingSameAsDelivery ? { billing_address: e.target.value } : {}) }))} placeholder="Katuosoite" /></div>
-              <div style={styles.field}><label>Toimitus postinumero</label><input style={styles.input} value={buyerForm.delivery_postcode} onChange={(e) => setBuyerForm((prev) => ({ ...prev, delivery_postcode: e.target.value, ...(buyerBillingSameAsDelivery ? { billing_postcode: e.target.value } : {}) }))} placeholder="00100" /></div>
-              <div style={styles.field}><label>Toimitus kaupunki</label><MunicipalitySelect value={buyerForm.delivery_city} onChange={(e) => setBuyerForm((prev) => ({ ...prev, delivery_city: e.target.value, ...(buyerBillingSameAsDelivery ? { billing_city: e.target.value } : {}) }))} /></div>
+              <div style={styles.field}><label>{displayCatchText("Yhteyshenkilö", locale)}</label><input style={styles.input} value={buyerForm.contact_name} onChange={(e) => setBuyerForm((prev) => ({ ...prev, contact_name: e.target.value }))} placeholder="Nimi" /></div>
+              <div style={styles.field}><label>{displayCatchText("Sähköposti", locale)}</label><input style={styles.input} type="email" value={buyerForm.email} onChange={(e) => setBuyerForm((prev) => ({ ...prev, email: e.target.value }))} placeholder="email@yritys.fi" /></div>
+              <div style={styles.field}><label>{displayCatchText("Puhelin", locale)}</label><input style={styles.input} value={buyerForm.phone} onChange={(e) => setBuyerForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder={displayCatchText("Puhelin", locale)} /></div>
+              <div style={styles.field}><label>{displayCatchText("Paikkakunta", locale)}</label><MunicipalitySelect value={buyerForm.city} onChange={(e) => setBuyerForm((prev) => ({ ...prev, city: e.target.value }))} /></div>
+              <div style={styles.field}><label>{displayCatchText("Min kg", locale)}</label><input style={styles.input} type="number" value={buyerForm.min_kg} onChange={(e) => setBuyerForm((prev) => ({ ...prev, min_kg: e.target.value }))} placeholder={displayCatchText("Esim. tukkuille", locale)} /></div>
+              <div style={styles.field}><label>{displayCatchText("Max kg", locale)}</label><input style={styles.input} type="number" value={buyerForm.max_kg} onChange={(e) => setBuyerForm((prev) => ({ ...prev, max_kg: e.target.value }))} placeholder={displayCatchText("Esim. ravintoloille", locale)} /></div>
+              <div style={{ ...styles.noticeInfo, marginTop: -4 }}>{displayCatchText("Jätä tyhjäksi tai aseta 0, jos ostajalla ei ole määrärajaa.", locale)}</div>
+              <div style={styles.field}><label><input type="checkbox" checked={buyerForm.is_active} onChange={(e) => setBuyerForm((prev) => ({ ...prev, is_active: e.target.checked }))} /> {displayCatchText("Aktiivinen", locale)}</label></div>
+              <div style={styles.field}><label><input type="checkbox" checked={buyerForm.auction_email_enabled !== false} onChange={(e) => setBuyerForm((prev) => ({ ...prev, auction_email_enabled: e.target.checked }))} /> {displayCatchText("Huutokauppailmoitukset sähköpostiin", locale)}</label></div>
+              <div style={styles.field}><label>{displayCatchText("Toimitusosoite", locale)}</label><input style={styles.input} value={buyerForm.delivery_address} onChange={(e) => setBuyerForm((prev) => ({ ...prev, delivery_address: e.target.value, ...(buyerBillingSameAsDelivery ? { billing_address: e.target.value } : {}) }))} placeholder={displayCatchText("Katuosoite", locale)} /></div>
+              <div style={styles.field}><label>{displayCatchText("Toimitus postinumero", locale)}</label><input style={styles.input} value={buyerForm.delivery_postcode} onChange={(e) => setBuyerForm((prev) => ({ ...prev, delivery_postcode: e.target.value, ...(buyerBillingSameAsDelivery ? { billing_postcode: e.target.value } : {}) }))} placeholder="00100" /></div>
+              <div style={styles.field}><label>{displayCatchText("Toimitus kaupunki", locale)}</label><MunicipalitySelect value={buyerForm.delivery_city} onChange={(e) => setBuyerForm((prev) => ({ ...prev, delivery_city: e.target.value, ...(buyerBillingSameAsDelivery ? { billing_city: e.target.value } : {}) }))} /></div>
               <div style={{ ...styles.field, ...styles.fieldFull }}><label><input type="checkbox" checked={buyerBillingSameAsDelivery} onChange={(e) => {
                 const checked = e.target.checked;
                 setBuyerBillingSameAsDelivery(checked);
                 if (checked) applyBuyerDeliveryToBilling();
-              }} /> Laskutustiedot samat kuin toimitustiedot</label></div>
-              <div style={styles.field}><label>Laskutusosoite</label><input style={styles.input} value={buyerForm.billing_address} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_address: e.target.value }))} placeholder="Katuosoite" /></div>
-              <div style={styles.field}><label>Laskutus postinumero</label><input style={styles.input} value={buyerForm.billing_postcode} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_postcode: e.target.value }))} placeholder="00100" /></div>
-              <div style={styles.field}><label>Laskutus kaupunki</label><MunicipalitySelect value={buyerForm.billing_city} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_city: e.target.value }))} /></div>
-              <div style={styles.field}><label>Laskutussähköposti</label><input style={styles.input} type="email" value={buyerForm.billing_email} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_email: e.target.value }))} placeholder="laskutus@yritys.fi" /></div>
-              <div style={styles.field}><label>Y-tunnus</label><input style={styles.input} value={buyerForm.business_id} onChange={(e) => setBuyerForm((prev) => ({ ...prev, business_id: e.target.value }))} placeholder="1234567-8" /></div>
-              <div style={styles.field}><label>Lisätiedot</label><textarea style={styles.textarea} value={buyerForm.notes} onChange={(e) => setBuyerForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder="Erätoiveet, toimitus, huomioita" /></div>
+              }} /> {displayCatchText("Laskutustiedot samat kuin toimitustiedot", locale)}</label></div>
+              <div style={styles.field}><label>{displayCatchText("Laskutusosoite", locale)}</label><input style={styles.input} value={buyerForm.billing_address} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_address: e.target.value }))} placeholder={displayCatchText("Katuosoite", locale)} /></div>
+              <div style={styles.field}><label>{displayCatchText("Laskutus postinumero", locale)}</label><input style={styles.input} value={buyerForm.billing_postcode} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_postcode: e.target.value }))} placeholder="00100" /></div>
+              <div style={styles.field}><label>{displayCatchText("Laskutus kaupunki", locale)}</label><MunicipalitySelect value={buyerForm.billing_city} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_city: e.target.value }))} /></div>
+              <div style={styles.field}><label>{displayCatchText("Laskutussähköposti", locale)}</label><input style={styles.input} type="email" value={buyerForm.billing_email} onChange={(e) => setBuyerForm((prev) => ({ ...prev, billing_email: e.target.value }))} placeholder="laskutus@yritys.fi" /></div>
+              <div style={styles.field}><label>{displayCatchText("Y-tunnus", locale)}</label><input style={styles.input} value={buyerForm.business_id} onChange={(e) => setBuyerForm((prev) => ({ ...prev, business_id: e.target.value }))} placeholder="1234567-8" /></div>
+              <div style={styles.field}><label>{displayCatchText("Lisätiedot", locale)}</label><textarea style={styles.textarea} value={buyerForm.notes} onChange={(e) => setBuyerForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder={displayCatchText("Erätoiveet, toimitus, huomioita", locale)} /></div>
               {userMessage ? <div style={styles.noticeSuccess}>{userMessage}</div> : null}
               <div style={styles.row}>
-                <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveBuyer}>{buyerForm.id ? "Tallenna muutokset" : "Lisää ostaja"}</button>
-                {buyerForm.id ? <button style={styles.button} onClick={resetBuyerForm}>Peruuta muokkaus</button> : null}
+                <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleSaveBuyer}>{displayCatchText(buyerForm.id ? "Tallenna muutokset" : "Lisää ostaja", locale)}</button>
+                {buyerForm.id ? <button style={styles.button} onClick={resetBuyerForm}>{displayCatchText("Peruuta muokkaus", locale)}</button> : null}
               </div>
             </div>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
-              <strong>Ostajarekisteri</strong>
-              {buyers.length === 0 ? <div style={styles.muted}>Ei vielä ostajia.</div> : buyers.map((buyer) => (
+              <strong>{displayCatchText("Ostajarekisteri", locale)}</strong>
+              {buyers.length === 0 ? <div style={styles.muted}>{displayCatchText("Ei vielä ostajia.", locale)}</div> : buyers.map((buyer) => (
                 <div key={buyer.id} style={styles.entry}>
                   <div style={styles.entryHeader}>
                     <div>
                       <div style={styles.entryBadges}>
                         <span style={styles.badge}>{buyer.company_name}</span>
-                        <span style={styles.badge}>{buyerTypesBadgeLabel(buyer.buyer_type)}</span>
+                        <span style={styles.badge}>{locale === "sv" && parseBuyerTypes(buyer.buyer_type).length > 0 ? parseBuyerTypes(buyer.buyer_type).map((type) => displayCatchText(buyerTypeTextLabel(type), locale)).join(" / ") : displayCatchText(buyerTypesBadgeLabel(buyer.buyer_type), locale)}</span>
                         <span style={styles.badge}>{buyer.email}</span>
-                        <span style={styles.badge}>{buyer.is_active ? "Aktiivinen" : "Pois käytöstä"}</span>
+                        <span style={styles.badge}>{displayCatchText(buyer.is_active ? "Aktiivinen" : "Pois käytöstä", locale)}</span>
                         {getOptionalKgLimit(buyer.min_kg) != null ? <span style={styles.badge}>Min {getOptionalKgLimit(buyer.min_kg)} kg</span> : null}
                         {getOptionalKgLimit(buyer.max_kg) != null ? <span style={styles.badge}>Max {getOptionalKgLimit(buyer.max_kg)} kg</span> : null}
                       </div>
                       <div style={styles.muted}>{buyer.contact_name || "-"}{buyer.phone ? ` · ${buyer.phone}` : ""}{buyer.city ? ` · ${buyer.city}` : ""}</div>
                       {buyer.notes ? <div style={styles.muted}>{buyer.notes}</div> : null}
-                      {(buyer.delivery_address || buyer.delivery_postcode || buyer.delivery_city) ? <div style={styles.muted}><strong>Toimitus:</strong> {[buyer.delivery_address, buyer.delivery_postcode, buyer.delivery_city].filter(Boolean).join(", ")}</div> : null}
-                      {(buyer.billing_address || buyer.billing_postcode || buyer.billing_city || buyer.billing_email || buyer.business_id) ? <div style={styles.muted}><strong>Laskutus:</strong> {[buyer.billing_address, buyer.billing_postcode, buyer.billing_city].filter(Boolean).join(", ")}{buyer.billing_email ? ` · ${buyer.billing_email}` : ""}{buyer.business_id ? ` · Y-tunnus ${buyer.business_id}` : ""}</div> : null}
+                      {(buyer.delivery_address || buyer.delivery_postcode || buyer.delivery_city) ? <div style={styles.muted}><strong>{displayCatchText("Toimitus:", locale)}</strong> {[buyer.delivery_address, buyer.delivery_postcode, buyer.delivery_city].filter(Boolean).join(", ")}</div> : null}
+                      {(buyer.billing_address || buyer.billing_postcode || buyer.billing_city || buyer.billing_email || buyer.business_id) ? <div style={styles.muted}><strong>{displayCatchText("Laskutus:", locale)}</strong> {[buyer.billing_address, buyer.billing_postcode, buyer.billing_city].filter(Boolean).join(", ")}{buyer.billing_email ? ` · ${buyer.billing_email}` : ""}{buyer.business_id ? ` · Y-tunnus ${buyer.business_id}` : ""}</div> : null}
                     </div>
                     <div style={styles.row}>
-                      <button style={styles.button} onClick={() => startEditBuyer(buyer)}>Muokkaa</button>
-                      <button style={styles.button} onClick={() => toggleBuyerActive(buyer)}>{buyer.is_active ? "Poista käytöstä" : "Aktivoi"}</button>
+                      <button style={styles.button} onClick={() => startEditBuyer(buyer)}>{displayCatchText("Muokkaa", locale)}</button>
+                      <button style={styles.button} onClick={() => toggleBuyerActive(buyer)}>{displayCatchText(buyer.is_active ? "Poista käytöstä" : "Aktivoi", locale)}</button>
                       <button
                         style={{ ...styles.button, borderColor: "#fca5a5", color: "#b91c1c", background: "#fff1f2" }}
                         onClick={() => deleteBuyer(buyer)}
                       >
-                        Poista kokonaan
+                        {displayCatchText("Poista kokonaan", locale)}
                       </button>
                     </div>
                   </div>
@@ -22817,7 +23375,11 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                 location: pickupLocation,
               }));
               setSavedCatchConsumerSaleEntry(null);
-              setAuthInfo(`Saaliserä julkaistiin vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetty tarjousta.${imageWarning ? `\n${imageWarning}` : ""}\n${notificationError ? "Kuluttajailmoitusten lähetys epäonnistui, mutta erä on julkaistu ja linkki toimii." : `Ilmoitus lähetettiin ${recipients} erää seuranneelle kuluttajalle.`}\nJulkinen linkki: ${listingUrl}`);
+              setAuthInfo(locale === "sv"
+                ? `Fångstpartiet publicerades endast på konsumentmarknadsplatsen. Inget erbjudande skickades till företagsköpare.${imageWarning ? `\n${displayCatchText(imageWarning, locale)}` : ""}\n${notificationError ? "Konsumentmeddelandena kunde inte skickas, men partiet har publicerats och länken fungerar." : `Meddelandet skickades till ${recipients} konsumenter som följer partiet.`}\nOffentlig länk: ${listingUrl}`
+                : locale === "en"
+                ? `The catch was published only on the consumer marketplace. No offer was sent to business buyers.${imageWarning ? `\n${displayCatchText(imageWarning, locale)}` : ""}\n${notificationError ? "Consumer notifications could not be sent, but the batch is published and the link works." : `The notification was sent to ${recipients} consumers following the batch.`}\nPublic link: ${listingUrl}`
+                : `Saaliserä julkaistiin vain kuluttajamarkkinapaikalle. Yritysostajille ei lähetetty tarjousta.${imageWarning ? `\n${imageWarning}` : ""}\n${notificationError ? "Kuluttajailmoitusten lähetys epäonnistui, mutta erä on julkaistu ja linkki toimii." : `Ilmoitus lähetettiin ${recipients} erää seuranneelle kuluttajalle.`}\nJulkinen linkki: ${listingUrl}`);
               setPendingOffersScrollTop(true);
               setRefreshTick((current) => current + 1);
               setActiveTab(CONSUMER_SALES_TAB);
@@ -22853,17 +23415,17 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
             >
               <div style={styles.rowBetween}>
                 <div>
-                  <div style={{ fontSize: 22, fontWeight: 800 }}>Laita kalaerä myyntiin</div>
+                  <div style={{ fontSize: 22, fontWeight: 800 }}>{displayCatchText("Laita kalaerä myyntiin", locale)}</div>
                   <div style={styles.muted}>
-                    {formatSpeciesForSale(catchSaleEntry.species)} · {formatCatchEntryQuantity(catchSaleEntry)}
+                    {displaySpeciesName(formatSpeciesForSale(catchSaleEntry.species), locale)} · {locale === "sv" ? formatCatchEntryQuantity(catchSaleEntry).replace(/ kpl$/, " st") : locale === "en" ? formatCatchEntryQuantity(catchSaleEntry).replace(/ kpl$/, " pcs") : formatCatchEntryQuantity(catchSaleEntry)}
                   </div>
                 </div>
-                <button style={styles.button} type="button" onClick={closeCatchSaleDialog} disabled={catchSaleSaving}>Sulje</button>
+                <button style={styles.button} type="button" onClick={closeCatchSaleDialog} disabled={catchSaleSaving}>{displayCatchText("Sulje", locale)}</button>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: 14, marginTop: 18 }}>
                 <div style={styles.field}>
-                  <label>Yritysmyyntiin tuleva määrä (kg)</label>
+                  <label>{displayCatchText("Yritysmyyntiin tuleva määrä (kg)", locale)}</label>
                   <input
                     style={styles.input}
                     type="text"
@@ -22872,17 +23434,17 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                     onChange={(event) => setCatchSaleDraft((current) => ({ ...current, saleKilos: event.target.value }))}
                     placeholder={String(catchSaleDraft.availableKilos || "")}
                   />
-                  <div style={styles.small}>Vapaana tästä saaliista {Number(catchSaleDraft.availableKilos || 0).toLocaleString("fi-FI")} kg.</div>
+                  <div style={styles.small}>{displayCatchText("Vapaana tästä saaliista", locale)} {Number(catchSaleDraft.availableKilos || 0).toLocaleString("fi-FI")} kg.</div>
                 </div>
                 <div style={styles.field}>
-                  <label>Pakkaustapa</label>
+                  <label>{displayCatchText("Pakkaustapa", locale)}</label>
                   <select style={styles.input} value={catchSaleDraft.packaging} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, packaging: event.target.value }))}>
-                    <option value="">Valitse pakkaustapa</option>
-                    {FISH_PACKAGING_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                    <option value="">{displayCatchText("Valitse pakkaustapa", locale)}</option>
+                    {FISH_PACKAGING_OPTIONS.map((option) => <option key={option} value={option}>{displayCatchText(option, locale)}</option>)}
                   </select>
                 </div>
                 <div style={styles.field}>
-                  <label>Myyntihinta ALV 0 % (€/{getSpeciesPriceUnit(catchSaleEntry.species)})</label>
+                  <label>{displayCatchText("Myyntihinta ALV 0 %", locale)} (€/{getSpeciesPriceUnit(catchSaleEntry.species)})</label>
                   <input
                     style={styles.input}
                     type="text"
@@ -22895,11 +23457,11 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
               </div>
 
               <div style={{ ...styles.field, ...styles.offerBox, marginTop: 16, background: "#f0fdf4", borderColor: "#86efac" }}>
-                <label>Tuotteen tai saaliin kuva (valinnainen)</label>
-                <div style={styles.small}>Kuva näkyy tarjouksen vastaanottaville yritysostajille.</div>
+                <label>{displayCatchText("Tuotteen tai saaliin kuva (valinnainen)", locale)}</label>
+                <div style={styles.small}>{displayCatchText("Kuva näkyy tarjouksen vastaanottaville yritysostajille.", locale)}</div>
                 <div style={{ ...styles.row, alignItems: "center", flexWrap: "wrap", marginTop: 9 }}>
                   <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
-                    {fixedPriceOfferImageFile ? "Vaihda kuva" : "Valitse kuva"}
+                    {displayCatchText(fixedPriceOfferImageFile ? "Vaihda kuva" : "Valitse kuva", locale)}
                     <input type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
                   </label>
                   <label style={{ ...styles.button, display: "inline-flex", alignItems: "center", cursor: "pointer", background: "#ecfdf5", borderColor: "#86efac", color: "#166534" }}>
@@ -22907,24 +23469,24 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                     <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleFixedPriceOfferImageSelection} />
                   </label>
                   {fixedPriceOfferImageFile ? <span style={{ ...styles.small, overflowWrap: "anywhere" }}>{fixedPriceOfferImageFile.name}</span> : null}
-                  {fixedPriceOfferImageFile ? <button type="button" style={styles.button} onClick={() => { setFixedPriceOfferImageFile(null); setFixedPriceOfferImagePreviewUrl(""); }}>Poista kuva</button> : null}
+                  {fixedPriceOfferImageFile ? <button type="button" style={styles.button} onClick={() => { setFixedPriceOfferImageFile(null); setFixedPriceOfferImagePreviewUrl(""); }}>{displayCatchText("Poista kuva", locale)}</button> : null}
                 </div>
-                {fixedPriceOfferImagePreviewUrl ? <img src={fixedPriceOfferImagePreviewUrl} alt="Tarjouskuvan esikatselu" style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #86efac" }} /> : null}
+                {fixedPriceOfferImagePreviewUrl ? <img src={fixedPriceOfferImagePreviewUrl} alt={displayCatchText("Tarjouskuvan esikatselu", locale)} style={{ display: "block", width: "100%", maxWidth: 520, maxHeight: 320, marginTop: 10, objectFit: "cover", borderRadius: 12, border: "1px solid #86efac" }} /> : null}
               </div>
 
               <div style={{ ...styles.offerBox, ...styles.stack, marginTop: 16 }}>
                 <div>
-                  <strong>Tarjouksen vastaanottajat</strong>
-                  <div style={styles.small}>Valitse ostajaryhmät tai lähetä tarjous vain nimetyille ostajille.</div>
+                  <strong>{displayCatchText("Tarjouksen vastaanottajat", locale)}</strong>
+                  <div style={styles.small}>{displayCatchText("Valitse ostajaryhmät tai lähetä tarjous vain nimetyille ostajille.", locale)}</div>
                 </div>
                 <div style={styles.checkboxRow}>
                   <label style={styles.checkboxCard}>
                     <input type="radio" name="savedCatchOfferAudience" checked={catchSaleDraft.offerAudience === "groups"} onChange={() => setCatchSaleDraft((current) => ({ ...current, offerAudience: "groups", selectedBuyerIds: [] }))} />
-                    Ostajaryhmille
+                    {displayCatchText("Ostajaryhmille", locale)}
                   </label>
                   <label style={styles.checkboxCard}>
                     <input type="radio" name="savedCatchOfferAudience" checked={catchSaleDraft.offerAudience === "selected"} onChange={() => setCatchSaleDraft((current) => ({ ...current, offerAudience: "selected", offerToShops: false, offerToRestaurants: false, offerToWholesalers: false }))} />
-                    Vain tietyille ostajille
+                    {displayCatchText("Vain tietyille ostajille", locale)}
                   </label>
                 </div>
                 {catchSaleDraft.offerAudience === "selected" ? (
@@ -22938,9 +23500,9 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                         setCatchSaleDraft((current) => ({ ...current, selectedBuyerIds: Array.from(new Set([...current.selectedBuyerIds, buyerId])) }));
                       }}
                     >
-                      <option value="">Valitse ostaja</option>
+                      <option value="">{displayCatchText("Valitse ostaja", locale)}</option>
                       {(buyers || []).filter((buyer) => buyer.is_active && !catchSaleDraft.selectedBuyerIds.includes(String(buyer.id))).map((buyer) => (
-                        <option key={buyer.id} value={String(buyer.id)}>{buyer.company_name || buyer.email || "Nimetön ostaja"}</option>
+                        <option key={buyer.id} value={String(buyer.id)}>{buyer.company_name || buyer.email || displayCatchText("Nimetön ostaja", locale)}</option>
                       ))}
                     </select>
                     {catchSaleDraft.selectedBuyerIds.map((buyerId) => {
@@ -22948,37 +23510,37 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                       return buyer ? (
                         <div key={buyerId} style={{ ...styles.checkboxCard, justifyContent: "space-between" }}>
                           <strong>{buyer.company_name || buyer.email}</strong>
-                          <button style={styles.button} type="button" onClick={() => setCatchSaleDraft((current) => ({ ...current, selectedBuyerIds: current.selectedBuyerIds.filter((id) => id !== buyerId) }))}>Poista</button>
+                          <button style={styles.button} type="button" onClick={() => setCatchSaleDraft((current) => ({ ...current, selectedBuyerIds: current.selectedBuyerIds.filter((id) => id !== buyerId) }))}>{displayCatchText("Poista", locale)}</button>
                         </div>
                       ) : null;
                     })}
                   </div>
                 ) : (
                   <div style={styles.checkboxRow}>
-                    <label style={styles.checkboxCard}><input type="checkbox" checked={catchSaleDraft.offerToShops} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, offerToShops: event.target.checked }))} /> Kauppoihin</label>
-                    <label style={styles.checkboxCard}><input type="checkbox" checked={catchSaleDraft.offerToRestaurants} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, offerToRestaurants: event.target.checked }))} /> Ravintoloihin</label>
-                    <label style={styles.checkboxCard}><input type="checkbox" checked={catchSaleDraft.offerToWholesalers} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, offerToWholesalers: event.target.checked }))} /> Tukkuihin</label>
+                    <label style={styles.checkboxCard}><input type="checkbox" checked={catchSaleDraft.offerToShops} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, offerToShops: event.target.checked }))} /> {displayCatchText("Kauppoihin", locale)}</label>
+                    <label style={styles.checkboxCard}><input type="checkbox" checked={catchSaleDraft.offerToRestaurants} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, offerToRestaurants: event.target.checked }))} /> {displayCatchText("Ravintoloihin", locale)}</label>
+                    <label style={styles.checkboxCard}><input type="checkbox" checked={catchSaleDraft.offerToWholesalers} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, offerToWholesalers: event.target.checked }))} /> {displayCatchText("Tukkuihin", locale)}</label>
                   </div>
                 )}
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 14, marginTop: 16 }}>
                 <div style={styles.field}>
-                  <label>Toimitustapa</label>
+                  <label>{displayCatchText("Toimitustapa", locale)}</label>
                   <select style={styles.input} value={catchSaleDraft.deliveryMethod} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, deliveryMethod: event.target.value }))}>
-                    {fishermanDeliveryMethods.map((method) => <option key={method} value={method}>{method}</option>)}
+                    {fishermanDeliveryMethods.map((method) => <option key={method} value={method}>{displayCatchText(method, locale)}</option>)}
                   </select>
                 </div>
                 <div style={styles.field}>
-                  <label>{catchSaleDraft.deliveryMethod === "Nouto" ? "Nouto-osoite" : "Toimitusalue"}</label>
-                  <input style={styles.input} value={catchSaleDraft.deliveryArea} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, deliveryArea: event.target.value }))} placeholder={catchSaleDraft.deliveryMethod === "Nouto" ? getDefaultProfilePickupAddress(profile) || "Nouto-osoite" : "Esim. Etelä-Savo"} />
+                  <label>{displayCatchText(catchSaleDraft.deliveryMethod === "Nouto" ? "Nouto-osoite" : "Toimitusalue", locale)}</label>
+                  <input style={styles.input} value={catchSaleDraft.deliveryArea} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, deliveryArea: event.target.value }))} placeholder={catchSaleDraft.deliveryMethod === "Nouto" ? getDefaultProfilePickupAddress(profile) || displayCatchText("Nouto-osoite", locale) : (locale === "sv" ? "T.ex. Södra Savolax" : locale === "en" ? "E.g. Etelä-Savo" : "Esim. Etelä-Savo")} />
                 </div>
                 <div style={styles.field}>
-                  <label>Toimituskustannus €</label>
+                  <label>{displayCatchText("Toimituskustannus €", locale)}</label>
                   <input style={styles.input} type="text" inputMode="decimal" value={catchSaleDraft.deliveryCost} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, deliveryCost: event.target.value }))} placeholder="0" />
                 </div>
                 <div style={styles.field}>
-                  <label>Aikaisin toimituspäivä</label>
+                  <label>{displayCatchText("Aikaisin toimituspäivä", locale)}</label>
                   <input style={{ ...styles.input, ...styles.dateInput }} type="date" value={catchSaleDraft.earliestDeliveryDate} onChange={(event) => setCatchSaleDraft((current) => ({ ...current, earliestDeliveryDate: event.target.value }))} />
                 </div>
               </div>
@@ -22991,9 +23553,9 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
                   onClick={handlePutSavedCatchOnSale}
                   disabled={catchSaleSaving}
                 >
-                  {catchSaleSaving ? "Asetetaan myyntiin..." : "Laita erä myyntiin ja lähetä tarjous"}
+                  {displayCatchText(catchSaleSaving ? "Asetetaan myyntiin..." : "Laita erä myyntiin ja lähetä tarjous", locale)}
                 </button>
-                <button type="button" style={styles.button} onClick={closeCatchSaleDialog} disabled={catchSaleSaving}>Peruuta</button>
+                <button type="button" style={styles.button} onClick={closeCatchSaleDialog} disabled={catchSaleSaving}>{displayCatchText("Peruuta", locale)}</button>
               </div>
             </div>
           </div>

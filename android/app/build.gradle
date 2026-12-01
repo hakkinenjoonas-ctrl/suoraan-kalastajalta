@@ -7,14 +7,8 @@ android {
         applicationId "fi.suoraankalastajalta.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 33
-        versionName "1.0.32"
-        // Sisällytä natiivikirjastojen symbolit AAB-pakettiin. Ne eivät päädy
-        // käyttäjän sovellukseen, vaan mahdollistavat kaatumisraporttien
-        // tarkan tulkinnan Google Play Consolessa.
-        ndk {
-            debugSymbolLevel 'FULL'
-        }
+        versionCode 35
+        versionName "1.0.34"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -26,6 +20,12 @@ android {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Sisällytä natiivikirjastojen symbolit release-AAB:hen. Ne eivät
+            // päädy käyttäjän sovellukseen, vaan parantavat kaatumis- ja
+            // ANR-raporttien tulkintaa Google Play Consolessa.
+            ndk {
+                debugSymbolLevel 'FULL'
+            }
         }
     }
 }
@@ -43,6 +43,7 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.android.billingclient:billing:9.1.0"
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

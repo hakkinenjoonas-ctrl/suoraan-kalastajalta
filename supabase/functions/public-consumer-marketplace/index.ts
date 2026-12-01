@@ -10,7 +10,7 @@ Deno.serve(async (request) => {
     const client = createClient(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "");
     const { data, error } = await client
       .from("consumer_listings")
-      .select("id, seller_user_id, catch_entry_id, batch_id, species, product_name, description, seller_name, municipality, pickup_location, catch_date, vat_rate, image_url, cold_storage, is_thawed, pickup_start, pickup_end, order_deadline, payment_methods, status, created_at, variants:consumer_listing_variants(id, sale_unit_type, label, package_size_kg, unit_price_including_vat, min_weight_kg, max_weight_kg, price_per_kg_including_vat, available_units, sort_order)")
+      .select("id, seller_user_id, catch_entry_id, batch_id, species, product_name, product_category, description, seller_name, municipality, pickup_location, catch_date, vat_rate, image_url, cold_storage, is_thawed, pickup_start, pickup_end, order_deadline, payment_methods, status, created_at, traceability_snapshot, variants:consumer_listing_variants(id, sale_unit_type, label, package_size_kg, unit_price_including_vat, min_weight_kg, max_weight_kg, price_per_kg_including_vat, available_units, sort_order)")
       .eq("status", "published")
       .gt("order_deadline", new Date().toISOString())
       .order("created_at", { ascending: false });
@@ -30,8 +30,14 @@ Deno.serve(async (request) => {
     if (catchError) throw catchError;
     const sellersById = new Map((sellerProfiles || []).map((profile) => [profile.id, profile]));
     const catchesById = new Map((catchEntries || []).map((entry) => [entry.id, entry]));
-    const listings = (data || []).map((listing) => ({
-      ...Object.fromEntries(Object.entries(listing).filter(([key]) => key !== "seller_user_id")),
+    const listings = (data || []).map((listing) => {
+      const traceability = listing.traceability_snapshot && typeof listing.traceability_snapshot === "object"
+        ? listing.traceability_snapshot as Record<string, unknown>
+        : {};
+      const currentCatch = catchesById.get(listing.catch_entry_id);
+      const traceabilityValue = (key: string) => String(traceability[key] || "");
+      return {
+      ...Object.fromEntries(Object.entries(listing).filter(([key]) => key !== "seller_user_id" && key !== "traceability_snapshot")),
       seller_name: sellersById.get(listing.seller_user_id)?.company_name || listing.seller_name,
       seller_business_id: sellersById.get(listing.seller_user_id)?.business_id || "",
       seller_address: sellersById.get(listing.seller_user_id)?.address || "",
@@ -40,13 +46,14 @@ Deno.serve(async (request) => {
       seller_email: sellersById.get(listing.seller_user_id)?.contact_email || sellersById.get(listing.seller_user_id)?.email || "",
       seller_phone: sellersById.get(listing.seller_user_id)?.phone || "",
       seller_is_trader: true,
-      catch_area: [catchesById.get(listing.catch_entry_id)?.area, catchesById.get(listing.catch_entry_id)?.spot].filter(Boolean).join(" / "),
-      fishing_gear: catchesById.get(listing.catch_entry_id)?.gear || "",
-      production_method: catchesById.get(listing.catch_entry_id)?.water_type === "meri" ? "Pyydetty merestä" : catchesById.get(listing.catch_entry_id)?.water_type === "makea" ? "Pyydetty sisävesiltä" : "Luonnonvarainen, pyydetty kala",
+      catch_area: [traceabilityValue("area") || currentCatch?.area, traceabilityValue("spot") || currentCatch?.spot].filter(Boolean).join(" / "),
+      fishing_gear: traceabilityValue("gear") || currentCatch?.gear || "",
+      production_method: (traceabilityValue("water_type") || currentCatch?.water_type) === "meri" ? "Pyydetty merestä" : (traceabilityValue("water_type") || currentCatch?.water_type) === "makea" ? "Pyydetty sisävesiltä" : "Luonnonvarainen, pyydetty kala",
       variants: (listing.variants || [])
         .filter((variant) => Number(variant.available_units || 0) > 0)
         .sort((left, right) => Number(left.sort_order || 0) - Number(right.sort_order || 0)),
-    })).filter((listing) => listing.variants.length > 0);
+    };
+    }).filter((listing) => listing.variants.length > 0);
     return json(200, { listings });
   } catch (error) {
     return json(500, { error: String(error?.message || error || "Kalaerien haku epäonnistui") });

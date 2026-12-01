@@ -2,7 +2,30 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App.jsx";
 import ConsumerApp from "./public/ConsumerApp.jsx";
+import MarketingSite from "./public/MarketingSite.jsx";
+import LegalPages from "./public/LegalPages.jsx";
 import { isConsumerMarketplaceRequested } from "./lib/consumerMarketplace.js";
+import { I18nProvider } from "./lib/i18n.jsx";
+
+function isMarketingSiteRequested(locationLike = typeof window !== "undefined" ? window.location : null) {
+  if (!locationLike) return false;
+  const pathname = String(locationLike.pathname || "/").replace(/\/+$/, "") || "/";
+  return pathname === "/esittely";
+}
+
+function getPublicInfoPageRequested(locationLike = typeof window !== "undefined" ? window.location : null) {
+  if (!locationLike) return null;
+  let pathname = String(locationLike.pathname || "/");
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    // Keep the original path if it cannot be decoded.
+  }
+  pathname = pathname.replace(/\/+$/, "") || "/";
+  if (pathname === "/tietosuojaseloste-ja-käyttöehdot") return "legal";
+  if (pathname === "/tilin-poisto") return "account-deletion";
+  return null;
+}
 
 class AppErrorBoundary extends React.Component {
   constructor(props) {
@@ -96,10 +119,16 @@ class AppErrorBoundary extends React.Component {
   }
 }
 
+const publicInfoPage = getPublicInfoPageRequested();
+
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <AppErrorBoundary>
-      {isConsumerMarketplaceRequested() ? <ConsumerApp /> : <App />}
+      {publicInfoPage ? <LegalPages page={publicInfoPage} /> : isMarketingSiteRequested() ? <MarketingSite /> : (
+        <I18nProvider>
+          {isConsumerMarketplaceRequested() ? <ConsumerApp /> : <App />}
+        </I18nProvider>
+      )}
     </AppErrorBoundary>
   </React.StrictMode>
 );
