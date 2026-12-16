@@ -16,5 +16,6 @@ describe("consumer seller panel language", () => {
     const html = renderToStaticMarkup(<I18nProvider><ConsumerSellerPanel profile={{ id: "test-fisher" }} /></I18nProvider>);
     expect(html).toContain(title);
     expect(html).toContain(loading);
+    expect(html).toContain({ "en-GB": "New sales listing", "sv-FI": "Ny försäljningsannons", "fi-FI": "Uusi myynti-ilmoitus" }[language]);
   });
 });

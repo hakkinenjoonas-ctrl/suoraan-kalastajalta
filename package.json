@@ -28,7 +28,6 @@
     "@capacitor/push-notifications": "^8.0.3",
     "@capacitor/share": "^8.0.1",
     "@suoraan-kalastajalta/apple-storekit": "file:plugins/apple-storekit",
-    "@suoraan-kalastajalta/product-label-text": "file:plugins/product-label-text",
     "@supabase/supabase-js": "^2.49.8",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",

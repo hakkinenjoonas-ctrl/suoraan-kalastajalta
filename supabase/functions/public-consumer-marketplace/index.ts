@@ -19,7 +19,7 @@ Deno.serve(async (request) => {
     const { data: sellerProfiles, error: sellerError } = sellerIds.length > 0
       ? await client
         .from("profiles")
-        .select("id, company_name, display_name, business_id, address, postcode, city, contact_email, email, phone")
+        .select("id, company_name, company_introduction, display_name, business_id, address, postcode, city, contact_email, email, phone")
         .in("id", sellerIds)
       : { data: [], error: null };
     if (sellerError) throw sellerError;
@@ -39,6 +39,7 @@ Deno.serve(async (request) => {
       return {
       ...Object.fromEntries(Object.entries(listing).filter(([key]) => key !== "seller_user_id" && key !== "traceability_snapshot")),
       seller_name: sellersById.get(listing.seller_user_id)?.company_name || listing.seller_name,
+      seller_introduction: String(sellersById.get(listing.seller_user_id)?.company_introduction || "").trim(),
       seller_business_id: sellersById.get(listing.seller_user_id)?.business_id || "",
       seller_address: sellersById.get(listing.seller_user_id)?.address || "",
       seller_postcode: sellersById.get(listing.seller_user_id)?.postcode || "",

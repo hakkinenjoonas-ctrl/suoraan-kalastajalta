@@ -32,5 +32,70 @@
       "source": "/(.*)",
       "destination": "/index.html"
     }
+  ],
+  "headers": [
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/esittely",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/etusivu",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/sovellus",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/sovellus>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/kuluttaja",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/kuluttaja>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/tietosuojaseloste-ja-käyttöehdot",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/tietosuojaseloste-ja-käyttöehdot>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/tilin-poisto",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://suoraankalastajalta.fi/tilin-poisto>; rel=\"canonical\""
+        }
+      ]
+    }
   ]
 }

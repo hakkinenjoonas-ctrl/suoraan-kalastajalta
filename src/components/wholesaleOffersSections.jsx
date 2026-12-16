@@ -21,14 +21,14 @@ function isCrayfishOfferSummary(summary) {
     text.includes("astacus astacus");
 }
 
-function getCrayfishCountDisplay(summary) {
+function getCrayfishCountDisplay(summary, locale) {
   const countMatch = String(summary || "").match(/(\d+(?:[.,]\d+)?)\s*kpl/i);
-  return countMatch ? `${String(countMatch[1]).replace(".", ",")} kpl` : null;
+  return countMatch ? `${String(countMatch[1]).replace(".", ",")} ${displayCatchText("kpl", locale)}` : null;
 }
 
-function getOfferAmountDisplay(offer, fallbackValue) {
+function getOfferAmountDisplay(offer, fallbackValue, locale) {
   if (isCrayfishOfferSummary(offer?.species_summary)) {
-    return getCrayfishCountDisplay(offer?.species_summary) || `${fallbackValue} kg`;
+    return getCrayfishCountDisplay(offer?.species_summary, locale) || `${fallbackValue} kg`;
   }
   return `${fallbackValue} kg`;
 }
@@ -244,9 +244,9 @@ export function LinkedBuyerOfferCard({
       {isMixedOffer(linkedBuyerOffer)
         ? getOfferSummaryBatchItems(linkedBuyerOffer.species_summary).map((item) => (
           <div key={`${linkedBuyerOffer.id}-${item.batchId || item.label}`} style={{ ...styles.entry, background: "#fff", padding: 12 }}>
-            <div style={styles.muted}><strong>{displayOfferSpeciesText(item.label || "Erä", locale)}</strong></div>
+            <div style={styles.muted}><strong>{displayCatchText(displayOfferSpeciesText(item.label || "Erä", locale), locale)}</strong></div>
             {item.catchDate ? <div style={styles.muted}><strong>{displayCatchText("Pyyntipäivämäärä:", locale)}</strong> {formatFinnishDate(item.catchDate)}</div> : null}
-            {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+            {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
           </div>
         ))
         : (
@@ -254,7 +254,7 @@ export function LinkedBuyerOfferCard({
             {getOfferSummaryBatchItems(linkedBuyerOffer.species_summary)[0]?.catchDate ? <div style={styles.muted}><strong>{displayCatchText("Pyyntipäivämäärä:", locale)}</strong> {formatFinnishDate(getOfferSummaryBatchItems(linkedBuyerOffer.species_summary)[0].catchDate)}</div> : null}
           </>
         )}
-      <div style={styles.muted}><strong>{displayCatchText("Ostaja:", locale)}</strong> {shouldRevealBuyerIdentity(linkedBuyerOffer.status) ? (linkedBuyerOffer.buyer_company_name || linkedBuyerOffer.buyer_email || "Ostaja") : buyerTypeLabel(linkedBuyerOffer.buyer_type)}</div>
+      <div style={styles.muted}><strong>{displayCatchText("Ostaja:", locale)}</strong> {shouldRevealBuyerIdentity(linkedBuyerOffer.status) ? (linkedBuyerOffer.buyer_company_name || linkedBuyerOffer.buyer_email || displayCatchText("Ostaja", locale)) : buyerTypeLabel(linkedBuyerOffer.buyer_type)}</div>
       {linkedBuyerOffer.buyer_message ? <div style={styles.muted}><strong>{displayCatchText("Viesti:", locale)}</strong> {linkedBuyerOffer.buyer_message}</div> : null}
       <div style={styles.muted}>{displayCatchText("Tarjous näkyy myös alempana ostajien vastauksissa ja erän omassa tarjouslistassa.", locale)}</div>
     </div>
@@ -414,14 +414,14 @@ export function BuyerResponsesSection({
                 <div style={styles.entryBadges}>
                   {isLinkedOffer ? <span style={{ ...styles.badge, background: "#dbeafe", borderColor: "#93c5fd", color: "#1d4ed8" }}>{displayCatchText("Avattu linkistä", locale)}</span> : null}
                   <span style={buyerStatusBadgeStyle(offer.status, styles.badge)}>{displayCatchText(buyerStatusLabel(offer.status), locale)}</span>
-                  <span style={styles.badge}>{revealIdentity ? (offer.buyer_company_name || offer.buyer_email || "Ostaja") : buyerTypeLabel(offer.buyer_type)}</span>
+                  <span style={styles.badge}>{revealIdentity ? (offer.buyer_company_name || offer.buyer_email || displayCatchText("Ostaja", locale)) : buyerTypeLabel(offer.buyer_type)}</span>
                 </div>
               </div>
               <div>
                 <OfferHeadlineBlock
                   title={isMixedOffer(offer) ? "Monilajinen erä" : (formatSpeciesSummaryText(offer.species_summary, { hideCatchDate: true, hideTraceability: true }) || "Kalaerä")}
                   date={formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary)) || "-"}
-                  quantity={getOfferAmountDisplay(offer, offer.total_kilos)}
+                  quantity={getOfferAmountDisplay(offer, offer.total_kilos, locale)}
                   accent={isAccepted ? "#0f766e" : "#0f172a"}
                   background={isAccepted ? "#f0fdfa" : "#f8fafc"}
                 />
@@ -430,23 +430,23 @@ export function BuyerResponsesSection({
                 {isMixedOffer(offer)
                   ? getOfferSummaryBatchItems(offer.species_summary).map((item) => (
                     <div key={`${offer.id}-${item.batchId || item.label}`} style={{ ...styles.entry, background: "#fff", padding: 12, marginTop: 8, marginBottom: 8 }}>
-                      <div style={styles.muted}><strong>{displayOfferSpeciesText(item.label || "Erä", locale)}</strong></div>
+                      <div style={styles.muted}><strong>{displayCatchText(displayOfferSpeciesText(item.label || "Erä", locale), locale)}</strong></div>
                       {item.catchDate ? <div style={styles.muted}><strong>{displayCatchText("Pyyntipäivämäärä:", locale)}</strong> {formatFinnishDate(item.catchDate)}</div> : null}
-                      {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                      {item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
                     </div>
                   ))
                   : (
                     <>
                     </>
                   )}
-                {!isMixedOffer(offer) && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
-                <div style={styles.muted}><strong>{displayCatchText("Määrä:", locale)}</strong> {getOfferAmountDisplay(offer, offer.total_kilos)}</div>
+                {!isMixedOffer(offer) && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                <div style={styles.muted}><strong>{displayCatchText("Määrä:", locale)}</strong> {getOfferAmountDisplay(offer, offer.total_kilos, locale)}</div>
                 <CounterOfferHighlight
                   offer={offer}
                   netPriceLabel={netPriceLabel}
                   grossPriceLabel={grossPriceLabel}
                 />
-                {offer.reserved_kilos !== "" && offer.reserved_kilos != null ? <div style={styles.muted}><strong>{displayCatchText("Varattu:", locale)}</strong> {getOfferAmountDisplay(offer, offer.reserved_kilos)}</div> : null}
+                {offer.reserved_kilos !== "" && offer.reserved_kilos != null ? <div style={styles.muted}><strong>{displayCatchText("Varattu:", locale)}</strong> {getOfferAmountDisplay(offer, offer.reserved_kilos, locale)}</div> : null}
                 {(isMixedOffer(offer) ? parseMixedCounterOfferMessage(offer.buyer_message).message : offer.buyer_message) ? <div style={{ ...styles.muted, whiteSpace: "pre-wrap" }}><strong>{displayCatchText("Viesti:", locale)}</strong> {isMixedOffer(offer) ? parseMixedCounterOfferMessage(offer.buyer_message).message : offer.buyer_message}</div> : null}
                 {revealIdentity ? <div style={styles.muted}><strong>{displayCatchText("Ostaja:", locale)}</strong> {offer.buyer_company_name || offer.buyer_contact_name || offer.buyer_email || "-"}</div> : null}
                 {revealIdentity && offer.buyer_business_id ? <div style={styles.muted}><strong>{displayCatchText("Y-tunnus:", locale)}</strong> {offer.buyer_business_id}</div> : null}
@@ -461,7 +461,7 @@ export function BuyerResponsesSection({
                 ) : null}
                 {isBuyerOfferAccepted(offer.status) ? (
                   <div style={styles.muted}>
-                    <strong>{displayCatchText("Laskutus:", locale)}</strong> {displayCatchText("Tiedot tästä kaupasta siirtyvät Laskutus-välilehdelle heti kun ostaja on vahvistanut erän vastaanotetuksi. Siellä voit muodostaa laskun ostajalle. Suoraan Kalastajalta perii 3 % komission hyväksytyistä kaupoista ja laskuttaa komissiot kuukausittain.", locale)}
+                    <strong>{displayCatchText("Laskutus:", locale)}</strong> {displayCatchText("Tiedot tästä kaupasta siirtyvät Laskutus-välilehdelle heti kun ostaja on vahvistanut erän vastaanotetuksi. Siellä voit muodostaa laskun ostajalle. Suoraan Kalastajalta perii hyväksytyistä yrityskaupoista 3 % komission + ALV. Komissiot laskutetaan käyttöehtojen mukaisesti.", locale)}
                   </div>
                 ) : null}
                 {isAccepted && canManageBuyerOffer(offer) && onCreateDeliveryNote ? (
@@ -562,7 +562,7 @@ export function OfferedEntriesDetailsSection({
                   </div>
                   <div style={styles.muted}>{formatFinnishDate(entry.date)} · {entry.area}{entry.municipality ? ` · ${entry.municipality}` : ""}{entry.spot ? ` / ${entry.spot}` : ""}</div>
                   {entry.landingPlace ? <div style={styles.muted}>{displayCatchText("Purkamispaikka:", locale)} {entry.landingPlace}</div> : null}
-                  {entry.batchId ? <div style={styles.qrBlock}><img src={getBatchQrImageUrl(entry.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                  {entry.batchId ? <div style={styles.qrBlock}><img src={getBatchQrImageUrl(entry.batchId)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
                   <div style={styles.muted}>{displayCatchText("Pyydys", locale)}: {formatCatchGearDisplay(entry, locale)}</div>
                   {entry.gearCount ? <div style={styles.muted}>{displayCatchText("Pyydysten määrä", locale)}: {entry.gearCount}</div> : null}
                   {entry.fishingDurationDays ? <div style={styles.muted}>{displayCatchText("Pyyntiaika", locale)}: {entry.fishingDurationDays}</div> : null}
@@ -613,7 +613,7 @@ export function OfferedEntriesDetailsSection({
                           <span style={styles.badge}>{displayCatchText("Anonyymi ostajaehdokas", locale)}</span>
                           <span style={styles.badge}>{euro(getEffectiveOfferPrice(offer) || 0)} / kg {displayCatchText("ALV", locale)} 0 %</span>
                           <span style={styles.badge}>{grossPriceLabel(getEffectiveOfferPrice(offer) || 0)} {displayCatchText("sis. ALV", locale)} {(FISH_VAT_RATE * 100).toLocaleString("fi-FI", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %</span>
-                          <span style={styles.badge}>{offer.status}</span>
+                          <span style={styles.badge}>{displayCatchText(buyerStatusLabel(offer.status), locale)}</span>
                         </div>
                         <div style={styles.muted}>{displayCatchText("Tarjous on tallennettu anonyymisti ilman vastaanottajan tunnistetietoja tähän näkymään.", locale)}</div>
                         {offer.message ? <div style={styles.muted}>{offer.message}</div> : null}
@@ -644,7 +644,7 @@ export function OfferedEntriesDetailsSection({
                       const isAccepted = isBuyerOfferAccepted(offer.status);
                       const showTraceability = isAccepted;
                       const revealIdentity = shouldRevealBuyerIdentity(offer.status);
-                      const buyerIdentity = revealIdentity ? (offer.buyer_company_name || offer.buyer_email || "Ostaja") : buyerTypeLabel(offer.buyer_type);
+                      const buyerIdentity = revealIdentity ? (offer.buyer_company_name || offer.buyer_email || displayCatchText("Ostaja", locale)) : buyerTypeLabel(offer.buyer_type);
                       const isLinkedOffer = requestedOfferId && offer.id === requestedOfferId;
                       const buyerProfile = buyers.find(
                         (buyer) => buyer.id === offer.buyer_id || buyer.email === (offer.buyer_email || "").toLowerCase(),
@@ -687,7 +687,7 @@ export function OfferedEntriesDetailsSection({
                               <OfferHeadlineBlock
                                 title={isMixedOffer(offer) ? "Monilajinen erä" : (formatSpeciesSummaryText(offer.species_summary, { hideCatchDate: true, hideTraceability: true }) || "Kalaerä")}
                                 date={formatFinnishDateList(getOfferSummaryCatchDates(offer.species_summary)) || "-"}
-                                quantity={getOfferAmountDisplay(offer, offer.total_kilos)}
+                                quantity={getOfferAmountDisplay(offer, offer.total_kilos, locale)}
                                 accent={isAccepted ? "#166534" : "#0f172a"}
                                 background={isAccepted ? "#f0fdf4" : "#f8fafc"}
                               />
@@ -698,17 +698,17 @@ export function OfferedEntriesDetailsSection({
                               {isMixedOffer(offer)
                                 ? getOfferSummaryBatchItems(offer.species_summary).map((item) => (
                                   <div key={`${offer.id}-${item.batchId || item.label}`} style={{ ...styles.entry, background: "#fff", padding: 12, marginTop: 8, marginBottom: 8 }}>
-                                    <div style={styles.muted}><strong>{displayOfferSpeciesText(item.label || "Erä", locale)}</strong></div>
+                                    <div style={styles.muted}><strong>{displayCatchText(displayOfferSpeciesText(item.label || "Erä", locale), locale)}</strong></div>
                                     {item.catchDate ? <div style={styles.muted}><strong>{displayCatchText("Pyyntipäivämäärä:", locale)}</strong> {formatFinnishDate(item.catchDate)}</div> : null}
-                                    {showTraceability && item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                                    {showTraceability && item.batchId ? <div style={{ ...styles.qrBlock, marginTop: 8 }}><img src={getBatchQrImageUrl(item.batchId)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
                                   </div>
                                 ))
                                 : (
                                   <>
                                   </>
                                 )}
-                              {!isMixedOffer(offer) && showTraceability && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt="QR-koodi erälle" style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
-                              <div style={styles.muted}><strong>{displayCatchText("Määrä:", locale)}</strong> {getOfferAmountDisplay(offer, offer.total_kilos)}</div>
+                              {!isMixedOffer(offer) && showTraceability && offer.batch_id ? <div style={{ ...styles.qrBlock, marginTop: 8, marginBottom: 8 }}><img src={getBatchQrImageUrl(offer.batch_id)} alt={displayCatchText("QR-koodi erälle", locale)} style={styles.qrImage} /><div style={styles.small}>{displayCatchText("QR-koodi erälle", locale)}</div></div> : null}
+                              <div style={styles.muted}><strong>{displayCatchText("Määrä:", locale)}</strong> {getOfferAmountDisplay(offer, offer.total_kilos, locale)}</div>
                               <div style={styles.muted}><strong>{displayCatchText("Alue:", locale)}</strong> {offer.area || "-"}{entry.municipality ? ` · ${entry.municipality}` : ""}{offer.spot ? ` / ${offer.spot}` : ""}</div>
                             </div>
                             <div>
@@ -719,7 +719,7 @@ export function OfferedEntriesDetailsSection({
                               />
                               {isBuyerOfferAccepted(offer.status) ? <div style={styles.muted}><strong>{displayCatchText("Kaupan arvo:", locale)}</strong> {euro(calculateCommissionDetails(offer).tradeValue)}</div> : null}
                               {isBuyerOfferAccepted(offer.status) ? <div style={styles.muted}><strong>{displayCatchText("Komissio", locale)} ({(COMMISSION_RATE * 100).toFixed(1)} %):</strong> {euro(calculateCommissionDetails(offer).commissionValue)}</div> : null}
-                              <div style={styles.muted}><strong>{displayCatchText("Varattu:", locale)}</strong> {offer.reserved_kilos !== "" && offer.reserved_kilos != null ? getOfferAmountDisplay(offer, offer.reserved_kilos) : "-"}</div>
+                              <div style={styles.muted}><strong>{displayCatchText("Varattu:", locale)}</strong> {offer.reserved_kilos !== "" && offer.reserved_kilos != null ? getOfferAmountDisplay(offer, offer.reserved_kilos, locale) : "-"}</div>
                               <div style={styles.muted}><strong>{displayCatchText("Pyydys:", locale)}</strong> {formatCatchGearDisplay(entry)}</div>
                             </div>
                           </div>

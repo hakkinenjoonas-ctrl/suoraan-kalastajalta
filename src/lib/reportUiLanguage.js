@@ -1,5 +1,18 @@
 // Translate validator output only when showing it; identifiers and report data stay unchanged.
 const swedishIssues = {
+  "pyyntipäivä": "fångstdatum saknas",
+  "ICES-osa-alue": "ICES-delområde saknas",
+  "tilastoruutu": "statistikruta saknas",
+  "meripyydyskoodi": "redskapskod för havsområdet saknas",
+  "aluksen pituusluokka": "fartygets längdklass saknas",
+  "aluksen rekisteritunnus": "fartygets registreringsnummer saknas",
+  "vahvistettu FAO-lajikoodi": "bekräftad FAO-artkod saknas",
+  "lohi ja turska ilmoitetaan purkamisilmoituksella": "lax och torsk anmäls med landningsdeklaration",
+  "pyydysten lukumäärän pitää olla positiivinen kokonaisluku": "antal redskap ska vara ett positivt heltal",
+  "pyyntipäivien määrän pitää olla suurempi kuin nolla": "antal fiskedagar ska vara större än noll",
+  "kalastusaikaa ei ilmoiteta rysäkalastuksessa": "fisketid anges inte vid fiske med ryssja",
+  "kalastusajan pitää olla suurempi kuin nolla tuntia": "fisketiden ska vara större än noll timmar",
+
   "kalastuspäivä": "fiskedatum saknas", "kalastamisalue": "fiskeområde saknas", "paikkakunta": "ort saknas", "purkamispaikka": "landningsplats saknas", "alus tai kalastus ilman alusta -valinta": "fartyg eller val av fiske utan fartyg saknas",
   "valitse voimassa oleva sisävesien pyydys": "välj ett giltigt insjöfiskeredskap", "pyydysten määrä puuttuu": "antal redskap saknas", "pyydysten määrän pitää olla positiivinen kokonaisluku": "antal redskap ska vara ett positivt heltal",
   "pyyntiaika puuttuu": "fisketid saknas", "pyyntipäivät puuttuvat": "fiskedagar saknas", "pyyntipäivien pitää olla positiivinen luku": "antal fiskedagar ska vara positivt", "pyyntiaika annetaan muodossa hh:mm": "ange fisketiden som tt:mm",
@@ -9,6 +22,19 @@ const swedishIssues = {
 };
 
 const englishIssues = {
+  "pyyntipäivä": "catch date missing",
+  "ICES-osa-alue": "ICES subdivision missing",
+  "tilastoruutu": "statistical rectangle missing",
+  "meripyydyskoodi": "marine gear code missing",
+  "aluksen pituusluokka": "vessel length class missing",
+  "aluksen rekisteritunnus": "vessel registration identifier missing",
+  "vahvistettu FAO-lajikoodi": "verified FAO species code missing",
+  "lohi ja turska ilmoitetaan purkamisilmoituksella": "salmon and cod are reported using a landing declaration",
+  "pyydysten lukumäärän pitää olla positiivinen kokonaisluku": "the number of fishing gear must be a positive integer",
+  "pyyntipäivien määrän pitää olla suurempi kuin nolla": "the number of fishing days must be greater than zero",
+  "kalastusaikaa ei ilmoiteta rysäkalastuksessa": "fishing hours are not reported for fyke-net fishing",
+  "kalastusajan pitää olla suurempi kuin nolla tuntia": "fishing hours must be greater than zero",
+
   "kalastuspäivä": "fishing date missing", "kalastamisalue": "fishing area missing", "paikkakunta": "municipality missing", "purkamispaikka": "landing place missing", "alus tai kalastus ilman alusta -valinta": "vessel or fishing without a vessel selection missing",
   "valitse voimassa oleva sisävesien pyydys": "select valid inland fishing gear", "pyydysten määrä puuttuu": "number of fishing gear missing", "pyydysten määrän pitää olla positiivinen kokonaisluku": "number of fishing gear must be a positive integer",
   "pyyntiaika puuttuu": "fishing time missing", "pyyntipäivät puuttuvat": "fishing days missing", "pyyntipäivien pitää olla positiivinen luku": "number of fishing days must be positive", "pyyntiaika annetaan muodossa hh:mm": "enter fishing time as hh:mm",

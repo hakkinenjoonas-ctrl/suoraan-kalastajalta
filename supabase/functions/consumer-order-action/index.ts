@@ -24,7 +24,7 @@ Deno.serve(async (request) => {
       : { data: { user: null } };
     const admin = serviceRoleKey ? createClient(url, serviceRoleKey) : null;
 
-    if (action === "reserve" || action === "reserve_multiple") {
+    if (action === "reserve" || action === "reserve_multiple" || action === "reserve_seller_basket") {
       const name = safe(body.name);
       const email = safe(body.email).toLowerCase();
       const phone = safe(body.phone);
@@ -39,8 +39,8 @@ Deno.serve(async (request) => {
       }
       if (!admin) return json(500, { error: "Varauspalvelun määritys puuttuu" });
 
-      const requestedItems = action === "reserve_multiple"
-        ? (Array.isArray(body.items) ? body.items : []).map((item: Record<string, unknown>) => ({ variantId: safe(item?.variantId), unitCount: Number(item?.unitCount || 0) }))
+      const requestedItems = action !== "reserve"
+        ? (Array.isArray(body.items) ? body.items : []).map((item: Record<string, unknown>) => ({ ...(action === "reserve_seller_basket" ? { listingId: safe(item?.listingId) } : {}), variantId: safe(item?.variantId), unitCount: Number(item?.unitCount || 0) }))
         : [{ variantId: safe(body.variantId), unitCount: Number(body.unitCount || 0) }];
       if (requestedItems.length < 1 || requestedItems.some((item) => !item.variantId || !Number.isInteger(item.unitCount) || item.unitCount < 1)) {
         return json(400, { error: "Valitse vähintään yksi pakkauskoko ja määrä" });
@@ -53,7 +53,7 @@ Deno.serve(async (request) => {
       const termsAcceptedAt = Number.isFinite(parsedTermsAcceptedAt)
         ? new Date(parsedTermsAcceptedAt).toISOString()
         : new Date().toISOString();
-      const { data: reservationResult, error } = await admin.rpc("reserve_consumer_listing_multiple_with_terms", {
+      const { data: reservationResult, error } = await admin.rpc(action === "reserve_seller_basket" ? "reserve_consumer_seller_basket_with_terms" : "reserve_consumer_listing_multiple_with_terms", {
         p_listing_id: safe(body.listingId),
         p_items: requestedItems,
         p_consumer_user_id: isActiveConsumer ? authData.user?.id : null,
@@ -73,7 +73,15 @@ Deno.serve(async (request) => {
         .update({ cancellation_token_hash: cancellationTokenHash })
         .eq("reservation_group_id", reservationResult?.reservationGroupId);
       if (tokenError) console.error("consumer-order-action:cancellation-token-save-failed", tokenError.message);
-      const itemSummary = orders.map((order: Record<string, unknown>) => `${Number(order.unit_count || 0)} × ${safe(order.variant_label)}`).join(", ");
+      const { data: basketListings } = await admin.from("consumer_listings").select("id, product_name, pickup_location, municipality, pickup_start, pickup_end, payment_methods").in("id", [...new Set(orders.map((order: Record<string, unknown>) => safe(order.listing_id)))]);
+      const listingById = new Map((basketListings || []).map((item) => [item.id, item]));
+      const basketPickupText = (basketListings || []).map((item) => `${safe(item.product_name)}: ${safe(item.pickup_location || item.municipality)} · ${item.pickup_start ? new Date(item.pickup_start).toLocaleString("fi-FI", { timeZone: "Europe/Helsinki" }) : ""}–${item.pickup_end ? new Date(item.pickup_end).toLocaleString("fi-FI", { timeZone: "Europe/Helsinki" }) : ""} · ${Array.isArray(item.payment_methods) ? item.payment_methods.join(", ") : ""}`).join("\n");
+      const productNames = (basketListings || []).map((item) => safe(item.product_name)).filter(Boolean).join(", ");
+      const itemSummary = orders.map((order: Record<string, unknown>) => {
+        const tenthsKg = order.sale_unit_type === "piece" && safe(order.variant_label) === "0,1 kg (painotuote)";
+        const count = tenthsKg ? `${(Number(order.unit_count || 0) / 10).toLocaleString("fi-FI")} kg` : `${Number(order.unit_count || 0)} × ${safe(order.variant_label)}`;
+        return `${safe(listingById.get(safe(order.listing_id))?.product_name)} · ${count} · ${Number(order.total_including_vat || 0).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+      }).join("; ");
       const grossTotal = orders.reduce((sum: number, order: Record<string, unknown>) => sum + Number(order.total_including_vat || 0), 0);
       const hasWholeFish = orders.some((order: Record<string, unknown>) => order.sale_unit_type === "whole_fish");
       const totalLabel = hasWholeFish ? "Arvioitu yhteensä" : "Yhteensä";
@@ -95,9 +103,9 @@ Deno.serve(async (request) => {
             .maybeSingle()
           : { data: null };
         try {
-          await fetch(`${url}/functions/v1/send-push-notification`, {
+          const pushResponse = await fetch(`${url}/functions/v1/send-push-notification`, {
             method: "POST",
-            headers: { "Content-Type": "application/json", apikey: anonKey, Authorization: `Bearer ${serviceRoleKey}` },
+            headers: { "Content-Type": "application/json", apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
             body: JSON.stringify({
               targetUserId: data.seller_user_id,
               title: "Uusi kuluttajavaraus",
@@ -106,6 +114,13 @@ Deno.serve(async (request) => {
               data: { route: "consumer_sales", consumerOrderId: data.id, consumerListingId: data.listing_id, reservationGroupId: reservationResult?.reservationGroupId },
             }),
           });
+          const pushResult = await pushResponse.json().catch(() => null);
+          if (!pushResponse.ok || !pushResult || pushResult.skipped || pushResult.delivered === 0) {
+            console.error("consumer-order-action:seller-push-not-delivered", {
+              status: pushResponse.status,
+              reason: safe(pushResult?.reason || pushResult?.error || pushResult?.message || pushResult?.msg) || (pushResponse.ok ? "no-successful-deliveries" : "push-request-failed"),
+            });
+          }
         } catch (pushError) {
           console.error("consumer-order-action:seller-push-failed", String(pushError));
         }
@@ -132,9 +147,9 @@ Deno.serve(async (request) => {
               body: JSON.stringify({
                 from: fromEmail,
                 to: [recipientEmail],
-                subject: `Varausvahvistus: ${safe(listing?.product_name) || "kalaerä"}`,
-                html: `<h2>Varaus meni perille</h2><p>Hei ${escapeHtml(data.consumer_name)},</p><p>Varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p><p><strong>Myyjä:</strong> ${escapeHtml(sellerDetailsText)}<br><strong>Tuote:</strong> ${escapeHtml(listing?.product_name || "Kalaerä")}<br><strong>Määrät:</strong> ${escapeHtml(itemSummary)}<br><strong>${totalLabel}:</strong> ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €<br><strong>Nouto:</strong> ${escapeHtml(listing?.pickup_location || "Sovitaan kalastajan kanssa")}<br><strong>Noudettavissa:</strong> ${escapeHtml(`${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}`)}<br><strong>Maksutavat:</strong> ${escapeHtml(paymentMethodText)}<br><strong>Varaustunnus:</strong> ${escapeHtml(safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase())}</p>${finalPriceNotice ? `<p><strong>Huomaa:</strong> ${escapeHtml(finalPriceNotice)}</p>` : ""}<p>Maksu suoritetaan suoraan kalastajalle.</p>${cancellationUrl ? `<p><a href="${escapeHtml(cancellationUrl)}">Peru varaus ennen tilausajan päättymistä</a></p>` : ""}<p>Tuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden osalta lakisääteinen peruuttamisoikeus voi olla voimassa. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Katso ehdot: <a href="${termsUrl}">${termsUrl}</a>.</p>`,
-                text: `Varaus meni perille\n\nHei ${safe(data.consumer_name)}, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.\n\nMyyjä: ${sellerDetailsText}\nTuote: ${safe(listing?.product_name) || "Kalaerä"}\nMäärät: ${itemSummary}\n${totalLabel}: ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €\nNouto: ${safe(listing?.pickup_location) || "Sovitaan kalastajan kanssa"}\nNoudettavissa: ${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}\nMaksutavat: ${paymentMethodText}\nVaraustunnus: ${safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase()}${finalPriceNotice ? `\n\nHuomaa: ${finalPriceNotice}` : ""}\n\nMaksu suoritetaan suoraan kalastajalle.${cancellationUrl ? `\n\nPeru varaus ennen tilausajan päättymistä: ${cancellationUrl}` : ""}\n\nTuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden osalta lakisääteinen peruuttamisoikeus voi olla voimassa. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Peruutus-, reklamaatio- ja muut ehdot: ${termsUrl}`,
+                subject: `Varausvahvistus: ${productNames || "kalaerä"}`,
+                html: `<h2>Varaus meni perille</h2><p>Hei ${escapeHtml(data.consumer_name)},</p><p>Varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.</p><p><strong>Myyjä:</strong> ${escapeHtml(sellerDetailsText)}<br><strong>Tuotteet:</strong> ${escapeHtml(productNames || "Kalaerä")}<br><strong>Tuotteiden noutotiedot:</strong> ${escapeHtml(basketPickupText)}<br><strong>Määrät:</strong> ${escapeHtml(itemSummary)}<br><strong>${totalLabel}:</strong> ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €<br><strong>Nouto:</strong> ${escapeHtml(listing?.pickup_location || "Sovitaan kalastajan kanssa")}<br><strong>Noudettavissa:</strong> ${escapeHtml(`${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}`)}<br><strong>Maksutavat:</strong> ${escapeHtml(paymentMethodText)}<br><strong>Varaustunnus:</strong> ${escapeHtml(safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase())}</p>${finalPriceNotice ? `<p><strong>Huomaa:</strong> ${escapeHtml(finalPriceNotice)}</p>` : ""}<p>Maksu suoritetaan suoraan kalastajalle.</p>${cancellationUrl ? `<p><a href="${escapeHtml(cancellationUrl)}">Peru varaus ennen tilausajan päättymistä</a></p>` : ""}<p>Tuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden osalta lakisääteinen peruuttamisoikeus voi olla voimassa. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Katso peruutus-, reklamaatio- ja muut sopimusehdot: <a href="${termsUrl}">${termsUrl}</a>.</p>`,
+                text: `Varaus meni perille\n\nHei ${safe(data.consumer_name)}, varauksesi on tallennettu ja kalastaja on saanut siitä tiedon.\n\nMyyjä: ${sellerDetailsText}\nTuotteet: ${productNames || "Kalaerä"}\nTuotteiden noutotiedot: ${basketPickupText}\nMäärät: ${itemSummary}\n${totalLabel}: ${grossTotal.toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €\nNouto: ${safe(listing?.pickup_location) || "Sovitaan kalastajan kanssa"}\nNoudettavissa: ${pickupStart}${pickupEnd ? `–${pickupEnd}` : ""}\nMaksutavat: ${paymentMethodText}\nVaraustunnus: ${safe(reservationResult?.reservationGroupId).slice(0, 8).toUpperCase()}${finalPriceNotice ? `\n\nHuomaa: ${finalPriceNotice}` : ""}\n\nMaksu suoritetaan suoraan kalastajalle.${cancellationUrl ? `\n\nPeru varaus ennen tilausajan päättymistä: ${cancellationUrl}` : ""}\n\nTuoreen kalan ja muun nopeasti pilaantuvan tuotteen etämyyntiin ei yleensä sovelleta 14 päivän peruuttamisoikeutta. Muiden tuotteiden osalta lakisääteinen peruuttamisoikeus voi olla voimassa. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Peruutus-, reklamaatio- ja muut ehdot: ${termsUrl}`,
               }),
             });
             confirmationEmailSent = emailResponse.ok;

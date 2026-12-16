@@ -2,10 +2,10 @@ import React, { useState } from "react";
 import "./marketing-site.css";
 
 const fisherTools = [
-  ["01", "Kirjaa saalis kerran", "Saalistiedot, pyydys, alue ja purkamispaikka pysyvät samassa ketjussa saaliskirjanpidosta myyntiin."],
-  ["02", "Myy omalla tavalla", "Tarjoa erä yritysostajille kiinteällä hinnalla tai huutokauppana. Myy myös suoraan kuluttajille noutoon."],
-  ["03", "Tee jäljitettävyys näkyväksi", "Erätunnus, QR-koodi ja kalaetiketti kokoavat tuotteen alkuperätiedot selkeäksi kokonaisuudeksi."],
-  ["04", "Hoida kaupan jälkityöt", "Toimitus, laskutus ja saalisraportit rakentuvat samasta tiedosta ilman erillistä käsin kirjaamista."],
+  ["Kirjaa saalis kerran", "Saalistiedot, pyydys, alue ja purkamispaikka pysyvät samassa ketjussa saaliskirjanpidosta myyntiin."],
+  ["Myy omalla tavalla", "Tarjoa erä yritysostajille kiinteällä hinnalla tai huutokauppana. Myy myös suoraan kuluttajille noutoon."],
+  ["Tee jäljitettävyys näkyväksi", "Erätunnus, QR-koodi ja kalaetiketti kokoavat tuotteen alkuperätiedot selkeäksi kokonaisuudeksi."],
+  ["Hoida kaupan jälkityöt", "Toimitus, laskutus ja saalisraportit rakentuvat samasta tiedosta ilman erillistä käsin kirjaamista."],
 ];
 
 const buyerBenefits = [
@@ -53,10 +53,11 @@ export default function MarketingSite() {
           <button type="button" onClick={() => { scrollToSection("ostajalle"); closeMenu(); }}>Ostajalle</button>
           <button type="button" onClick={() => { scrollToSection("hinnat"); closeMenu(); }}>Versiot</button>
           <a href="/kuluttaja" onClick={closeMenu}>Kuluttajamyynti</a>
+          <a href="/sovellus" onClick={closeMenu}>Kirjaudu selainversioon</a>
           <button type="button" onClick={() => { scrollToSection("palvelutiedot"); closeMenu(); }}>Tietosuoja ja ehdot</button>
         </nav>
         <button type="button" className="nav-action" onClick={() => scrollToSection("lataa-sovellus")}>
-          Lataa sovellus <span>↓</span>
+          Sovellus tulossa
         </button>
       </header>
 
@@ -68,11 +69,12 @@ export default function MarketingSite() {
           <div className="hero-actions">
             <button type="button" className="button button-primary" onClick={() => scrollToSection("kalastajalle")}>Tutustu kalastajan työkaluihin <span>↓</span></button>
             <a className="button button-ghost" href="/kuluttaja">Katso kuluttajamyyntiä <span>↗</span></a>
+            <a className="button button-ghost" href="/sovellus">Kirjaudu sovelluksen selainversioon <span>↗</span></a>
           </div>
           <div id="lataa-sovellus" className="store-launch">
             <div>
               <p className="store-launch-eyebrow">TULOSSA SOVELLUSKAUPPOIHIN</p>
-              <p><strong>Sovellus julkaistaan vuoden vaihteessa.</strong> Latauspainikkeet avautuvat heti, kun sovellus on saatavilla.</p>
+              <p><strong>Sovellus on testausvaiheessa.</strong> Latauslinkit lisätään, kun sovellus on saatavilla sovelluskaupoissa.</p>
             </div>
             <div className="store-badges" aria-label="Sovelluskaupat">
               <div className="store-badge" aria-label="Google Play – tulossa">
@@ -108,7 +110,7 @@ export default function MarketingSite() {
       <section className="phone-flow" aria-labelledby="phone-flow-title">
         <div className="phone-flow-heading">
           <p className="eyebrow">PUHELIN MUKANA KOKO PÄIVÄN</p>
-          <h2 id="phone-flow-title">Ei toimistoa. Ei erillisiä papereita.</h2>
+          <h2 id="phone-flow-title">Kalastajan arki kulkee mukana.</h2>
           <p>Kaikki oleellinen on Suoraan Kalastajalta -sovelluksessa juuri silloin, kun sitä tarvitset.</p>
         </div>
         <div className="phone-flow-steps">
@@ -133,12 +135,12 @@ export default function MarketingSite() {
       <section className="label-print-section" aria-labelledby="label-print-title">
         <div className="label-print-copy">
           <p className="eyebrow">ETIKETTI SUORAAN PUHELIMESTA</p>
-          <h2 id="label-print-title">Vedenkestävä kalaetiketti <em>hetkessä.</em></h2>
-          <p>Valitse kalaerä sovelluksesta ja tulosta QR-koodillinen, vedenkestävä etiketti edullisella ja nopealla langattomalla Bluetooth-lämpötulostimella. Etiketti kulkee laatikon mukana rannasta asiakkaalle.</p>
+          <h2 id="label-print-title">Kalaetiketti <em>puhelimesta.</em></h2>
+          <p>Valitse kalaerä sovelluksesta ja tulosta QR-koodillinen etiketti puhelimesta yhteensopivalla Bluetooth-lämpötulostimella. Vedenkestävyys riippuu käyttämästäsi etikettimateriaalista.</p>
         </div>
         <div className="label-print-points" aria-label="Etikettitulostuksen hyödyt">
           <div><span>01</span><strong>Nopea</strong><p>Etiketti tulostuu suoraan puhelimesta ilman tietokonetta.</p></div>
-          <div><span>02</span><strong>Vedenkestävä</strong><p>Kestää kalan, kylmän ja kiireisen työpäivän mukana.</p></div>
+          <div><span>02</span><strong>Työhön sopiva</strong><p>Valitse kylmään ja kosteaan käyttöön sopiva etikettimateriaali.</p></div>
           <div><span>03</span><strong>Jäljitettävä</strong><p>QR-koodi kokoaa kalaerän tiedot selkeäksi kokonaisuudeksi.</p></div>
         </div>
       </section>
@@ -151,8 +153,11 @@ export default function MarketingSite() {
           <a className="text-link" href="/kuluttaja">Katso myynnissä olevat erät <span>→</span></a>
         </div>
         <figure className="real-batch-image">
-          <div className="real-batch-tag">Sovellus käytössä</div>
-          <img src="/marketing/kuluttajamyynti-oikea-kalaera.jpeg" alt="Suoraan Kalastajalta -kuluttajamyynnin näkymä, jossa myynnissä on oikea ahvenerä" />
+          <div className="buyer-phone">
+            <div className="real-batch-screen">
+              <img src="/marketing/kuluttajamyynti-oikea-kalaera.jpeg" alt="Suoraan Kalastajalta -kuluttajamyynnin näkymä, jossa myynnissä on oikea ahvenerä" loading="lazy" width="692" height="1500" />
+            </div>
+          </div>
           <figcaption>Kuva, saatavuus ja noutotiedot pysyvät mukana, kun kalaerä julkaistaan kuluttajille.</figcaption>
         </figure>
       </section>
@@ -164,9 +169,8 @@ export default function MarketingSite() {
           <p>Arjen tärkeimmät työvaiheet pysyvät samassa paikassa – myös silloin, kun kalaerä vaihtaa omistajaa.</p>
         </div>
         <div className="tool-list">
-          {fisherTools.map(([number, title, body]) => (
-            <article className="tool-row" key={number}>
-              <span className="tool-number">{number}</span>
+          {fisherTools.map(([title, body]) => (
+            <article className="tool-row" key={title}>
               <h3>{title}</h3>
               <p>{body}</p>
               <span className="tool-arrow">↗</span>
@@ -175,7 +179,7 @@ export default function MarketingSite() {
         </div>
       </section>
 
-      <section className="showcase-section">
+      <section id="myynti" className="showcase-section">
         <div className="showcase-copy">
           <p className="eyebrow">KAUPPA, JOKA PYSYY HALLUSSA</p>
           <h2>Myy yrityksille tai suoraan kuluttajille.</h2>
@@ -183,24 +187,38 @@ export default function MarketingSite() {
           <a className="text-link" href="/kuluttaja">Avaa kuluttajamarkkinapaikka <span>→</span></a>
         </div>
         <figure className="showcase-image">
-          <img src="/etusivu-puhelin-huutokauppa.png" alt="Sovellus käytössä kalasatamassa" />
-          <figcaption>Tuore kala, selkeä kauppa ja ajantasainen tieto samassa näkymässä.</figcaption>
+          <div className="showcase-photos">
+            <img className="showcase-fishing" src="/marketing/rysakalastus.jpg" alt="Rysän kokemista järvellä kalastusveneestä" loading="lazy" width="1500" height="2000" />
+            <div className="showcase-phone">
+              <div className="showcase-phone-screen">
+                <img src="/marketing/kalaeran-myynti.jpg" alt="Sovelluksen myyntinäkymä: ahvenerän kuva ja ostajaryhmien valinta kaupoille, ravintoloille ja tukuille" loading="lazy" width="945" height="2048" />
+              </div>
+            </div>
+          </div>
         </figure>
       </section>
 
       <section id="ostajalle" className="buyer-section" aria-labelledby="buyer-title">
-        <div className="buyer-art" aria-hidden="true">
-          <img src="/logo.png" alt="" />
-          <span>OSTA<br />LÄHELTÄ</span>
-        </div>
+        <figure className="buyer-art">
+          <div className="buyer-phone">
+            <div className="buyer-phone-screen">
+              <img src="/marketing/yritysostaja-muikku-19-11.svg" alt="Yritysostajan näkymä: muikkuerän kuva, määrä, hinta ja jäljitettävyyden QR-koodi" loading="lazy" width="945" height="2048" />
+            </div>
+          </div>
+          <figcaption>Ostajan näkymä · kalaerän tiedot</figcaption>
+        </figure>
         <div className="buyer-copy">
-          <p className="eyebrow">OSTAJALLE</p>
+          <div className="buyer-free-badge">Ostajille aina ilmainen</div>
           <h2 id="buyer-title">Tiedä, mistä kala tulee.</h2>
           <p>Ostaja näkee kalaerän perustiedot, pyyntialueen, toimitusvaihtoehdot ja hinnan ennen kaupantekoa. Kauppa syntyy nopeasti, mutta tieto säilyy koko matkan mukana.</p>
+          <div className="buyer-invoicing">
+            <h3>Pieneltäkin toimittajalta lasku suoraan ostajan taloushallintoon.</h3>
+            <p>Lisää omiin tietoihisi taloushallintojärjestelmäsi laskujen vastaanotto- eli skannaussähköposti. Kalastaja voi lähettää laskun sovelluksesta PDF:nä suoraan tähän osoitteeseen, josta se siirtyy taloushallintosi käsittelyyn.</p>
+          </div>
           <ul>
             {buyerBenefits.map((benefit) => <li key={benefit}>{benefit}</li>)}
           </ul>
-          <a className="button button-light" href="/kuluttaja">Katso myynnissä olevat erät <span>↗</span></a>
+          <a className="button button-ghost" href="/sovellus?role=buyer">Kirjaudu tai rekisteröidy yritysostajaksi <span>↗</span></a>
         </div>
       </section>
 
@@ -208,23 +226,27 @@ export default function MarketingSite() {
         <div className="section-heading pricing-heading">
           <p className="eyebrow">SOVELLUS ON ILMAINEN LADATA JA KÄYTTÄÄ</p>
           <h2 id="pricing-title">Aloita <em>ilmaiseksi.</em> Saat paljon valmiiksi.</h2>
-          <p>Ilmaisversiossa kirjaat saaliit, pidät saaliskirjanpidon kunnossa ja avaat kuluttajamyynnin ilman kuukausimaksua. Premiumin voit ottaa käyttöön myöhemmin sovelluksesta.</p>
+          <p>Kalastajan ilmaisversiossa kirjaat saaliit ja voit myydä kuluttajille ilman kuukausimaksua. Kalastajan Premium tuo käyttöön lisää työkaluja.</p>
+        </div>
+        <div className="buyer-pricing-note">
+          <strong>Ostajille aina ilmainen.</strong>
+          <p>Ei kuukausimaksua eikä maksullista tilausta. Ostokset ja mahdolliset toimituskulut maksetaan erikseen.</p>
         </div>
         <div className="plan-grid">
           <article className="plan-card plan-free">
             <div className="free-topline"><p className="plan-kicker">ILMAINEN</p><span>EI KUUKAUSIMAKSUA</span></div>
             <h3>Paljon työkaluja<br />ilman kuukausimaksua.</h3>
-            <p className="plan-description">Lataa sovellus maksutta ja aloita saaliskirjanpito sekä kuluttajamyynti heti.</p>
+            <p className="plan-description">Maksuttomassa versiossa käytössäsi ovat saaliskirjanpito ja kuluttajamyynti ilman kuukausimaksua.</p>
             <ul>{freePlan.map((item) => <li key={item}>{item}</li>)}</ul>
             <button type="button" className="button button-ghost" onClick={() => scrollToSection("lataa-sovellus")}>Katso latausvaihtoehdot <span>↓</span></button>
           </article>
           <article className="plan-card plan-premium">
-            <div className="premium-topline"><p className="plan-kicker">PREMIUM</p><span>SUOSITUIN</span></div>
+            <div className="premium-topline"><p className="plan-kicker">PREMIUM</p></div>
             <h3>Kun tarvitset enemmän,<br /><em>ota Premium käyttöön.</em></h3>
-            <p className="price">Premium <strong>12,99 € / kk</strong></p>
+            <p className="price">Kalastajan Premium <strong>12,99 € / kk</strong></p>
             <ul>{premiumPlan.map((item) => <li key={item}>{item}</li>)}</ul>
-            <p className="premium-flow"><strong>Näin se toimii:</strong> lataa ensin ilmaisversio. Valitse sitten sovelluksessa Premium, niin saat kaikki Premium-ominaisuudet käyttöösi.</p>
-            <button type="button" className="button button-light" onClick={() => scrollToSection("lataa-sovellus")}>Lataa ensin ilmaisversio <span>↓</span></button>
+            <p className="premium-flow"><strong>Näin se toimii:</strong> Premium on tarkoitus ottaa käyttöön sovelluksessa, kun tilaus on saatavilla sovelluskaupassa.</p>
+            <button type="button" className="button button-light" onClick={() => scrollToSection("lataa-sovellus")}>Katso sovelluksen saatavuus <span>↓</span></button>
           </article>
         </div>
         <p className="pricing-note">Komissiot laskutetaan toteutuneista kaupoista. Arvonlisävero lisätään palvelukomissioon.</p>

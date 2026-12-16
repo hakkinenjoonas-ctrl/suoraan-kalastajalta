@@ -297,9 +297,9 @@ export default function ConsumerApp({ initialListingId = "" }) {
     setBusy(true);
     setError("");
     const result = await invokeConsumerOrderAction(session?.access_token || "", {
-      action: "reserve_multiple",
+      action: "reserve_seller_basket",
       listingId: listing.id,
-      items: lines.map((line) => ({ variantId: line.variant.id, unitCount: line.unitCount })),
+      items: lines.map((line) => ({ listingId: line.listing?.id || listing.id, variantId: line.variant.id, unitCount: line.unitCount })),
       name: normalizedCustomerName,
       email: normalizedEmail,
       phone,
@@ -317,9 +317,10 @@ export default function ConsumerApp({ initialListingId = "" }) {
     setReservationConfirmation({
       id: result.data?.reservationGroupId || savedOrder.reservation_group_id || savedOrder.id || "",
       customerName: normalizedCustomerName,
-      productName: listing.productName,
+      productName: [...new Set(lines.map((line) => line.listing?.productName || listing.productName))].join(", "),
+      pickups: [...new Map(lines.map((line) => [line.listing?.id || listing.id, line.listing || listing])).values()],
       lines: lines.map((line) => ({
-        variantLabel: line.variant.label,
+        variantLabel: `${line.listing?.productName || listing.productName} · ${line.variant.label}`,
         unitCount: line.unitCount,
         totalIncludingVat: savedOrders.find((order) => order.variant_id === line.variant.id)?.total_including_vat ?? line.grossTotal,
       })),
@@ -469,6 +470,7 @@ export default function ConsumerApp({ initialListingId = "" }) {
               <span><strong>{displayCatchText("Määrät:", locale)}</strong></span>
               {reservationConfirmation.lines.map((line, index) => <span key={`${line.variantLabel}-${index}`}>{line.unitCount} × {line.variantLabel} · {money(line.totalIncludingVat)}</span>)}
               <span><strong>{displayCatchText("Yhteensä:", locale)}</strong> {money(reservationConfirmation.totalIncludingVat)}</span>
+              {reservationConfirmation.pickups?.length > 1 ? reservationConfirmation.pickups.map((item) => <span key={item.id}><strong>{item.productName}:</strong> {item.pickupLocation || item.municipality} · {pickupWindow(item.pickupStart, item.pickupEnd, locale)} · {formatConsumerPaymentMethods(item.paymentMethods)}</span>) : null}
               <span><strong>{displayCatchText("Nouto:", locale)}</strong> {reservationConfirmation.pickupLocation}</span>
               <span><strong>{displayCatchText("Noudettavissa:", locale)}</strong> {pickupWindow(reservationConfirmation.pickupStart, reservationConfirmation.pickupEnd, locale)}</span>
               <span><strong>{displayCatchText("Maksutavat:", locale)}</strong> {formatConsumerPaymentMethods(reservationConfirmation.paymentMethods).split(", ").map((method) => displayCatchText(method, locale)).join(", ")}</span>

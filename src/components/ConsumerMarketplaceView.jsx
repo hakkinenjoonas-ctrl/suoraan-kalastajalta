@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { calculateConsumerReservationBasket, filterConsumerListings, formatConsumerPaymentMethods, getConsumerAppDeepLink, getConsumerListingPath, normalizeConsumerQuantityInput } from "../lib/consumerMarketplace.js";
+import CompanyIntroduction from "./CompanyIntroduction.jsx";
+import { consumerSellerKey, sameSellerProducts, calculateSellerReservationBasket } from "../lib/consumerSellerProducts.js";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { filterConsumerListings, formatConsumerPaymentMethods, getConsumerAppDeepLink, getConsumerListingPath, normalizeConsumerQuantityInput, isTenthsKgVariant } from "../lib/consumerMarketplace.js";
 import { usePullToRefresh } from "../hooks/usePullToRefresh.js";
 import { displayCatchText, displayGearName, displaySpeciesName, LanguageSelector, useI18n } from "../lib/i18n.jsx";
 
@@ -7,12 +9,31 @@ const LEGAL_TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja
 const CONSUMER_RESERVATION_TERMS_VERSION = "2026-11-22";
 const money = (value) => `${Number(value || 0).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const quantity = (value) => Number(value || 0).toLocaleString("fi-FI", { maximumFractionDigits: 2 });
-const dateTime = (value) => value ? new Date(value).toLocaleString("fi-FI", { dateStyle: "short", timeStyle: "short" }) : "Sovitaan myyjän kanssa";
+const dateTime = (value, locale = "fi") => value ? new Date(value).toLocaleString(locale === "en" ? "en-GB" : locale === "sv" ? "sv-FI" : "fi-FI", { dateStyle: "short", timeStyle: "short" }) : displayCatchText("Sovitaan myyjän kanssa", locale);
 const time = (value) => value ? new Date(value).toLocaleTimeString("fi-FI", { hour: "2-digit", minute: "2-digit" }) : "";
 const localizedPaymentMethods = (values, locale) => formatConsumerPaymentMethods(values).split(", ").map((method) => displayCatchText(method, locale)).join(", ");
 
+export function SellerDetails({ listing, locale = "fi" }) {
+  return <div className="consumer-seller-details">
+    <div><strong>{displayCatchText("Myyjä", locale)}:</strong> {listing.sellerName} ({displayCatchText("elinkeinonharjoittaja", locale)})</div>
+    <CompanyIntroduction text={listing.sellerIntroduction} locale={locale} />
+    <details>
+      <summary>{locale === "sv" ? "Visa säljarens uppgifter" : locale === "en" ? "View seller details" : "Näytä myyjän tiedot"}</summary>
+      <div className="consumer-seller-details-content">
+        {listing.sellerBusinessId ? <span><strong>{displayCatchText("Y-tunnus", locale)}:</strong> {listing.sellerBusinessId}</span> : null}
+        {listing.sellerAddress || listing.sellerCity ? <span><strong>{locale === "sv" ? "Säljarens adress" : locale === "en" ? "Seller address" : "Myyjän osoite"}:</strong> {[listing.sellerAddress, [listing.sellerPostcode, listing.sellerCity].filter(Boolean).join(" ")].filter(Boolean).join(", ")}</span> : null}
+        {listing.sellerEmail ? <span><strong>{displayCatchText("Sähköposti", locale)}:</strong> <a href={`mailto:${listing.sellerEmail}`}>{listing.sellerEmail}</a></span> : null}
+        {listing.sellerPhone ? <span><strong>{displayCatchText("Puhelin", locale)}:</strong> <a href={`tel:${listing.sellerPhone}`}>{listing.sellerPhone}</a></span> : null}
+      </div>
+    </details>
+  </div>;
+}
+
+const isKilogramUnit = (variant) => variant?.unitType === "piece" && (String(variant?.label || "").trim() === "1 kg" || isTenthsKgVariant(variant));
+
 export function variantOptionLabel(variant, locale = "fi") {
   const label = String(variant?.label || "").trim();
+  if (isTenthsKgVariant(variant)) return `${money(variant.unitPrice * 10)}/kg`;
   const labelNumbers = [...label.matchAll(/\d+(?:[.,]\d+)?/g)].map((match) => Number(match[0].replace(",", ".")));
   const includesNumber = (value) => labelNumbers.some((number) => Math.abs(number - Number(value)) < 0.001);
   if (variant?.unitType === "whole_fish") {
@@ -20,29 +41,29 @@ export function variantOptionLabel(variant, locale = "fi") {
     return label && !(includesNumber(variant.minWeightKg) && includesNumber(variant.maxWeightKg)) ? `${label} · ${detail}` : detail;
   }
   if (variant?.unitType === "piece") {
-    return `${label || displayCatchText("Rapu", locale)} · ${money(variant?.unitPrice)}/${displayCatchText("kpl", locale)}`;
+    return `${label || displayCatchText("Tuote", locale)} · ${money(variant?.unitPrice)}/${isKilogramUnit(variant) ? "kg" : displayCatchText("kpl", locale)}`;
   }
   const detail = `${quantity(variant?.packageSizeKg)} kg · ${money(variant?.unitPrice)}`;
   return label && !includesNumber(variant?.packageSizeKg) ? `${label} · ${detail}` : detail;
 }
 
-function pickupWindow(start, end, locale = "fi") {
+export function pickupWindow(start, end, locale = "fi") {
   if (!start) return displayCatchText("Sovitaan myyjän kanssa", locale);
   const startDate = new Date(start);
-  const date = startDate.toLocaleDateString(locale === "sv" ? "sv-FI" : "fi-FI", { weekday: "short", day: "numeric", month: "numeric" });
-  return `${date} ${locale === "sv" ? "kl." : "klo"} ${time(start)}${end ? `–${time(end)}` : ""}`;
+  const date = startDate.toLocaleDateString(locale === "sv" ? "sv-FI" : locale === "en" ? "en-GB" : "fi-FI", { weekday: "short", day: "numeric", month: "numeric" });
+  return `${date} ${locale === "sv" ? "kl." : locale === "en" ? "at" : "klo"} ${time(start)}${end ? `–${time(end)}` : ""}`;
 }
 
-export function pickupPlace(listing) {
+export function pickupPlace(listing, locale = "fi") {
   const location = String(listing?.pickupLocation || listing?.pickup_location || "").trim();
   const municipality = String(listing?.municipality || "").trim();
-  if (!location) return municipality || "Noutopaikka vahvistetaan";
+  if (!location) return municipality || displayCatchText("Noutopaikka vahvistetaan", locale);
   if (!municipality || location.toLocaleLowerCase("fi-FI").includes(municipality.toLocaleLowerCase("fi-FI"))) return location;
   return `${location}, ${municipality}`;
 }
 
 export function reservationUnitLabel(variant) {
-  return variant?.unitType === "piece" || variant?.unitType === "whole_fish" ? "kpl" : "pakkausta";
+  return isKilogramUnit(variant) ? "kg" : variant?.unitType === "piece" || variant?.unitType === "whole_fish" ? "kpl" : "pakkausta";
 }
 
 function orderingClosed(listing) {
@@ -69,10 +90,12 @@ function FishPlaceholder({ species }) {
 
 function getStartingPrice(listing) {
   const prices = (listing.variants || [])
-    .map((variant) => variant.unitType === "whole_fish" ? variant.pricePerKg : variant.unitPrice)
+    .map((variant) => variant.unitType === "whole_fish" ? variant.pricePerKg : isTenthsKgVariant(variant) ? variant.unitPrice * 10 : variant.unitPrice)
     .filter((value) => Number(value) > 0);
   return prices.length > 0 ? Math.min(...prices) : 0;
 }
+
+function listingIsKilogram(listing) { return listing.variants?.length > 0 && listing.variants.every(isKilogramUnit); }
 
 function listingUnitType(listing) {
   if ((listing.variants || []).some((variant) => variant.unitType === "piece")) return "piece";
@@ -105,10 +128,20 @@ export default function ConsumerMarketplaceView({
 }) {
   const { locale } = useI18n();
   const [search, setSearch] = useState("");
+  const [sellerFilter, setSellerFilter] = useState(null);
   const [species, setSpecies] = useState("");
   const [municipality, setMunicipality] = useState("");
   const [soldOpen, setSoldOpen] = useState(false);
   const [selected, setSelected] = useState(null);
+  const listingDialogRef = useRef(null);
+  useEffect(() => { listingDialogRef.current?.scrollTo({ top: 0 }); }, [selected?.id]);
+  const [expandedImage, setExpandedImage] = useState(null);
+  useEffect(() => {
+    if (!expandedImage) return undefined;
+    const onKeyDown = (event) => { if (event.key === "Escape") setExpandedImage(null); };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expandedImage]);
   const [handledInitialListingId, setHandledInitialListingId] = useState("");
   const [variantQuantities, setVariantQuantities] = useState({});
   const [customerName, setCustomerName] = useState("");
@@ -130,7 +163,27 @@ export default function ConsumerMarketplaceView({
 
   const speciesOptions = useMemo(() => Array.from(new Set(listings.map((item) => item.species).filter(Boolean))).sort(), [listings]);
   const municipalityOptions = useMemo(() => Array.from(new Set(listings.map((item) => item.municipality).filter(Boolean))).sort(), [listings]);
-  const visibleListings = useMemo(() => filterConsumerListings(listings, { search, species, municipality }), [listings, search, species, municipality]);
+  const visibleListings = useMemo(() => filterConsumerListings(sellerFilter ? sameSellerProducts(listings, sellerFilter) : listings, { search, species, municipality }), [listings, search, species, municipality, sellerFilter]);
+  const sellerProductCounts = useMemo(() => {
+    const counts = new Map();
+    for (const item of filterConsumerListings(listings)) {
+      const key = consumerSellerKey(item);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+  }, [listings]);
+  const otherSellerProducts = selected ? sameSellerProducts(listings, selected).filter((item) => item.id !== selected.id && !orderingClosed(item)) : [];
+  const sellerProductsHeadingRef = useRef(null);
+  useEffect(() => {
+    if (!sellerFilter) return;
+    sellerProductsHeadingRef.current?.focus({ preventScroll: true });
+    sellerProductsHeadingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [sellerFilter]);
+  function showSellerProducts(listing) {
+    setSellerFilter({ ...listing });
+    setSelected(null);
+    setSearch(""); setSpecies(""); setMunicipality("");
+  }
   const groupedOrders = useMemo(() => {
     const groups = new Map();
     orders.forEach((order) => {
@@ -148,7 +201,8 @@ export default function ConsumerMarketplaceView({
     () => groupedOrders.filter((group) => !group.orders.some((order) => ["reserved", "confirmed", "ready"].includes(order.status))),
     [groupedOrders],
   );
-  const totals = selected ? calculateConsumerReservationBasket({ variants: selected.variants, quantities: variantQuantities, vatRate: selected.vatRate }) : null;
+  const reservationProducts = selected ? [selected, ...otherSellerProducts] : [];
+  const totals = selected ? calculateSellerReservationBasket(reservationProducts, variantQuantities) : null;
 
   useEffect(() => {
     const accountName = String(consumerProfile?.displayName || user?.user_metadata?.display_name || "").trim();
@@ -192,6 +246,14 @@ export default function ConsumerMarketplaceView({
   }, [handledInitialListingId, initialListingId, listings, selected?.id]);
 
   const submitReservation = async () => {
+    if (reservationProducts.flatMap((item) => item.variants).some((variant) => {
+      if (!isTenthsKgVariant(variant) || !variantQuantities[variant.id]) return false;
+      const value = Number(String(variantQuantities[variant.id]).replace(",", "."));
+      return !Number.isFinite(value) || value <= 0 || Math.abs(value * 10 - Math.round(value * 10)) > 1e-8 || value * 10 > variant.availableUnits;
+    })) {
+      setReservationError(locale === "sv" ? "Ange mängden i steg om 0,1 kg inom tillgängligt saldo." : locale === "en" ? "Enter an available quantity in increments of 0.1 kg." : "Anna saatavilla oleva määrä 0,1 kg:n tarkkuudella.");
+      return;
+    }
     if (!totals?.lines.length) {
       setReservationError(displayCatchText("Valitse vähintään yksi myyntivaihtoehto ja määrä.", locale));
       return;
@@ -283,6 +345,12 @@ export default function ConsumerMarketplaceView({
         .consumer-sold-badge { display: inline-flex; align-items: center; align-self: flex-start; border: 1px solid #cbd5e1; border-radius: 999px; padding: 6px 10px; background: #f1f5f9; color: #475569; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: .06em; }
         .consumer-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid rgba(191,219,254,.9); border-radius: 24px; overflow: hidden; background: rgba(255,255,255,.9); box-shadow: 0 18px 38px rgba(37,99,235,.08); backdrop-filter: blur(10px); }
         .consumer-card-image, .consumer-fish-placeholder { height: 180px; width: 100%; object-fit: cover; background: linear-gradient(145deg, #dbeafe, #e0f2fe 55%, #ccfbf1); }
+        .consumer-image-button { display: block; padding: 0; border: 0; cursor: zoom-in; overflow: hidden; flex-shrink: 0; }
+        .consumer-image-button img { display: block; width: 100%; height: 100%; object-fit: cover; }
+        .consumer-image-overlay { z-index: 3100; }
+        .consumer-image-viewer { position: relative; display: flex; align-items: center; justify-content: center; width: min(100%, 1000px); height: min(90dvh, 900px); }
+        .consumer-image-viewer img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 12px; }
+        .consumer-image-close { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #fff; color: #0f172a; font-size: 30px; line-height: 1; cursor: pointer; }
         .consumer-fish-placeholder { display: grid; place-items: center; align-content: center; gap: 5px; color: #1e40af; }
         .consumer-fish-placeholder span { font-size: 58px; filter: grayscale(.2); }
         .consumer-card-body { display: flex; flex: 1; flex-direction: column; padding: 18px; gap: 12px; }
@@ -326,6 +394,16 @@ export default function ConsumerMarketplaceView({
         .consumer-listing-detail-image { display: block; width: 100%; max-height: 300px; margin: 18px 0 0; border-radius: 18px; object-fit: cover; background: #eff6ff; }
         .consumer-close { width: 42px; height: 42px; border-radius: 16px; border: 1px solid rgba(147,197,253,.72); background: #eff6ff; color: #1e3a8a; cursor: pointer; }
         .consumer-summary { display: grid; gap: 7px; margin: 18px 0; padding: 15px; border: 1px solid rgba(191,219,254,.76); border-radius: 18px; background: linear-gradient(140deg, rgba(248,250,252,.98), rgba(239,246,255,.98)); }
+        .consumer-related { margin: 20px 0; padding: 14px; background: #f0f9ff; border: 1px solid #bfdbfe; border-radius: 16px; }
+        .consumer-related h3 { margin: 0 0 12px; }
+        .consumer-related-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+        .consumer-related-product { min-width: 0; display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid #cbd5e1; border-radius: 12px; background: white; color: #0f172a; font: inherit; text-align: left; }
+        .consumer-related-product img { width: 100%; height: 110px; object-fit: cover; border-radius: 8px; }
+        .consumer-related-product span, .consumer-related-product small { font-size: 13px; }
+        .consumer-seller-details { display: grid; gap: 8px; margin: 16px 0; }
+        .consumer-seller-details summary { color: #1e40af; font-weight: 700; cursor: pointer; }
+        .consumer-seller-details-content { display: grid; gap: 7px; padding: 10px 0 0 18px; overflow-wrap: anywhere; }
+        .consumer-pickup-details { border-color: #93c5fd; background: #eaf5ff; }
         .consumer-form { display: grid; gap: 13px; }
         .consumer-submit-bar { position: sticky; bottom: -1px; z-index: 3; display: grid; gap: 8px; margin: 0 -2px -2px; padding: 12px 2px max(2px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(147,197,253,.5); background: linear-gradient(180deg, rgba(255,255,255,.88), #fff 24%); }
         .consumer-submit-bar .consumer-button { width: 100%; }
@@ -402,20 +480,23 @@ export default function ConsumerMarketplaceView({
           </select>
         </section>
 
-        <div className="consumer-list-heading"><h2>{displayCatchText("Myynnissä nyt", locale)}</h2><div className="consumer-list-controls"><span>{visibleListings.length} {displayCatchText("kalaerää", locale)}</span><button type="button" className="consumer-button consumer-refresh" disabled={loading} onClick={onRefresh}>{displayCatchText(loading ? "Haetaan…" : "↻ Päivitä", locale)}</button></div></div>
+        {sellerFilter ? <div className="consumer-notice"><strong>{sellerFilter.sellerName}</strong> · {displayCatchText("Myyjän kaikki tuotteet", locale)} <button type="button" className="consumer-button" onClick={() => setSellerFilter(null)}>{displayCatchText("Näytä kaikki myyjät", locale)}</button></div> : null}
+        <div className="consumer-list-heading" ref={sellerProductsHeadingRef} tabIndex={-1} aria-live="polite"><h2>{sellerFilter ? `${sellerFilter.sellerName} · ${displayCatchText("Myyjän kaikki tuotteet", locale)}` : displayCatchText("Myynnissä nyt", locale)}</h2><div className="consumer-list-controls"><span>{visibleListings.length} {displayCatchText("kalaerää", locale)}</span><button type="button" className="consumer-button consumer-refresh" disabled={loading} onClick={onRefresh}>{displayCatchText(loading ? "Haetaan…" : "↻ Päivitä", locale)}</button></div></div>
         {loading ? <div className="consumer-empty">{displayCatchText("Haetaan tuoreita kalaeriä…", locale)}</div> : null}
         {!loading && visibleListings.length === 0 ? <div className="consumer-empty">{displayCatchText("Näillä rajauksilla ei löytynyt kalaeriä. Voit tilata ilmoituksen seuraavasta sopivasta erästä.", locale)}</div> : null}
         <section className="consumer-grid">
           {visibleListings.map((listing) => (
             <article className="consumer-card" key={listing.id}>
-              {listing.imageUrl ? <img className="consumer-card-image" src={listing.imageUrl} alt={listing.productName} /> : <FishPlaceholder species={listing.species} />}
+              {listing.imageUrl ? <button type="button" className="consumer-card-image consumer-image-button" aria-label={`${locale === "sv" ? "Visa hela bilden" : locale === "en" ? "View full image" : "Näytä koko kuva"}: ${listing.productName}`} onClick={() => setExpandedImage(listing)}><img src={listing.imageUrl} alt={listing.productName} loading="lazy" decoding="async" /></button> : <FishPlaceholder species={listing.species} />}
               <div className="consumer-card-body">
-                <div><h3>{listing.productName}</h3><div className="consumer-small">{displayCatchText("Yritysmyyjä:", locale)} {listing.sellerName}{listing.sellerBusinessId ? ` · Y-tunnus ${listing.sellerBusinessId}` : ""}</div></div>
-                <div className="consumer-meta"><span className="consumer-pill">{listing.municipality || displayCatchText("Paikkakunta sovitaan", locale)}</span>{listingUnitType(listing) !== "package" ? <span className="consumer-pill">{displayCatchText(listingUnitType(listing) === "piece" ? "Rapuja kappaleittain" : "Kokonaisia kaloja", locale)}</span> : null}<span className="consumer-pill">{listing.availableUnits} {displayCatchText(listingUnitType(listing) === "piece" ? "kpl" : "jäljellä", locale)}</span></div>
-                <div className="consumer-summary" style={{ margin: 0 }}><strong>{displayCatchText("Noudettavissa", locale)} {pickupWindow(listing.pickupStart, listing.pickupEnd, locale)}</strong><span>{pickupPlace(listing)}</span><span className="consumer-small">{orderingClosed(listing) ? displayCatchText("Tilausaika on päättynyt", locale) : `${displayCatchText("Tilaa viimeistään", locale)} ${dateTime(listing.orderDeadline)}`}</span></div>
+                <div><h3>{listing.productName}</h3><div className="consumer-small">{displayCatchText("Yritysmyyjä:", locale)} {listing.sellerName}{listing.sellerBusinessId ? ` · ${displayCatchText("Y-tunnus", locale)} ${listing.sellerBusinessId}` : ""}</div></div>
+                <CompanyIntroduction text={listing.sellerIntroduction} locale={locale} />
+                <button type="button" className="consumer-button" onClick={() => showSellerProducts(listing)}>{displayCatchText("Katso myyjän kaikki tuotteet", locale)} ({sellerProductCounts.get(consumerSellerKey(listing)) || 0})</button>
+                <div className="consumer-meta"><span className="consumer-pill">{listing.municipality || displayCatchText("Paikkakunta sovitaan", locale)}</span>{listingUnitType(listing) !== "package" ? <span className="consumer-pill">{listingIsKilogram(listing) ? (listing.variants.every(isTenthsKgVariant) ? (locale === "sv" ? "Säljs per 0,1 kg" : locale === "en" ? "Sold in 0.1 kg increments" : "Myydään 0,1 kg:n tarkkuudella") : (locale === "sv" ? "Säljs per hela kilo" : locale === "en" ? "Sold in whole kilograms" : "Myydään kokonaisina kiloina")) : (listingUnitType(listing) === "piece" && !(/rapu/i.test(listing.species || "") && (!listing.productCategory || listing.productCategory === "catch")) ? (locale === "sv" ? "Styckvis" : locale === "en" ? "Sold individually" : "Kappaleittain") : displayCatchText(listingUnitType(listing) === "piece" ? "Rapuja kappaleittain" : "Kokonaisia kaloja", locale))}</span> : null}<span className="consumer-pill">{quantity(listing.variants.every(isTenthsKgVariant) ? listing.availableUnits / 10 : listing.availableUnits)} {listingIsKilogram(listing) ? "kg" : displayCatchText(listingUnitType(listing) === "piece" ? "kpl" : "jäljellä", locale)}</span></div>
+                <div className="consumer-summary" style={{ margin: 0 }}><strong>{displayCatchText("Noudettavissa", locale)} {pickupWindow(listing.pickupStart, listing.pickupEnd, locale)}</strong><span>{pickupPlace(listing)}</span><span className="consumer-small">{orderingClosed(listing) ? displayCatchText("Tilausaika on päättynyt", locale) : `${displayCatchText("Tilaa viimeistään", locale)} ${dateTime(listing.orderDeadline, locale)}`}</span></div>
                 <div className="consumer-description">{listing.description}</div>
                 <div className="consumer-price-row">
-                  <div className="consumer-price">{money(getStartingPrice(listing))}<small>{displayCatchText(listingUnitType(listing) === "piece" ? "sis. ALV / kpl alkaen" : listingUnitType(listing) === "whole_fish" ? "sis. ALV / kg alkaen" : "sis. ALV / pakkaus alkaen", locale)}</small></div>
+                  <div className="consumer-price">{money(getStartingPrice(listing))}<small>{displayCatchText(listingUnitType(listing) === "piece" && !listingIsKilogram(listing) ? "sis. ALV / kpl alkaen" : listingUnitType(listing) === "whole_fish" || listingIsKilogram(listing) ? "sis. ALV / kg alkaen" : "sis. ALV / pakkaus alkaen", locale)}</small></div>
                   <button className="consumer-button consumer-primary" disabled={orderingClosed(listing)} onClick={() => openListing(listing)}>{displayCatchText(orderingClosed(listing) ? "Tilausaika päättynyt" : "Varaa", locale)}</button>
                 </div>
               </div>
@@ -424,20 +505,20 @@ export default function ConsumerMarketplaceView({
         </section>
 
         {soldListings.length > 0 ? (
-          <section className="consumer-sold-section" aria-label={displayCatchText("Myydyt kalaerät", locale)}>
+          <section className="consumer-sold-section" aria-label={displayCatchText("Päättyneet ilmoitukset", locale)}>
             <button type="button" className="consumer-sold-toggle" aria-expanded={soldOpen} onClick={() => setSoldOpen((current) => !current)}>
-              <strong>{displayCatchText("Myydyt", locale)}</strong>
+              <strong>{displayCatchText("Päättyneet ilmoitukset", locale)}</strong>
               <span>{soldListings.length} {displayCatchText(soldListings.length === 1 ? "erä" : "erää", locale)} {soldOpen ? "▲" : "▼"}</span>
             </button>
             {soldOpen ? (
               <div className="consumer-grid consumer-sold-grid">
                 {soldListings.map((listing) => (
                   <article className="consumer-card consumer-card-sold" key={listing.id}>
-                    {listing.imageUrl ? <img className="consumer-card-image" src={listing.imageUrl} alt={listing.productName} /> : <FishPlaceholder species={listing.species} />}
+                    {listing.imageUrl ? <button type="button" className="consumer-card-image consumer-image-button" aria-label={`${locale === "sv" ? "Visa hela bilden" : locale === "en" ? "View full image" : "Näytä koko kuva"}: ${listing.productName}`} onClick={() => setExpandedImage(listing)}><img src={listing.imageUrl} alt={listing.productName} loading="lazy" decoding="async" /></button> : <FishPlaceholder species={listing.species} />}
                     <div className="consumer-card-body">
                       <div><h3>{listing.productName}</h3><div className="consumer-small">{displayCatchText("Yritysmyyjä:", locale)} {listing.sellerName}</div></div>
                       <div className="consumer-meta"><span className="consumer-pill">{listing.municipality || displayCatchText("Paikkakunta ei tiedossa", locale)}</span></div>
-                      <span className="consumer-sold-badge">{displayCatchText("Myyty loppuun", locale)}</span>
+                      <span className="consumer-sold-badge">{displayCatchText(listing.status === "sold_out" ? "Myyty loppuun" : "Päättynyt", locale)}</span>
                       <div className="consumer-price">{money(getStartingPrice(listing))}<small>{displayCatchText(listingUnitType(listing) === "piece" ? "sis. ALV / kpl" : listingUnitType(listing) === "whole_fish" ? "sis. ALV / kg" : "sis. ALV / pakkaus", locale)}</small></div>
                     </div>
                   </article>
@@ -459,18 +540,18 @@ export default function ConsumerMarketplaceView({
                   const status = groupOrderStatus(group.orders);
                   const total = group.orders.reduce((sum, order) => sum + Number(order.total_including_vat || 0), 0);
                   const canCancel = group.orders.every((order) => ["reserved", "confirmed"].includes(order.status))
-                    && (!group.first.order_deadline || Date.parse(group.first.order_deadline) > Date.now());
+                    && group.orders.every((order) => !order.order_deadline || Date.parse(order.order_deadline) > Date.now());
                   return (
                     <article className="consumer-order-card" key={group.id}>
                       <div className="consumer-order-head"><strong>{displayCatchText("VARAUS", locale)} {String(group.id).slice(0, 8).toUpperCase()}</strong><span className="consumer-order-status">{displayCatchText(status, locale)}</span></div>
                       <div className="consumer-order-body">
                         <div className="consumer-order-product">
-                          <div><h3>{group.first.product_name || group.first.species || "Kalaerä"}</h3><div className="consumer-order-lines">{group.orders.map((order) => <span key={order.id}>{order.unit_count || order.package_count} × {order.variant_label || (order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus")}</span>)}</div></div>
+                          <div><h3>{group.first.product_name || group.first.species || "Kalaerä"}</h3><div className="consumer-order-lines">{group.orders.map((order) => <span key={order.id}>{order.product_name || order.species} · {order.unit_count || order.package_count} × {order.variant_label || (order.sale_unit_type === "piece" ? "kpl" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus")}</span>)}</div>{new Set(group.orders.map((order) => order.listing_id)).size > 1 ? <div className="consumer-small">{group.orders.map((order) => <p key={order.id}>{order.product_name || order.species}: {order.pickup_location || order.municipality} · {pickupWindow(order.pickup_start, order.pickup_end, locale)}</p>)}</div> : null}</div>
                           <div className="consumer-order-price">{money(total)}</div>
                         </div>
                         <div className="consumer-order-pickup">
                           <div><div className="consumer-order-pickup-label">{displayCatchText("Noutoaika", locale)}</div><strong className="consumer-order-pickup-time">{pickupWindow(group.first.pickup_start, group.first.pickup_end, locale)}</strong></div>
-                          <div><div className="consumer-order-pickup-label">{displayCatchText("Noutopaikka", locale)}</div><div className="consumer-order-location"><span aria-hidden="true">📍</span><span>{group.first.pickup_location || group.first.municipality || "Noutopaikka vahvistetaan"}</span></div></div>
+                          <div><div className="consumer-order-pickup-label">{displayCatchText("Noutopaikka", locale)}</div><div className="consumer-order-location"><span aria-hidden="true">📍</span><span>{group.first.pickup_location || group.first.municipality || displayCatchText("Noutopaikka vahvistetaan", locale)}</span></div></div>
                         </div>
                         <div className="consumer-order-footer"><span>{displayCatchText("Maksutavat:", locale)} <strong>{localizedPaymentMethods(group.first.payment_methods, locale)}</strong></span>{group.first.seller_name ? <span>{displayCatchText("Myyjä:", locale)} <strong>{group.first.seller_name}</strong></span> : null}</div>
                         {canCancel ? <button type="button" className="consumer-button" disabled={busy} onClick={() => onCancelReservation(group.id)}>{displayCatchText(busy ? "Käsitellään…" : "Peruuta varaus", locale)}</button> : null}
@@ -493,10 +574,10 @@ export default function ConsumerMarketplaceView({
                       <div className="consumer-order-head"><strong>{displayCatchText("TILAUS", locale)} {String(group.id).slice(0, 8).toUpperCase()}</strong><span className={`consumer-order-status${status === "Peruttu" ? " cancelled" : ""}`}>{displayCatchText(status, locale)}</span></div>
                       <div className="consumer-order-body">
                         <div className="consumer-order-product">
-                          <div><h3>{group.first.product_name || group.first.species || "Kalaerä"}</h3><div className="consumer-order-lines">{group.orders.map((order) => <span key={order.id}>{order.unit_count || order.package_count} × {order.variant_label || (order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus")}</span>)}</div></div>
+                          <div><h3>{group.first.product_name || group.first.species || "Kalaerä"}</h3><div className="consumer-order-lines">{group.orders.map((order) => <span key={order.id}>{order.product_name || order.species} · {order.unit_count || order.package_count} × {order.variant_label || (order.sale_unit_type === "piece" ? "kpl" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus")}</span>)}</div>{new Set(group.orders.map((order) => order.listing_id)).size > 1 ? <div className="consumer-small">{group.orders.map((order) => <p key={order.id}>{order.product_name || order.species}: {order.pickup_location || order.municipality} · {pickupWindow(order.pickup_start, order.pickup_end, locale)}</p>)}</div> : null}</div>
                           <div className="consumer-order-price">{money(total)}</div>
                         </div>
-                        <div className="consumer-order-pickup"><div><div className="consumer-order-pickup-label">{displayCatchText("Noutopaikka", locale)}</div><div className="consumer-order-location"><span aria-hidden="true">📍</span><span>{group.first.pickup_location || group.first.municipality || "Noutopaikka vahvistetaan"}</span></div></div><div><div className="consumer-order-pickup-label">{displayCatchText("Tilattu", locale)}</div><strong className="consumer-order-pickup-time">{dateTime(group.first.created_at)}</strong></div></div>
+                        <div className="consumer-order-pickup"><div><div className="consumer-order-pickup-label">{displayCatchText("Noutopaikka", locale)}</div><div className="consumer-order-location"><span aria-hidden="true">📍</span><span>{group.first.pickup_location || group.first.municipality || displayCatchText("Noutopaikka vahvistetaan", locale)}</span></div></div><div><div className="consumer-order-pickup-label">{displayCatchText("Tilattu", locale)}</div><strong className="consumer-order-pickup-time">{dateTime(group.first.created_at, locale)}</strong></div></div>
                         <div className="consumer-order-footer">{group.first.seller_name ? <span>{displayCatchText("Myyjä:", locale)} <strong>{group.first.seller_name}</strong></span> : null}</div>
                       </div>
                     </article>
@@ -532,35 +613,18 @@ export default function ConsumerMarketplaceView({
 
       {selected ? (
         <div className="consumer-overlay" role="dialog" aria-modal="true" aria-label={displayCatchText("Varaa kalaerä", locale)} onMouseDown={(event) => { if (event.target === event.currentTarget) closeListing(); }}>
-          <div className="consumer-dialog">
+          <div ref={listingDialogRef} className="consumer-dialog">
             <div className="consumer-dialog-head"><div><div className="consumer-kicker">{displayCatchText("Varaa noudettavaksi", locale)}</div><h2>{selected.productName}</h2></div><button className="consumer-close" onClick={closeListing} aria-label={displayCatchText("Sulje", locale)}>×</button></div>
-            {selected.imageUrl ? <img className="consumer-listing-detail-image" src={selected.imageUrl} alt={selected.productName} /> : null}
-            <div className="consumer-summary">
-              <span><strong>{displayCatchText("Myyjä", locale)}:</strong> {selected.sellerName} ({displayCatchText("elinkeinonharjoittaja", locale)})</span>
-              {selected.sellerBusinessId ? <span><strong>{displayCatchText("Y-tunnus", locale)}:</strong> {selected.sellerBusinessId}</span> : null}
-              {selected.sellerAddress || selected.sellerCity ? <span><strong>{displayCatchText("Osoite", locale)}:</strong> {[selected.sellerAddress, [selected.sellerPostcode, selected.sellerCity].filter(Boolean).join(" ")].filter(Boolean).join(", ")}</span> : null}
-              {selected.sellerEmail ? <span><strong>{displayCatchText("Sähköposti", locale)}:</strong> <a href={`mailto:${selected.sellerEmail}`}>{selected.sellerEmail}</a></span> : null}
-              {selected.sellerPhone ? <span><strong>{displayCatchText("Puhelin", locale)}:</strong> <a href={`tel:${selected.sellerPhone}`}>{selected.sellerPhone}</a></span> : null}
-              {selected.description ? <span className="consumer-description">{selected.description}</span> : null}
-              {selected.productCategory === "catch" ? <><span><strong>{displayCatchText("Laji", locale)}:</strong> {displaySpeciesName(selected.species, locale)}{selected.scientificName ? ` (${selected.scientificName})` : ""}</span>
-              <span><strong>{displayCatchText("Tuotantomenetelmä", locale)}:</strong> {displayCatchText(selected.productionMethod, locale)}</span>
-              {selected.catchArea ? <span><strong>{displayCatchText("Pyyntialue", locale)}:</strong> {selected.catchArea}</span> : null}
-              {selected.fishingGear ? <span><strong>{displayCatchText("Pyydys", locale)}:</strong> {displayGearName(selected.fishingGear, locale)}</span> : null}
-              {selected.catchDate ? <span><strong>{displayCatchText("Pyyntipäivä", locale)}:</strong> {new Date(selected.catchDate).toLocaleDateString("fi-FI")}</span> : null}
-              <span><strong>{displayCatchText("Tuotteen tila", locale)}:</strong> {displayCatchText(selected.isThawed ? "Sulatettu" : "Ei sulatettu", locale)}</span>
-              <span><strong>{displayCatchText("Säilytys", locale)}:</strong> {displayCatchText("Säilytä kylmässä ja noudata myyjän antamia säilytys- ja käyttöohjeita.", locale)}</span></> : null}
-              <span><strong>{displayCatchText("Nouto", locale)}:</strong> {pickupPlace(selected)}</span><span><strong>{displayCatchText("Noudettavissa", locale)}:</strong> {pickupWindow(selected.pickupStart, selected.pickupEnd, locale)}</span><span><strong>{displayCatchText("Tilaa viimeistään", locale)}:</strong> {dateTime(selected.orderDeadline)}</span><span><strong>{displayCatchText("Maksutavat", locale)}:</strong> {localizedPaymentMethods(selected.paymentMethods, locale)}</span>
-            </div>
+            {selected.imageUrl ? <button type="button" className="consumer-listing-detail-image consumer-image-button" aria-label={`${locale === "sv" ? "Visa hela bilden" : locale === "en" ? "View full image" : "Näytä koko kuva"}: ${selected.productName}`} onClick={() => setExpandedImage(selected)}><img src={selected.imageUrl} alt={selected.productName} /></button> : null}
             <div className="consumer-form">
-              <a className="consumer-button" href={getConsumerAppDeepLink(selected.id)} style={{ textAlign: "center", textDecoration: "none" }}>{displayCatchText("Avaa Suoraan Kalastajalta -sovelluksessa", locale)}</a>
               <div className="consumer-field">
                 <label>{displayCatchText("Valitse haluamasi määrät", locale)}</label>
                 <div className="consumer-variant-list">
                   {selected.variants.filter((variant) => variant.availableUnits > 0).map((variant) => (
                     <div className="consumer-variant-row" key={variant.id}>
                       <div>
-                        {variant.unitType === "piece" ? <><strong>{variant.label || displayCatchText("Rapu", locale)}</strong><span className="consumer-variant-price">{displayCatchText("Hinta:", locale)} {money(variant.unitPrice)} / {displayCatchText("kpl", locale)}</span></> : <strong>{variantOptionLabel(variant, locale)}</strong>}
-                        <span className="consumer-small">{displayCatchText("Saatavilla", locale)} {variant.availableUnits} {displayCatchText(reservationUnitLabel(variant), locale)}</span>
+                        {variant.unitType === "piece" ? <><strong>{isTenthsKgVariant(variant) ? selected.productName : variant.label || displayCatchText("Tuote", locale)}</strong><span className="consumer-variant-price">{displayCatchText("Hinta:", locale)} {money(isTenthsKgVariant(variant) ? variant.unitPrice * 10 : variant.unitPrice)} / {displayCatchText(reservationUnitLabel(variant), locale)}</span></> : <strong>{variantOptionLabel(variant, locale)}</strong>}
+                        <span className="consumer-small">{displayCatchText("Saatavilla", locale)} {quantity(isTenthsKgVariant(variant) ? variant.availableUnits / 10 : variant.availableUnits)} {displayCatchText(reservationUnitLabel(variant), locale)}</span>
                       </div>
                       <label className="consumer-quantity-field">
                         <span>{displayCatchText("Määrä", locale)} ({displayCatchText(reservationUnitLabel(variant), locale)})</span>
@@ -568,15 +632,15 @@ export default function ConsumerMarketplaceView({
                           <input
                             className="consumer-input"
                             type="number"
-                            inputMode="numeric"
+                            inputMode={isTenthsKgVariant(variant) ? "decimal" : "numeric"}
                             min="0"
-                            max={variant.availableUnits}
-                            step="1"
+                            max={isTenthsKgVariant(variant) ? variant.availableUnits / 10 : variant.availableUnits}
+                            step={isTenthsKgVariant(variant) ? "0.1" : "1"}
                             value={variantQuantities[variant.id] ?? ""}
                             placeholder="0"
                             aria-label={`${variant.label || displayCatchText("Tuote", locale)}, ${displayCatchText("määrä", locale)} ${displayCatchText(reservationUnitLabel(variant), locale)}`}
                             onChange={(event) => {
-                              const value = normalizeConsumerQuantityInput(event.target.value, variant.availableUnits);
+                              const value = isTenthsKgVariant(variant) ? event.target.value : normalizeConsumerQuantityInput(event.target.value, variant.availableUnits);
                               setVariantQuantities((current) => ({ ...current, [variant.id]: value }));
                               setReservationError("");
                             }}
@@ -588,14 +652,55 @@ export default function ConsumerMarketplaceView({
                   ))}
                 </div>
               </div>
+            </div>
+            <div className="consumer-summary consumer-pickup-details">
+              <span><strong>{locale === "sv" ? "Avhämtningsplats" : locale === "en" ? "Pickup location" : "Noutopaikka"}:</strong> {pickupPlace(selected, locale)}</span>
+              <span><strong>{displayCatchText("Noudettavissa", locale)}:</strong> {pickupWindow(selected.pickupStart, selected.pickupEnd, locale)}</span>
+              <span><strong>{displayCatchText("Tilaa viimeistään", locale)}:</strong> {dateTime(selected.orderDeadline, locale)}</span>
+              <span><strong>{displayCatchText("Maksutavat", locale)}:</strong> {localizedPaymentMethods(selected.paymentMethods, locale)}</span>
+            </div>
+            <SellerDetails listing={selected} locale={locale} />
+
+            {selected.description || selected.productCategory === "catch" ? <div className="consumer-summary">
+              {selected.description ? <span className="consumer-description">{selected.description}</span> : null}
+              {selected.productCategory === "catch" ? <><span><strong>{displayCatchText("Laji", locale)}:</strong> {displaySpeciesName(selected.species, locale)}{selected.scientificName ? ` (${selected.scientificName})` : ""}</span>
+              <span><strong>{displayCatchText("Tuotantomenetelmä", locale)}:</strong> {displayCatchText(selected.productionMethod, locale)}</span>
+              {selected.catchArea ? <span><strong>{displayCatchText("Pyyntialue", locale)}:</strong> {selected.catchArea}</span> : null}
+              {selected.fishingGear ? <span><strong>{displayCatchText("Pyydys", locale)}:</strong> {displayGearName(selected.fishingGear, locale)}</span> : null}
+              {selected.catchDate ? <span><strong>{displayCatchText("Pyyntipäivä", locale)}:</strong> {new Date(selected.catchDate).toLocaleDateString("fi-FI")}</span> : null}
+              {selected.isThawed === true ? <span><strong>{displayCatchText("Tuotteen tila", locale)}:</strong> {displayCatchText("Sulatettu", locale)}</span> : null}
+              <span><strong>{displayCatchText("Säilytys", locale)}:</strong> {displayCatchText("Säilytä kylmässä ja noudata myyjän antamia säilytys- ja käyttöohjeita.", locale)}</span></> : null}
+            </div> : null}
+            <div className="consumer-form">
+              <a className="consumer-button" href={getConsumerAppDeepLink(selected.id)} style={{ textAlign: "center", textDecoration: "none" }}>{displayCatchText("Avaa Suoraan Kalastajalta -sovelluksessa", locale)}</a>
+              {otherSellerProducts.length ? <section className="consumer-related"><h3>{displayCatchText("Samalta kalastajalta myös", locale)}</h3><div className="consumer-related-grid">{otherSellerProducts.map((item) => <div className="consumer-related-product" key={item.id}>
+                {item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" /> : <FishPlaceholder species={item.species} />}
+                <strong>{item.productName}</strong>
+                <div className="consumer-variant-list">{item.variants.filter((variant) => variant.availableUnits > 0).map((variant) => <label className="consumer-quantity-field" key={variant.id}>
+                  <span>{variantOptionLabel(variant, locale)}</span>
+                  <span>{displayCatchText("Määrä", locale)} ({displayCatchText(reservationUnitLabel(variant), locale)})</span>
+                  <input className="consumer-input" type="number" min="0" max={isTenthsKgVariant(variant) ? variant.availableUnits / 10 : variant.availableUnits} step={isTenthsKgVariant(variant) ? "0.1" : "1"} inputMode={isTenthsKgVariant(variant) ? "decimal" : "numeric"} value={variantQuantities[variant.id] ?? ""} placeholder="0" aria-label={`${item.productName}, ${variant.label}, ${displayCatchText("Määrä", locale)}`} onChange={(event) => { setVariantQuantities((current) => ({ ...current, [variant.id]: isTenthsKgVariant(variant) ? event.target.value : normalizeConsumerQuantityInput(event.target.value, variant.availableUnits) })); setReservationError(""); }} />
+                </label>)}</div>
+                <details><summary>{locale === "sv" ? "Mer information" : locale === "en" ? "More information" : "Lisätietoja"}</summary>
+                  <p className="consumer-description">{item.description}</p>
+                  {item.species ? <p>{displaySpeciesName(item.species, locale)}{item.scientificName ? ` (${item.scientificName})` : ""}</p> : null}
+                  {item.catchArea ? <p>{displayCatchText("Pyyntialue", locale)}: {item.catchArea}</p> : null}
+                  {item.fishingGear ? <p>{displayCatchText("Pyydys", locale)}: {displayGearName(item.fishingGear, locale)}</p> : null}
+                  {item.catchDate ? <p>{displayCatchText("Pyyntipäivä", locale)}: {item.catchDate}</p> : null}
+                  {item.isThawed === true ? <p>{displayCatchText("Sulatettu", locale)}</p> : null}
+                </details>
+                <small>{displayCatchText("Nouto:", locale)} {pickupPlace(item, locale)} · {pickupWindow(item.pickupStart, item.pickupEnd, locale)}</small>
+                <small>{displayCatchText("Tilaa viimeistään", locale)} {dateTime(item.orderDeadline, locale)}</small>
+                <small>{displayCatchText("Maksutavat", locale)}: {localizedPaymentMethods(item.paymentMethods, locale)}</small>
+              </div>)}</div></section> : null}
               <div className="consumer-field"><label>{displayCatchText("Varaajan nimi", locale)}</label><input className="consumer-input" autoComplete="name" value={customerName} onChange={(event) => { setCustomerName(event.target.value); setReservationError(""); }} placeholder={displayCatchText("Etunimi ja sukunimi", locale)} /></div>
               <div className="consumer-field"><label>{displayCatchText("Sähköposti varausvahvistusta varten", locale)}</label><input className="consumer-input" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setReservationError(""); }} placeholder="nimi@esimerkki.fi" /></div>
               <div className="consumer-field"><label>{displayCatchText("Puhelinnumero noutoa varten", locale)}</label><input className="consumer-input" type="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setReservationError(""); }} placeholder="040 123 4567" /></div>
               <div className="consumer-field"><label>{displayCatchText("Viesti kalastajalle (valinnainen)", locale)}</label><textarea className="consumer-input" rows="3" value={note} onChange={(event) => setNote(event.target.value)} placeholder={displayCatchText("Esimerkiksi arvioitu noutoaika", locale)} /></div>
-              {totals?.lines.length ? <div className="consumer-summary">{totals.lines.map((line) => <span key={line.variant.id}><strong>{line.unitCount} ×</strong> {variantOptionLabel(line.variant, locale)} · {money(line.grossTotal)}</span>)}{totals.lines.every((line) => line.variant.unitType === "piece") ? <span><strong>{displayCatchText("Yhteensä:", locale)}</strong> {totals.totalUnits} {displayCatchText("rapua", locale)}</span> : <span><strong>{displayCatchText("Yhteispaino:", locale)}</strong> {totals.isEstimate ? displayCatchText("noin ", locale) : ""}{quantity(totals.estimatedWeightKg)} kg</span>}{totals.isEstimate ? <span>{displayCatchText("Lopullinen paino ja hinta vahvistetaan punnituksen jälkeen.", locale)}</span> : null}</div> : <div className="consumer-small">{displayCatchText("Syötä määrä vähintään yhdelle myyntivaihtoehdolle.", locale)}</div>}
+              {totals?.lines.length ? <div className="consumer-summary">{totals.lines.map((line) => <span key={line.variant.id}><strong>{isTenthsKgVariant(line.variant) ? `${quantity(line.unitCount / 10)} kg ·` : `${line.unitCount} ×`}</strong> {line.listing.productName} · {variantOptionLabel(line.variant, locale)} · {money(line.grossTotal)}</span>)}{totals.lines.every((line) => line.variant.unitType === "piece") ? <span><strong>{displayCatchText("Yhteensä:", locale)}</strong> {quantity(totals.lines.every((line) => isTenthsKgVariant(line.variant)) ? totals.totalUnits / 10 : totals.totalUnits)} {totals.lines.every((line) => isKilogramUnit(line.variant)) ? "kg" : displayCatchText("kpl", locale)}</span> : <span><strong>{displayCatchText("Yhteispaino:", locale)}</strong> {totals.isEstimate ? displayCatchText("noin ", locale) : ""}{quantity(totals.estimatedWeightKg)} kg</span>}{totals.isEstimate ? <span>{displayCatchText("Lopullinen paino ja hinta vahvistetaan punnituksen jälkeen.", locale)}</span> : null}</div> : <div className="consumer-small">{displayCatchText("Syötä määrä vähintään yhdelle myyntivaihtoehdolle.", locale)}</div>}
               <div className="consumer-total"><span>{displayCatchText(totals?.isEstimate ? "Arviohinta" : "Yhteensä", locale)}</span><span>{money(totals?.grossTotal)}</span></div>
               <div className="consumer-notice"><strong>{displayCatchText("Maksutavat", locale)}:</strong> {localizedPaymentMethods(selected.paymentMethods, locale)}. {displayCatchText("Maksu suoritetaan suoraan kalastajalle.", locale)}</div>
-              <div className="consumer-small">{displayCatchText("Hinta sisältää arvonlisäveron. Varaus vähentää kaikkien valittujen pakkaus-, kala- tai rapukokoluokkien saldoa. Varaaminen ei vaadi kirjautumista.", locale)}</div>
+              <div className="consumer-small">{(locale === "sv" ? "Priset inkluderar moms. Reservationen minskar antalet tillgängliga produkter. Du behöver inte logga in för att reservera." : locale === "en" ? "The price includes VAT. The reservation reduces the available stock. Signing in is not required." : "Hinta sisältää arvonlisäveron. Varaus vähentää valittujen tuotteiden saatavilla olevaa määrää. Varaaminen ei vaadi kirjautumista.")}</div>
               <div className="consumer-small">{locale === "sv" ? "Ångerrätten beror på produkten. Kontakta säljaren vid avbeställning eller reklamation. Tidsfristen för att avboka i appen begränsar inte lagstadgad ångerrätt." : locale === "en" ? "The right of withdrawal depends on the product. Contact the seller to cancel or make a complaint. The in-app cancellation deadline does not limit statutory withdrawal rights." : "Peruuttamisoikeus riippuu tuotteesta. Ota peruutus- tai reklamaatioasiassa yhteyttä myyjään. Sovelluksen perumisen määräaika ei rajoita lakisääteistä peruuttamisoikeutta."}</div>
               <label className="consumer-small" style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
           <input type="checkbox" checked={acceptedTerms} onChange={(event) => {
@@ -611,6 +716,7 @@ export default function ConsumerMarketplaceView({
                 <button type="button" className="consumer-button consumer-primary consumer-reserve-button" disabled={busy || orderingClosed(selected)} onClick={submitReservation}>{displayCatchText(orderingClosed(selected) ? "Tilausaika on päättynyt" : busy ? "Varataan…" : "Varaa ja sitoudu maksamaan", locale)}</button>
               </div>
             </div>
+
           </div>
         </div>
       ) : null}
@@ -642,6 +748,14 @@ export default function ConsumerMarketplaceView({
               {user ? <button className="consumer-button" disabled={busy} onClick={async () => { const ok = await onUnsubscribe(); if (ok) setAlertsOpen(false); }}>{displayCatchText("Lopeta kaikki kalaeräilmoitukset", locale)}</button> : null}
               <div className="consumer-small">{displayCatchText("Suostumuksen antaminen tai peruuttaminen ei vaikuta kuluttajatilin tai varauspalvelun käyttöön. Katso lisätiedot", locale)} <a href={LEGAL_TERMS_URL} target="_blank" rel="noreferrer">{displayCatchText("tietosuojaselosteesta", locale)}</a>.</div>
             </div>
+          </div>
+        </div>
+      ) : null}
+      {expandedImage ? (
+        <div className="consumer-overlay consumer-image-overlay" role="dialog" aria-modal="true" aria-label={expandedImage.productName} onMouseDown={(event) => { if (event.target === event.currentTarget) setExpandedImage(null); }}>
+          <div className="consumer-image-viewer">
+            <img src={expandedImage.imageUrl} alt={expandedImage.productName} />
+            <button type="button" className="consumer-image-close" autoFocus aria-label={displayCatchText("Sulje", locale)} onClick={() => setExpandedImage(null)}>×</button>
           </div>
         </div>
       ) : null}

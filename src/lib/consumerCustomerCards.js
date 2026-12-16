@@ -15,9 +15,10 @@ export function groupConsumerOrdersForCustomerCards(orders = []) {
 
   return Array.from(groups.values()).map((group) => {
     const first = group.orders[0] || {};
+    const multipleProducts = new Set(group.orders.map((order) => order.listing_id || order.product_name || order.species)).size > 1;
     const lines = group.orders.map((order) => ({
       id: order.id,
-      label: order.variant_label || (order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus"),
+      label: (multipleProducts ? `${order.product_name || order.species || "Tuote"} · ` : "") + (order.variant_label || (order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus")),
       unitCount: Number(order.unit_count || order.package_count || 0),
       total: Number(order.total_including_vat || 0),
       priceIsFinal: order.sale_unit_type !== "whole_fish" || Number(order.final_weight_kg || 0) > 0,
@@ -26,7 +27,7 @@ export function groupConsumerOrdersForCustomerCards(orders = []) {
       id: group.id,
       customerName: first.consumer_name || "Nimi puuttuu",
       customerPhone: first.consumer_phone || "",
-      productName: first.product_name || first.species || "Kalaerä",
+      productName: multipleProducts ? [...new Set(group.orders.map((order) => order.product_name || order.species || "Tuote"))].join(", ") : first.product_name || first.species || "Kalaerä",
       pickupLocation: first.pickup_location || "",
       batchId: first.batch_id || "",
       lines,

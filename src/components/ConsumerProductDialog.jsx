@@ -1,52 +1,60 @@
-import React, { useEffect, useState } from "react";
+import { nextConsumerProductDraft } from "../lib/consumerSellerProducts.js";
+import React, { useEffect, useRef, useState } from "react";
+import { displayCatchText, useI18n } from "../lib/i18n.jsx";
 import { supabase } from "../lib/supabase.js";
 import { ALLOWED_AUCTION_IMAGE_TYPES, prepareAuctionImage } from "../lib/auctionImage.js";
-import { appendRecognizedLabelText, extractProductLabelSuggestions, mergeProductLabelInfo } from "../lib/productLabelText.js";
-import { validateConsumerProductDraft } from "../lib/consumerProductListing.js";
+import { productTemplateData, applyProductTemplate } from "../lib/consumerProductTemplates.js";
+import { previousPickupDefaults, validateConsumerProductDraft } from "../lib/consumerProductListing.js";
 import { CONSUMER_PAYMENT_METHOD_OPTIONS } from "../lib/consumerMarketplace.js";
-import { Capacitor, registerPlugin } from "@capacitor/core";
 import { invokeEdgeFunctionAuthenticated } from "../services/edgeFunctions.js";
-import { extractNutritionValues, formatNutritionValues, mergeNutritionValues, NUTRITION_FIELDS } from "../lib/nutritionLabel.js";
+import { formatNutritionValues, NUTRITION_FIELDS } from "../lib/nutritionLabel.js";
 import "./consumer-product-dialog.css";
 
-const ProductLabelText = registerPlugin("ProductLabelText");
-async function readLabelImage(file) {
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  try {
-    if (Capacitor.isNativePlatform()) {
-      const canvas = document.createElement("canvas");
-      const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext("2d", { alpha: false });
-      if (!context) throw new Error("Kuvan käsittely ei onnistunut.");
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const base64 = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
-      return (await ProductLabelText.recognize({ imageBase64: base64 })).text || "";
-    }
-    if ("TextDetector" in window) return (await new window.TextDetector().detect(bitmap)).map((item) => item.rawValue).filter(Boolean).join("\n");
-    throw new Error("Tämän laitteen tekstintunnistusta ei ole vielä otettu käyttöön. Täytä tiedot käsin.");
-  } finally { bitmap.close(); }
+function readImagePreview(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Tuotekuvan esikatselu epäonnistui."));
+    reader.onerror = () => reject(new Error("Tuotekuvan lukeminen epäonnistui."));
+    reader.readAsDataURL(file);
+  });
 }
-
 const initialDraft = {
-  productName: "", category: "food", description: "", nutritionValues: {}, nutritionReference: "", foodInformationFi: "", foodInformationSv: "",
-  price: "", quantity: "", vatPercent: "", unitLabel: "kpl",
+  productName: "", category: "food", packagingType: "", allergensFi: "", allergensSv: "", description: "", nutritionValues: {}, nutritionReference: "", foodInformationFi: "", foodInformationSv: "",
+  price: "", quantity: "", vatPercent: "", unitLabel: "", saleQuantityMode: "unit",
   pickupMunicipality: "", pickupLocation: "", pickupStart: "", pickupEnd: "", orderDeadline: "",
   paymentMethods: [], detailsReviewed: false,
 };
 
-export default function ConsumerProductDialog({ profile, onClose, onPublished }) {
-  const [draft, setDraft] = useState(initialDraft);
+export default function ConsumerProductDialog({ profile, previousListing, onClose, onPublished }) {
+  const { locale } = useI18n();
+  const text = (value) => displayCatchText(value, locale);
+  const [draft, setDraft] = useState(() => ({ ...initialDraft, ...previousPickupDefaults(previousListing) }));
   const [image, setImage] = useState(null);
   const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [publishedId, setPublishedId] = useState("");
-  const [ocrTexts, setOcrTexts] = useState(["", ""]);
-  const [readingLabel, setReadingLabel] = useState(false);
+  const [templates, setTemplates] = useState([]);
+  const [selectedTemplate, setSelectedTemplate] = useState("");
+  const [templateImageUrl, setTemplateImageUrl] = useState("");
+  const [templateMessage, setTemplateMessage] = useState("");
+  const [saveAsTemplate, setSaveAsTemplate] = useState(false);
+  const errorRef = useRef(null);
+  const formRef = useRef(null);
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [error]);
+  const [templatesLoading, setTemplatesLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    supabase.from("consumer_product_templates").select("id, name, data, image_url").eq("owner_user_id", profile.id).order("name")
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setError("Tuotepohjien lataaminen epäonnistui. Yritä myöhemmin uudelleen.");
+        else setTemplates(data || []);
+        setTemplatesLoading(false);
+      });
+    return () => { active = false; };
+  }, [profile.id]);
   const set = (key, value) => setDraft((previous) => ({ ...previous, [key]: value, detailsReviewed: false }));
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   async function chooseImage(event) {
     const file = event.target.files?.[0];
@@ -55,111 +63,129 @@ export default function ConsumerProductDialog({ profile, onClose, onPublished })
     try {
       if (!ALLOWED_AUCTION_IMAGE_TYPES.includes(file.type)) throw new Error("Valitse JPG-, PNG- tai WebP-kuva.");
       const prepared = await prepareAuctionImage(file);
+      const imagePreview = await readImagePreview(prepared);
       setImage(prepared);
-      setPreview(URL.createObjectURL(prepared));
+      setPreview(imagePreview);
       setError("");
     } catch (e) { setError(e.message || "Tuotekuvan käsittely epäonnistui."); }
   }
 
-  async function readLabel(event, index) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setReadingLabel(true);
+  async function uploadProductImage() {
+    if (!image) return { url: templateImageUrl, path: "" };
+    const ext = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
+    const path = `${profile.id}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage.from("consumer-listing-images").upload(path, image, { contentType: image.type });
+    if (error) throw error;
+    return { path, url: supabase.storage.from("consumer-listing-images").getPublicUrl(path).data.publicUrl };
+  }
+
+  function loadTemplate(id) {
+    const template = templates.find((item) => item.id === id);
+    if (!template) { setSelectedTemplate(""); return; }
+    setDraft({ ...initialDraft, ...previousPickupDefaults(previousListing), ...applyProductTemplate(template.data) });
+    setSelectedTemplate(id);
+    setTemplateImageUrl(template.image_url || "");
+    setImage(null);
+    setPreview(template.image_url || "");
+    setTemplateMessage("Tuotepohja ladattu. Täytä myytävä määrä ja tarkista noutoajat sekä tuotetiedot.");
     setError("");
-    try {
-      const text = await readLabelImage(file);
-      const values = extractProductLabelSuggestions(text);
-      setOcrTexts((current) => current.map((item, slot) => slot === index ? text : item));
-      setDraft((current) => ({ ...current, productName: current.productName || values.productName || "", description: appendRecognizedLabelText(current.description, text), nutritionValues: mergeNutritionValues(current.nutritionValues, extractNutritionValues(text)), foodInformationFi: current.category === "food" ? mergeProductLabelInfo(current.foodInformationFi, values) : current.foodInformationFi, detailsReviewed: false }));
-      setError(text ? "" : "Etiketistä ei löytynyt tekstiä. Tarkista kuva tai täytä tiedot käsin.");
-    } catch (e) { setError(e?.message || "Etiketin lukeminen epäonnistui. Kokeile selkeämpää kuvaa tai täytä tiedot käsin."); }
-    finally { setReadingLabel(false); }
   }
 
   async function publish(event) {
     event.preventDefault();
+    const continueCreating = event.nativeEvent?.submitter?.value === "continue";
     const errors = validateConsumerProductDraft(draft);
-    if (Object.keys(errors).length) { setError(Object.values(errors).join(" ")); return; }
+    if (Object.keys(errors).length) { setError(Object.values(errors).map(text).join(" ")); return; }
     setBusy(true);
     setError("");
     let uploaded = "";
     let listingId = "";
     try {
-      if (image) {
-        const ext = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
-        uploaded = `${profile.id}/${crypto.randomUUID()}.${ext}`;
-        const { error: uploadError } = await supabase.storage.from("consumer-listing-images").upload(uploaded, image, { contentType: image.type });
-        if (uploadError) throw uploadError;
-      }
+      const imageResult = await uploadProductImage();
+      uploaded = imageResult.path;
       const description = [draft.description.trim(), formatNutritionValues(draft.nutritionValues, draft.nutritionReference)].filter(Boolean).join("\n\n");
-      const payload = { ...draft, description, price: String(draft.price).replace(",", "."), vatPercent: String(draft.vatPercent).replace(",", "."), pickupStart: new Date(draft.pickupStart).toISOString(), pickupEnd: new Date(draft.pickupEnd).toISOString(), orderDeadline: new Date(draft.orderDeadline).toISOString() };
-      const result = await supabase.rpc("publish_consumer_product", { p_data: payload });
+      const payload = { ...draft, description, foodInformationFi: [draft.allergensFi && `Allergeenit: ${draft.allergensFi.trim()}`, draft.foodInformationFi.trim()].filter(Boolean).join("\n"), foodInformationSv: [draft.allergensSv && `Allergener: ${draft.allergensSv.trim()}`, draft.foodInformationSv.trim()].filter(Boolean).join("\n"), price: String(draft.price).replace(",", "."), vatPercent: String(draft.vatPercent).replace(",", "."), pickupStart: new Date(draft.pickupStart).toISOString(), pickupEnd: new Date(draft.pickupEnd).toISOString(), orderDeadline: new Date(draft.orderDeadline).toISOString() };
+      const result = await supabase.rpc("publish_consumer_product_with_template", {
+        p_data: payload,
+        p_template: saveAsTemplate ? productTemplateData(draft) : null,
+        p_image_url: imageResult.url || null,
+      });
       if (result.error) throw result.error;
-      listingId = result.data;
+      listingId = result.data.listingId;
       setPublishedId(listingId);
-      if (uploaded) {
-        const imageUrl = supabase.storage.from("consumer-listing-images").getPublicUrl(uploaded).data.publicUrl;
-        const result = await supabase.from("consumer_listings").update({ image_url: imageUrl }).eq("id", listingId).eq("seller_user_id", profile.id).select("id").maybeSingle();
-        if (result.error || !result.data) throw new Error("Ilmoitus julkaistiin, mutta kuvaa ei voitu liittää. Tarkista ilmoitus.");
+      // Notification delivery must not hold the completed listing open.
+      void supabase.auth.getSession().then(({ data }) =>
+        invokeEdgeFunctionAuthenticated("notify-consumer-listing", { listingId }, data?.session?.access_token)
+      ).catch(() => {});
+      if (result.data.templateId) setTemplates((current) => [...current, { id: result.data.templateId, name: draft.productName.trim(), data: productTemplateData(draft), image_url: imageResult.url || null }]);
+      await onPublished({ continueCreating });
+      if (continueCreating) {
+        setDraft(nextConsumerProductDraft(initialDraft, draft));
+        setImage(null); setPreview(""); setTemplateImageUrl(""); setSelectedTemplate(""); setSaveAsTemplate(false); setPublishedId("");
+        setTemplateMessage("Ilmoitus julkaistiin. Lisää seuraava tuote; noutotiedot ja maksutavat säilyivät.");
+        formRef.current?.scrollTo({ top: 0, behavior: "smooth" });
       }
-      const { data: sessionData } = await supabase.auth.getSession();
-      await invokeEdgeFunctionAuthenticated("notify-consumer-listing", { listingId }, sessionData?.session?.access_token).catch(() => {});
-      await onPublished();
     } catch (e) {
       if (uploaded && !listingId) await supabase.storage.from("consumer-listing-images").remove([uploaded]);
       setError(e.message || "Ilmoituksen julkaiseminen epäonnistui.");
     } finally { setBusy(false); }
   }
 
-  const field = (key, label, type = "text", props = {}) => <label style={{ display: "grid", gap: 5 }}><span>{label}</span><input type={type} value={draft[key]} onChange={(e) => set(key, e.target.value)} {...props} /></label>;
+  const field = (key, label, type = "text", props = {}) => <label style={{ display: "grid", gap: 5 }}><span>{text(label)}</span><input type={type} value={draft[key]} onChange={(e) => set(key, e.target.value)} {...props} /></label>;
   const area = (key, label, minRows = 4) => {
     const rows = Math.min(16, Math.max(minRows, String(draft[key] || "").split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 55)), 0)));
-    return <label style={{ display: "grid", gap: 5 }}><span>{label}</span><textarea rows={rows} value={draft[key]} onChange={(e) => set(key, e.target.value)} /></label>;
+    return <label style={{ display: "grid", gap: 5 }}><span>{text(label)}</span><textarea rows={rows} value={draft[key]} onChange={(e) => set(key, e.target.value)} /></label>;
   };
-  return <div role="dialog" aria-modal="true" aria-label="Uusi myynti-ilmoitus" className="product-dialog-overlay">
-    <form onSubmit={publish} className="product-dialog">
-      <header className="product-dialog-header"><div><span className="product-dialog-kicker">KULUTTAJAMYYNTI</span><h2>Uusi myynti-ilmoitus</h2><p>Myy esimerkiksi mätiä tai muita tuotteita.</p></div><button type="button" className="product-dialog-close" onClick={onClose} disabled={busy} aria-label="Sulje">×</button></header>
-      <div className="product-dialog-info">Kuluttajamyynnin komissio on ilmaisversiossa 8 % ja Premiumissa 5 % verottomasta myynnistä. Komissioon lisätään ALV.</div>
-      <section className="product-dialog-section"><h3>Tuotteen tiedot</h3>
-      <label>Tuoteryhmä <select value={draft.category} onChange={(e) => set("category", e.target.value)}><option value="food">Elintarvike</option><option value="other">Muu tuote</option></select></label>
-      <fieldset className="product-dialog-scan">
-        <legend>Lue tuotetiedot etiketistä</legend>
-        <p>Lue halutessasi pakkauksen etu- ja takapuoli. Tarkista tunnistetut tiedot ennen julkaisua.</p>
-        {["Kuva 1 – esimerkiksi etupuoli", "Kuva 2 – esimerkiksi takapuoli"].map((label, index) => <div key={label} className="product-dialog-scan-slot">
-          <strong>{label}</strong>{ocrTexts[index] ? <span className="product-dialog-scan-status">Teksti luettu</span> : null}
-          <div className="product-dialog-file-actions">
-            <label className="product-dialog-file-button">Ota kuva <input aria-label={`Ota kuva etiketistä ${index + 1}`} type="file" accept="image/*" capture="environment" disabled={readingLabel} onChange={(event) => readLabel(event, index)} /></label>
-            <label className="product-dialog-file-button">Valitse kuva tai tiedosto <input aria-label={`Valitse kuva tai tiedosto etiketistä ${index + 1}`} type="file" accept="image/*" disabled={readingLabel} onChange={(event) => readLabel(event, index)} /></label>
-          </div>
-          {ocrTexts[index] ? <label>Tunnistettu teksti – tarkista ja kopioi tarvittavat tiedot<textarea rows="4" value={ocrTexts[index]} onChange={(event) => setOcrTexts((current) => current.map((item, slot) => slot === index ? event.target.value : item))} /></label> : null}
-        </div>)}
-        {readingLabel ? <p role="status">Luetaan etiketin tekstiä…</p> : null}
-      </fieldset>
-      {field("productName", "Tuotteen nimi")}{area("description", "Lisätiedot kuluttajalle (myös tunnistettu teksti)", 8)}
-      <fieldset className="product-dialog-nutrition"><legend>Ravintoarvot</legend>
-        <p>Täydennä tai tarkista etiketistä tunnistetut arvot. Epäselviä arvoja ei täytetä automaattisesti.</p>
-        {field("nutritionReference", "Arvot ilmoitettu määrää kohti (esim. 100 g)")}
-        <div className="product-dialog-nutrition-grid">{NUTRITION_FIELDS.map(({ key, label }) => <label key={key}><span>{label}</span><input inputMode="decimal" value={draft.nutritionValues[key] || ""} onChange={(e) => setDraft((current) => ({ ...current, nutritionValues: { ...current.nutritionValues, [key]: e.target.value }, detailsReviewed: false }))} /></label>)}</div>
-      </fieldset>
-      {draft.category === "food" ? <><p className="product-dialog-info">Tarkista pakkauksesta kaikki tuotetta koskevat pakolliset tiedot, erityisesti allergioita aiheuttavat ainesosat. Tunnistus voi tehdä virheitä. Pakattujen elintarvikkeiden tiedot tarvitaan pääsääntöisesti suomeksi ja ruotsiksi ennen varausta.</p>{area("foodInformationFi", "Tuotetiedot suomeksi (ainesosat, allergeenit, määrä ja säilytys)")}{area("foodInformationSv", "Tuotetiedot ruotsiksi / Produktinformation på svenska")}</> : null}
-      <fieldset className="product-dialog-scan">
-        <legend>Tuotekuva</legend>
-        <p>Lisää kuva, jonka kuluttaja näkee myynti-ilmoituksessa.</p>
-        <div className="product-dialog-file-actions">
-          <label className="product-dialog-file-button">Ota kuva <input aria-label="Ota tuotekuva" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={chooseImage} /></label>
-          <label className="product-dialog-file-button">Valitse kuva tai tiedosto <input aria-label="Valitse tuotekuva" type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseImage} /></label>
-        </div>
-        {preview ? <img src={preview} alt="Tuotekuvan esikatselu" className="product-dialog-product-preview" /> : null}
-      </fieldset></section>
-      <section className="product-dialog-section"><h3>Hinta ja myyntimäärä</h3>
-      {field("unitLabel", "Myyntiyksikkö, esimerkiksi 200 g purkki")}{field("price", "Hinta euroa / yksikkö, sisältäen ALV", "text", { inputMode: "decimal" })}{field("quantity", "Myytävä määrä", "number", { min: 1, step: 1 })}{field("vatPercent", "Tuotteen ALV %", "text", { inputMode: "decimal" })}
-      </section><section className="product-dialog-section"><h3>Nouto ja maksaminen</h3>
+  return <div role="dialog" aria-modal="true" aria-label={text("Uusi myynti-ilmoitus")} className="product-dialog-overlay">
+    <form ref={formRef} onSubmit={publish} className="product-dialog">
+      <header className="product-dialog-header"><div><span className="product-dialog-kicker">{text("KULUTTAJAMYYNTI")}</span><h2>{text("Uusi myynti-ilmoitus")}</h2><p>{text("Myy esimerkiksi mätiä tai muita tuotteita.")}</p></div><button type="button" className="product-dialog-close" onClick={onClose} disabled={busy} aria-label={text("Sulje")}>×</button></header>
+      <div className="product-dialog-info">{text("Kuluttajamyynnin komissio on ilmaisversiossa 8 % ja Premiumissa 5 % verottomasta myynnistä. Komissioon lisätään ALV.")}</div>
+      <section className="product-dialog-section"><h3>{text("Tuotepohjat")}</h3>
+        <p className="product-dialog-hint">{text("Valitse aiemmin tallennettu tuotepohja tai täytä uuden tuotteen tiedot. Voit tallentaa uuden pohjan julkaisun yhteydessä.")}</p>
+        <label>{text("Valitse tuotepohja")}<select value={selectedTemplate} disabled={busy || templatesLoading || Boolean(publishedId)} onChange={(event) => loadTemplate(event.target.value)}><option value="">{text(templatesLoading ? "Ladataan tuotepohjia…" : "Valitse")}</option>{templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        {templateMessage ? <p role="status" className="product-dialog-hint">{text(templateMessage)}</p> : null}
+      </section>
+      <section className="product-dialog-section"><h3>{text("Tuotteen tiedot")}</h3><p className="product-dialog-hint">{text("Täytä tuotteen nimi, pakkauskoko, hinta ja noutotiedot. Voit lisätä tarkemmat tuotetiedot alempana.")}</p>
+      <label>{text("Tuoteryhmä")} <select value={draft.category} onChange={(e) => set("category", e.target.value)}><option value="food">{text("Elintarvike")}</option><option value="other">{text("Muu tuote")}</option></select></label>
+      {field("productName", "Tuotteen nimi *", "text", { placeholder: text("Esim. muikun mäti") })}
+</section>
+      <section className="product-dialog-section"><h3>{text("Hinta ja myyntimäärä")}</h3>
+      <label>{text("Myyntitapa")} <select value={draft.saleQuantityMode} onChange={(e) => setDraft((current) => ({ ...current, saleQuantityMode: e.target.value, unitLabel: e.target.value === "kg" ? "0,1 kg (painotuote)" : "", detailsReviewed: false }))}><option value="unit">{text("Kappale tai pakkaus")}</option><option value="kg">{text("Kilogrammoina")}</option></select></label>
+      {draft.saleQuantityMode === "kg" ? <p className="product-dialog-hint">{text("Kuluttaja voi varata tuotetta 0,1 kg:n tarkkuudella.")}</p> : field("unitLabel", "Myyntiyksikkö tai pakkauskoko *, esimerkiksi 200 g purkki")}
+      {field("price", draft.saleQuantityMode === "kg" ? "Hinta euroa / kg, sisältäen ALV" : "Hinta euroa / yksikkö, sisältäen ALV", "text", { inputMode: "decimal" })}{field("quantity", draft.saleQuantityMode === "kg" ? "Myytävä määrä (kg)" : "Myytävä määrä", "number", { min: draft.saleQuantityMode === "kg" ? 0.1 : 1, step: draft.saleQuantityMode === "kg" ? 0.1 : 1 })}{field("vatPercent", "Tuotteen ALV %", "text", { inputMode: "decimal" })}
+      </section><section className="product-dialog-section"><h3>{text("Nouto ja maksaminen")}</h3>
+      {previousListing ? <p className="product-dialog-hint">{text("Noutotiedot on esitäytetty edellisen ilmoituksen perusteella. Tarkista erityisesti päivämäärät ja kellonajat ennen julkaisua.")}</p> : null}
       {field("pickupMunicipality", "Noutopaikkakunta")}{field("pickupLocation", "Noutopaikka ja osoite")}{field("pickupStart", "Noudettavissa alkaen", "datetime-local")}{field("pickupEnd", "Noudettavissa asti", "datetime-local")}{field("orderDeadline", "Tilaukset viimeistään", "datetime-local")}
-      <fieldset className="product-dialog-payment"><legend>Maksutavat</legend>{CONSUMER_PAYMENT_METHOD_OPTIONS.map((option) => { const value = typeof option === "string" ? option : option.value; return <label key={value}><input type="checkbox" checked={draft.paymentMethods.includes(value)} onChange={(e) => set("paymentMethods", e.target.checked ? [...draft.paymentMethods, value] : draft.paymentMethods.filter((item) => item !== value))} /> {typeof option === "string" ? option : option.label}</label>; })}</fieldset></section>
-      <label className="product-dialog-review"><input type="checkbox" checked={draft.detailsReviewed} onChange={(e) => setDraft((current) => ({ ...current, detailsReviewed: e.target.checked }))} /> Olen tarkistanut tuotetiedot, mahdolliset allergeenit, hinnan ja tuotetta koskevat myyntiedellytykset.</label>
-      {error ? <div role="alert" className="product-dialog-error">{error}</div> : null}
-      <div className="product-dialog-actions"><button type="submit" className="product-dialog-submit" disabled={busy || Boolean(publishedId)}>{busy ? "Julkaistaan…" : publishedId ? "Ilmoitus julkaistu" : "Julkaise ilmoitus"}</button> <button type="button" className="product-dialog-cancel" disabled={busy} onClick={onClose}>{publishedId ? "Sulje" : "Peruuta"}</button></div>
+      <fieldset className="product-dialog-payment"><legend>{text("Maksutavat")}</legend>{CONSUMER_PAYMENT_METHOD_OPTIONS.map((option) => { const value = typeof option === "string" ? option : option.value; return <label key={value}><input type="checkbox" checked={draft.paymentMethods.includes(value)} onChange={(e) => set("paymentMethods", e.target.checked ? [...draft.paymentMethods, value] : draft.paymentMethods.filter((item) => item !== value))} /> {text(typeof option === "string" ? option : option.label)}</label>; })}</fieldset></section>
+      <section className="product-dialog-section"><h3>{text("Tuotekuva")}</h3>
+      <fieldset className="product-dialog-photo">
+        <legend>{text("Tuotekuva (valinnainen)")}</legend>
+        <p>{text("Lisää kuva, jonka kuluttaja näkee myynti-ilmoituksessa.")}</p>
+        <div className="product-dialog-file-actions">
+          <label className="product-dialog-file-button">{text("Ota kuva")} <input aria-label={text("Ota tuotekuva")} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={chooseImage} /></label>
+          <label className="product-dialog-file-button">{text("Valitse kuva tai tiedosto")} <input aria-label={text("Valitse tuotekuva")} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseImage} /></label>
+        </div>
+        {preview ? <div className="product-dialog-preview"><strong>{text("Valittu tuotekuva")}</strong><img src={preview} alt={text("Valittu tuotekuva")} className="product-dialog-product-preview" onError={() => { setImage(null); setTemplateImageUrl(""); setPreview(""); setError("Tuotekuvaa ei voitu näyttää. Valitse kuva uudelleen."); }} /></div> : null}
+      </fieldset>
+      </section>
+      <section className="product-dialog-section"><h3>{text("Elintarviketiedot ja lisätiedot")}</h3>
+      {draft.category === "food" ? <><label>{text("Onko tuote valmiiksi pakattu?")} <select value={draft.packagingType} onChange={(e) => set("packagingType", e.target.value)}><option value="">{text("Valitse")}</option><option value="packed">{text("Kyllä")}</option><option value="unpacked">{text("Ei")}</option></select></label>{draft.packagingType === "packed" ? <>{field("allergensFi", "Allergeenit suomeksi (pakollinen)")}{field("allergensSv", "Allergener på svenska (obligatorisk)")}<p className="product-dialog-hint">{text("Ilmoita allergeenit tai kirjoita, ettei tuotteessa ole ilmoitettavia allergeeneja. Tarkista tiedot pakkauksesta.")}</p></> : null}</> : null}
+      {draft.category === "food" ? <p className="product-dialog-info">{text("Myyjä vastaa siitä, että kuluttaja saa tuotteesta vaadittavat tiedot, kuten allergeenit, ennen ostopäätöstä. Voit lisätä tiedot ilmoitukseen tai ilmoittaa selkeästi muun tavan saada ne ennen varausta. Pakatun elintarvikkeen tiedot tarvitaan Suomessa pääsääntöisesti suomeksi ja ruotsiksi.")}</p> : null}
+      <details className="product-dialog-extra"><summary>{text("Lisätiedot")}</summary><div className="product-dialog-extra-content">
+      {draft.category === "food" ? <>{area("foodInformationFi", "Tuotetiedot suomeksi (ainesosat, allergeenit ja muut tiedot)")}{area("foodInformationSv", "Tuotetiedot ruotsiksi / Produktinformation på svenska")}</> : null}
+      {area("description", "Lisätiedot kuluttajalle", 5)}
+      <fieldset className="product-dialog-nutrition"><legend>{text("Ravintoarvot")}</legend>
+        <p>{text("Täytä ravintoarvot tuotteen pakkauksen tai muun luotettavan tuotetiedon perusteella.")}</p>
+        {field("nutritionReference", "Arvot ilmoitettu määrää kohti (esim. 100 g)")}
+        <div className="product-dialog-nutrition-grid">{NUTRITION_FIELDS.map(({ key, label }) => <label key={key}><span>{text(label)}</span><input inputMode="decimal" value={draft.nutritionValues[key] || ""} onChange={(e) => setDraft((current) => ({ ...current, nutritionValues: { ...current.nutritionValues, [key]: e.target.value }, detailsReviewed: false }))} /></label>)}</div>
+      </fieldset>
+      </div></details>
+      </section>
+      <label className="product-dialog-review"><input type="checkbox" checked={draft.detailsReviewed} onChange={(e) => setDraft((current) => ({ ...current, detailsReviewed: e.target.checked }))} /> {text("Olen tarkistanut tuotetiedot, mahdolliset allergeenit, hinnan ja tuotetta koskevat myyntiedellytykset.")}</label>
+      {error ? <div ref={errorRef} role="alert" className="product-dialog-error">{text(error)}</div> : null}
+      <label className="product-dialog-review"><input type="checkbox" checked={saveAsTemplate} disabled={busy || Boolean(publishedId)} onChange={(event) => setSaveAsTemplate(event.target.checked)} /> {text("Tallenna tuote tuotepohjaksi tulevia myyntejä varten")}</label>
+      <p className="product-dialog-hint">{text("Tuotepohja tallentuu julkaisun yhteydessä. Tuotteen tiedot ja kuva säilyvät, mutta määrä ja myyntiajat täytetään seuraavalla kerralla uudelleen.")}</p>
+      <div className="product-dialog-actions"><button type="submit" className="product-dialog-submit" disabled={busy || Boolean(publishedId)}>{text(busy ? "Julkaistaan…" : publishedId ? "Ilmoitus julkaistu" : "Julkaise ilmoitus")}</button> <button type="submit" name="publishAction" value="continue" className="product-dialog-cancel" disabled={busy || Boolean(publishedId)}>{text("Julkaise ja lisää seuraava tuote")}</button> <button type="button" className="product-dialog-cancel" disabled={busy} onClick={onClose}>{text(publishedId ? "Sulje" : "Peruuta")}</button></div>
     </form>
   </div>;
 }

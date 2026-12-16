@@ -10,7 +10,9 @@ import { I18nProvider } from "./lib/i18n.jsx";
 function isMarketingSiteRequested(locationLike = typeof window !== "undefined" ? window.location : null) {
   if (!locationLike) return false;
   const pathname = String(locationLike.pathname || "/").replace(/\/+$/, "") || "/";
-  return pathname === "/esittely";
+  const hostname = String(locationLike.hostname || "").toLowerCase();
+  const isPublicDomain = hostname === "suoraankalastajalta.fi" || hostname === "www.suoraankalastajalta.fi";
+  return pathname === "/esittely" || pathname === "/etusivu" || (isPublicDomain && pathname === "/" && !locationLike.search && !locationLike.hash);
 }
 
 function getPublicInfoPageRequested(locationLike = typeof window !== "undefined" ? window.location : null) {

@@ -1,3 +1,4 @@
+import { displayCatchTemplate, displayCatchText, displaySpeciesName } from "./i18n.jsx";
 export { getMixedAcceptedPrices, parseMixedCounterOfferMessage } from "../../supabase/functions/_shared/mixedCounterOffer.js";
 import { getMixedAcceptedPrices } from "../../supabase/functions/_shared/mixedCounterOffer.js";
 
@@ -9,7 +10,7 @@ export function getMissingMixedInvoicePrices(offer) {
     .map((row) => row.species || "tuntematon laji");
 }
 
-export function getInvoicePriceError(offers) {
+export function getInvoicePriceError(offers, locale = "fi") {
   const missing = (offers || []).flatMap((offer) => getMissingMixedInvoicePrices(offer));
-  return missing.length ? `Laskua ei voi muodostaa: hyväksytty lajikohtainen hinta puuttuu tai sitä ei tunnisteta (${[...new Set(missing)].join(", ")}). Tarkista sovitut hinnat ennen laskutusta.` : "";
+  return missing.length ? displayCatchTemplate(locale, "Laskua ei voi muodostaa: hyväksytty lajikohtainen hinta puuttuu tai sitä ei tunnisteta ({0}). Tarkista sovitut hinnat ennen laskutusta.", [...new Set(missing)].map((species) => displayCatchText(displaySpeciesName(species, locale), locale)).join(", ")) : "";
 }

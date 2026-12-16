@@ -42,3 +42,16 @@ describe("getMixedAcceptedPrices", () => {
     expect(getInvoicePriceError([{ species_summary }])).toBe("");
   });
 });
+
+describe("invoice validation language", () => {
+  it("localizes missing-price errors and species names while preserving unknown names", () => {
+    const offers = [{ species_summary: "Kuha: 10 kg\nOma tuote: 5 kg", buyer_message: "", counter_price_per_kg: null }];
+    const fi = getInvoicePriceError(offers);
+    expect(fi).toContain("Laskua ei voi muodostaa");
+    expect(getInvoicePriceError(offers, "sv")).toContain("Fakturan kan inte skapas");
+    expect(getInvoicePriceError(offers, "en")).toContain("The invoice cannot be generated");
+    expect(getInvoicePriceError(offers, "sv")).toContain("Gös");
+    expect(getInvoicePriceError(offers, "en")).toContain("Oma tuote");
+    expect(offers[0].species_summary).toContain("Kuha");
+  });
+});

@@ -57,13 +57,13 @@ Täytä ennen saaliin kirjaamista ja myyntiä:
 - käytettävien kaupallisten kalastusalusten tunnukset
 - laskutus- ja pankkitiedot
 
-Jos käytössäsi on useampi kaupallinen kalastusalus, kirjoita jokaisen aluksen tunnus omalle rivilleen. Kaikkien pakollisten kalastaja-, alus- ja laskutustietojen on oltava täytettyinä ennen kaupankäyntiä.
+Jos käytössäsi on useampi kaupallinen kalastusalus, kirjoita jokaisen aluksen tunnus omalle rivilleen. Täydennä kalastaja-, alus- ja laskutustiedot kaupankäyntiä ja laskutusta varten.
 
 ### Ilmaisversio ja Kalastajan Premium
 
 Sovellusta voi käyttää ensin **ilmaisversiona**. Ilmaisversiossa voit kirjata, selata ja muokata omia saaliita sekä myydä suoraan kuluttajille. Kuluttajamyynnissä voit käsitellä varauksia ja tulostaa kuluttajamyynnin asiakaskortin. Ilmaisversion kuluttajamyynnin palvelukomissio on **8 % + ALV** toteutuneesta myynnistä.
 
-**Kalastajan Premium** maksaa **12,99 €/kk (sis. ALV)** ja avaa yritysmyynnin, huutokaupat, myyntiin liittyvän laskutuksen, viralliset jäljitettävyystunnukset ja QR-koodit, kalaetikettien tulostuksen Bluetooth-tulostimella sekä virallisen sisävesikalastuksen saalisilmoituksen. Premiumissa kuluttajamyynnin palvelukomissio on **5 % + ALV** ja yritysmyynnin palvelukomissio **3 % + ALV**. Premium ostetaan sovelluksesta puhelimen sovelluskaupan kautta.
+**Kalastajan Premium** maksaa **12,99 €/kk (sis. ALV)** ja avaa yritysmyynnin, huutokaupat, myyntiin liittyvän laskutuksen, viralliset jäljitettävyystunnukset ja QR-koodit, kalaetikettien tulostuksen Bluetooth-tulostimella sekä virallisen sisävesikalastuksen saalisilmoituksen. Premiumissa kuluttajamyynnin palvelukomissio on **5 % + ALV** ja yritysmyynnin palvelukomissio **3 % + ALV**. Kun Premium-tilaus on saatavilla, sen voi ostaa sovelluksessa puhelimen sovelluskaupan kautta. Tarkista hinta ja tilausehdot ennen ostamista.
 
 ### Yhteenveto
 
@@ -92,7 +92,7 @@ Sovellus muistaa osan aiemmin käyttämistäsi saalis- ja pyydystiedoista, mikä
 
 ### Saaliin kirjaaminen ilman verkkoyhteyttä
 
-Jos yhteys puuttuu, voit tallentaa saaliin turvallisesti tämän puhelimen lähetysjonoon ja tulostaa eräetiketit. Erä näkyy **Saaliit**-näkymässä tilassa **Odottaa synkronointia**. Kun yhteys palautuu, sovellus siirtää tiedot automaattisesti palveluun.
+Jos yhteys puuttuu, voit tallentaa saaliin tämän puhelimen lähetysjonoon ja tulostaa eräetiketit. Erä näkyy **Saaliit**-näkymässä tilassa **Odottaa synkronointia**. Kun yhteys palautuu, sovellus siirtää tiedot automaattisesti palveluun. Tarkista ennen sovelluksen poistamista tai puhelimen vaihtamista, että kaikki jonossa olevat saaliit on synkronoitu.
 
 Offline-tilassa ei voi lähettää tarjouksia, avata huutokauppaa tai julkaista kuluttajamyyntiä. Tee nämä vasta, kun erä on synkronoitu.
 
@@ -130,7 +130,7 @@ Saalisraportissa lajin nimi on aina esimerkiksi **muikku**. Myyntimuoto, kuten *
 
 ### Kuluttajamyynti
 
-Kuluttajamyynti tehdään tallennetusta kalaerästä. Avaa **Saaliit**, valitse erä ja paina **Myy suoraan kuluttajalle**.
+Voit myydä tallennetun saaliin valitsemalla **Saaliit**-välilehdeltä erän ja painamalla **Myy suoraan kuluttajalle**. Voit myös avata **Kuluttajamyynti**-välilehdellä **Uusi myynti-ilmoitus** ja lisätä muun tuotteen, kuten mädin. Lisää halutessasi tuotekuva. Täytä tuotetiedot käsin. Valitse ennen julkaisua **Tallenna tuote tuotepohjaksi tulevia myyntejä varten**, jos haluat säilyttää tuotteen tiedot ja kuvan. Pohja tallentuu käyttäjätilillesi samalla, kun julkaiset myynti-ilmoituksen. Valitse pohja seuraavalla kerralla **Valitse tuotepohja** -valikosta. Myytävä määrä ja ajankohdat täytetään uudelleen; tarkista tiedot ennen julkaisua.
 
 1. Valitse, myydäänkö koko erä vai vain osa siitä. Kalalle määrität pakkauskoot tai painoperusteisen myynnin; ravuille määrität kokoluokat ja kappalemäärät.
 2. Anna myynti-ilmoitukselle nimi, kuvaus, noutopaikan kunta ja tarkka noutopaikka.
@@ -142,7 +142,7 @@ Samaa kalaerää ei voi pitää samanaikaisesti yritysmyynnissä ja kuluttajamyy
 
 ### Kuluttajan tilaushistoria
 
-Kuluttaja avaa myyntilinkin, valitsee tuotteen ja tekee varauksen omilla yhteystiedoillaan. Ennen varauksen lähettämistä kuluttaja hyväksyy kuluttajamyynnin käyttöehdot; hyväksytty ehtoversio ja hyväksynnän ajankohta tallentuvat varauksen yhteyteen. Kirjautunut kuluttaja näkee valikosta **Tilaushistoria** kaikki omat tilauksensa, niiden noutotiedot, summat ja tilat. Tilaus on sitova, ja maksu tehdään myyjän ilmoittamalla maksutavalla.
+Kuluttaja avaa myyntilinkin, valitsee tuotteen ja tekee varauksen omilla yhteystiedoillaan. Ennen varauksen lähettämistä kuluttaja hyväksyy kuluttajamyynnin käyttöehdot; hyväksytty ehtoversio ja hyväksynnän ajankohta tallentuvat varauksen yhteyteen. Kirjautunut kuluttaja näkee valikosta **Tilaushistoria** kaikki omat tilauksensa, niiden noutotiedot, summat ja tilat. Tarkista varauksen ehdot ennen lähettämistä. Maksu tehdään myyjän ilmoittamalla maksutavalla.
 
 ### Kiinteähintainen tarjous
 
@@ -306,7 +306,7 @@ Ostajien vastaukset käsitellään **Tarjoukset**-näkymässä samalla periaatte
 
 ## 7. Etiketit, erätunnus ja QR-koodi
 
-Kalaetiketit, viralliset jäljitettävyystunnukset ja QR-koodit kuuluvat Kalastajan Premiumiin. Kuluttajamyynnin asiakaskortin tulostus on poikkeus: se kuuluu myös ilmaisversioon. Tallennetulle Premium-erälle voidaan muodostaa etiketti ja QR-koodi. Erätunnus ei näy etiketissä tai muissa asiakirjoissa tekstinä, vaan se sisältyy QR-koodiin. QR-koodilla voidaan avata erän julkiset jäljitettävyystiedot ilman kirjautumista.
+Kalaetiketit, viralliset jäljitettävyystunnukset ja QR-koodit kuuluvat Kalastajan Premiumiin. Kuluttajamyynnin asiakaskortin tulostus on poikkeus: se kuuluu myös ilmaisversioon. Tallennetulle Premium-erälle voidaan muodostaa etiketti ja QR-koodi. Erätunnus sisältyy QR-koodiin. QR-koodilla voidaan avata erän julkiset jäljitettävyystiedot ilman kirjautumista.
 
 Ennen etiketin tulostamista:
 
@@ -317,7 +317,7 @@ Ennen etiketin tulostamista:
 5. Tarkista säilytys- ja päiväystiedot.
 6. Valitse käytössä olevalle tulostimelle sopiva etikettikoko: **4 × 3 (102 × 76 mm)** tai **4 × 6 (152 × 102 mm)**.
 
-Voit esikatsella etiketin, muodostaa PDF-tiedoston tai tulostaa sen suoraan puhelimen jakamis- ja tulostusvalinnasta.
+Voit valita etiketin kieleksi suomen, ruotsin, englannin tai suomen ja ruotsin. Tarkista esikatselusta, että valitun kielen tiedot ovat oikein ja mahtuvat etikettiin. Voit muodostaa PDF-tiedoston tai tulostaa sen puhelimen jakamis- ja tulostusvalinnasta.
 
 ### Etiketin tulostaminen Bluetooth-tulostimella
 
@@ -344,7 +344,7 @@ Jos tulostin ei näy valikossa, tarkista Bluetooth-yhteys, tulostimen virta ja t
 
 ## 8. Ilmoitukset
 
-Sovellus voi ilmoittaa uusista tarjouksista, vastatarjouksista, hyväksytyistä kaupoista, huutokaupoista, toimituksista ja laskutuksesta. Salli ilmoitukset laitteen asetuksissa, jos haluat saada tapahtumat mahdollisimman nopeasti.
+Sovellus voi ilmoittaa uusista kuluttajavarauksista, tarjouksista, vastatarjouksista, hyväksytyistä kaupoista, huutokaupoista, toimituksista ja laskutuksesta. Salli ilmoitukset laitteen asetuksissa, jos haluat saada tapahtumat mahdollisimman nopeasti.
 
 Ilmoituksen avaaminen voi viedä suoraan siihen liittyvään tarjoukseen tai huutokauppaan. Jos näkymä ei päivity, paina **Päivitä**.
 
@@ -386,3 +386,11 @@ Tarkista laitteen tallennus- ja jakamisoikeudet sekä vapaa tallennustila. Yrit�
 - Kuittaa toimitukset ja maksut viipymättä.
 - Säilytä viralliset saalisilmoitukset, laskut ja muut lakisääteiset asiakirjat niitä koskevien vaatimusten mukaisesti.
 - Älä jaa salasanaasi toiselle käyttäjälle.
+
+
+### Useita tuotteita samalta kalastajalta
+
+Julkaise tuotteet yksi kerrallaan painikkeella **Julkaise ja lisää seuraava tuote**. Seuraavaan ilmoitukseen jäävät noutopaikka, ajat ja maksutavat. Lisää uuden tuotteen omat tiedot, kuva ja määrä ja tarkista tiedot ennen julkaisua. Kuluttaja voi avata tuotekortista **Katso myyjän kaikki tuotteet** ja palata yleiseen listaan painikkeella **Näytä kaikki myyjät**. Varausnäkymän **Samalta kalastajalta myös** esittelee muut tuotteet. Tuotteet varataan erikseen ja kunkin noutotiedot tarkistetaan erikseen.
+
+
+Yritysesittely on vapaaehtoinen. Avaa kalastajana **Omat tiedot**, kirjoita **Yritysesittely (valinnainen)** -kenttään enintään 2 000 merkkiä ja tallenna omat tiedot. Teksti näkyy julkisesti nykyisissä ja uusissa kuluttajailmoituksissasi kohdassa **Katso yritysesittely**. Esittely piilotetaan, kun tyhjennät kentän ja tallennat.

@@ -1,12 +1,20 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import ConsumerMarketplaceView, { pickupPlace, reservationUnitLabel, variantOptionLabel } from "./ConsumerMarketplaceView.jsx";
+import ConsumerMarketplaceView, { pickupPlace, reservationUnitLabel, SellerDetails, variantOptionLabel } from "./ConsumerMarketplaceView.jsx";
 import { I18nProvider } from "../lib/i18n.jsx";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ConsumerMarketplaceView", () => {
+  it("keeps the seller address and contact information in a closed disclosure", () => {
+    const html = renderToStaticMarkup(<SellerDetails listing={{ sellerName: "Kalastaja Oy", sellerAddress: "Myyjäntie 1", sellerCity: "Lappeenranta", sellerEmail: "myyja@example.fi" }} />);
+    expect(html).toContain("Kalastaja Oy");
+    expect(html).toContain("<details><summary>Näytä myyjän tiedot</summary>");
+    expect(html).toContain("Myyjän osoite");
+    expect(html).toContain("Myyjäntie 1");
+    expect(html).not.toContain("<details open");
+  });
   it("shows a Swedish species name while retaining the Finnish filter value", () => {
     vi.stubGlobal("navigator", { language: "sv-FI" });
     const html = renderToStaticMarkup(
@@ -80,7 +88,7 @@ describe("ConsumerMarketplaceView", () => {
     );
 
     expect(html).toContain("Omat varaukset");
-    expect(html).toContain("Myydyt");
+    expect(html).toContain("Päättyneet ilmoitukset");
     expect(html).toContain("1 erä");
     expect(html).toContain("Noutoaika");
     expect(html).toContain("Noutopaikka");
@@ -162,6 +170,25 @@ describe("ConsumerMarketplaceView", () => {
     expect(html).toContain("Rapuja kappaleittain");
     expect(html).toContain("250 kpl");
     expect(html).toContain("sis. ALV / kpl alkaen");
+  });
+
+  it("does not describe individually sold food products as crayfish", () => {
+    const html = renderToStaticMarkup(<ConsumerMarketplaceView listings={[{
+      id: "roe", productName: "Muikun mäti", productCategory: "food", species: "Elintarvike",
+      sellerName: "Kalastaja", availableUnits: 10, status: "published", orderDeadline: "2099-12-01T12:00:00Z",
+      variants: [{ id: "jar", unitType: "piece", label: "Purkki", unitPrice: 15, availableUnits: 10 }],
+    }]} soldListings={[]} orders={[]} loading={false} user={null} />);
+    expect(html).toContain("Kappaleittain");
+    expect(html).not.toContain("Rapuja kappaleittain");
+  });
+
+  it("shows kilogram products with kilogram pricing and inventory", () => {
+    const variant = { id: "kilo", unitType: "piece", label: "1 kg", unitPrice: 15, availableUnits: 10 };
+    expect(reservationUnitLabel(variant)).toBe("kg");
+    expect(variantOptionLabel(variant)).toContain("€/kg");
+    const html = renderToStaticMarkup(<ConsumerMarketplaceView listings={[{ id: "roe-kg", productName: "Mäti", productCategory: "food", species: "Elintarvike", sellerName: "Kalastaja", availableUnits: 10, status: "published", orderDeadline: "2099-12-01T12:00:00Z", variants: [variant] }]} soldListings={[]} orders={[]} loading={false} user={null} />);
+    expect(html).toContain("Myydään kokonaisina kiloina");
+    expect(html).toContain("sis. ALV / kg alkaen");
   });
 
   it("omits the ready-package badge and shows pickup street with municipality", () => {

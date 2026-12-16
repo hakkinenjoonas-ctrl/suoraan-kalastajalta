@@ -58,7 +58,7 @@ Om du använder flera yrkesfiskefartyg ska varje fartygs nummer skrivas på en e
 
 Appen kan först användas som **gratisversion**. Du kan registrera, se och redigera egna fångster samt sälja direkt till konsumenter. Du kan hantera konsumentreservationer och skriva ut kundkort. Gratisversionens provision för konsumentförsäljning är **8 % + moms** på genomförd försäljning.
 
-**Fiskarens Premium** kostar **12,99 €/månad (inkl. moms)** och öppnar företagsförsäljning, auktioner, fakturering i samband med försäljning, officiella spårbarhetsnummer och QR-koder, utskrift av fisketiketter med Bluetooth-skrivare samt den officiella fångstanmälan för insjöfiske. Provisionen är **5 % + moms** för konsumentförsäljning och **3 % + moms** för företagsförsäljning. Premium köps i appen via telefonens appbutik.
+**Fiskarens Premium** kostar **12,99 €/månad (inkl. moms)** och öppnar företagsförsäljning, auktioner, fakturering i samband med försäljning, officiella spårbarhetsnummer och QR-koder, utskrift av fisketiketter med Bluetooth-skrivare samt den officiella fångstanmälan för insjöfiske. Provisionen är **5 % + moms** för konsumentförsäljning och **3 % + moms** för företagsförsäljning. När Premium-prenumerationen är tillgänglig kan den köpas i appen via telefonens appbutik. Kontrollera priset och villkoren före köpet.
 
 ### Sammanfattning
 
@@ -80,7 +80,7 @@ Appen kommer ihåg vissa tidigare fångst- och redskapsuppgifter. Kontrollera ä
 
 ### Registrera fångst utan internet
 
-Utan uppkoppling kan du spara fångsten i telefonens kö och skriva ut partiets etiketter. Partiet visas under **Fångster** med status **Väntar på synkronisering**. När uppkopplingen återkommer överför appen uppgifterna automatiskt till tjänsten.
+Utan uppkoppling kan du spara fångsten i telefonens kö och skriva ut partiets etiketter. Partiet visas under **Fångster** med status **Väntar på synkronisering**. När uppkopplingen återkommer överför appen uppgifterna automatiskt till tjänsten. Kontrollera att alla fångster i kön har synkroniserats innan du tar bort appen eller byter telefon.
 
 Utan uppkoppling kan du inte skicka erbjudanden, öppna auktioner eller publicera konsumentförsäljning. Gör det först när partiet har synkroniserats.
 
@@ -104,7 +104,7 @@ I fångstrapporten används artens namn, till exempel **siklöja**. Försäljnin
 
 ### Konsumentförsäljning
 
-Öppna **Fångster**, välj ett sparat parti och tryck på **Sälj direkt till konsumenten**.
+Öppna **Fångster**, välj ett sparat parti och tryck på **Sälj direkt till konsumenten**. Under **Konsumentförsäljning** kan du också välja **Ny försäljningsannons** för andra produkter, till exempel rom. Lägg vid behov till en produktbild. Fyll i produktuppgifterna manuellt. Markera **Spara produkten som en mall för framtida försäljning** före publicering för att spara uppgifterna och bilden på ditt konto samtidigt som annonsen publiceras. Nästa gång använder du **Välj produktmall**. Ange mängd och datum på nytt och kontrollera produktuppgifterna före publicering.
 
 1. Välj om du säljer hela eller en del av fångsten. För fisk anger du förpackningsstorlekar eller viktbaserad försäljning; för kräftor storleksklasser och antal.
 2. Ange annonsens namn, beskrivning, avhämtningsort och exakt avhämtningsplats.
@@ -116,7 +116,7 @@ Samma parti kan inte samtidigt säljas till företag och konsumenter. På fliken
 
 ### Konsumentens beställningshistorik
 
-Konsumenten öppnar länken, väljer produkten och gör en reservation med sina kontaktuppgifter. Före reservationen godkänns villkoren för konsumentförsäljning; villkorsversion och tidpunkt sparas. En inloggad konsument ser alla beställningar, avhämtningsuppgifter, belopp och status i **Beställningshistorik**. Beställningen är bindande och betalning sker enligt säljarens anvisningar.
+Konsumenten öppnar länken, väljer produkten och gör en reservation med sina kontaktuppgifter. Före reservationen godkänns villkoren för konsumentförsäljning; villkorsversion och tidpunkt sparas. En inloggad konsument ser alla beställningar, avhämtningsuppgifter, belopp och status i **Beställningshistorik**. Kontrollera reservationsvillkoren före sändning. Betalning sker enligt säljarens anvisningar.
 
 ### Erbjudande till fast pris
 
@@ -218,9 +218,9 @@ Fångstanmälan för kustfiske visas som en kommande funktion. Den väntar på m
 
 ## 7. Etiketter, partinummer och QR-kod
 
-Fisketiketter, officiella spårbarhetsnummer och QR-koder ingår i Fiskarens Premium. Utskrift av konsumentförsäljningens kundkort ingår även i gratisversionen. Ett sparat Premium-parti kan få etikett och QR-kod. Partinumret ingår i QR-koden och visas inte som text på etiketten eller andra handlingar. QR-koden öppnar partiets offentliga spårbarhetsuppgifter utan inloggning.
+Fisketiketter, officiella spårbarhetsnummer och QR-koder ingår i Fiskarens Premium. Utskrift av konsumentförsäljningens kundkort ingår även i gratisversionen. Ett sparat Premium-parti kan få etikett och QR-kod. Partinumret ingår i QR-koden. QR-koden öppnar partiets offentliga spårbarhetsuppgifter utan inloggning.
 
-Kontrollera art eller produktnamn, mängd och förpackning, fångst- eller produktionsdag, ursprung, hantering, förvaring och datum före utskrift. Välj etikettstorlek **4 × 3 (102 × 76 mm)** eller **4 × 6 (152 × 102 mm)** enligt skrivaren. Du kan förhandsgranska, skapa PDF eller skriva ut via telefonens delnings- och utskriftsval.
+Kontrollera art eller produktnamn, mängd och förpackning, fångst- eller produktionsdag, ursprung, hantering, förvaring och datum före utskrift. Välj etikettstorlek **4 × 3 (102 × 76 mm)** eller **4 × 6 (152 × 102 mm)** enligt skrivaren. Du kan välja finska, svenska, engelska eller finska och svenska för etiketten. Kontrollera i förhandsgranskningen att uppgifterna är korrekta och ryms på etiketten. Du kan skapa PDF eller skriva ut via telefonens delnings- och utskriftsval.
 
 ### Skriva ut med Bluetooth-skrivare
 
@@ -234,7 +234,7 @@ Om skrivaren inte syns, kontrollera Bluetooth, ström och skrivarappens behörig
 
 ## 8. Aviseringar
 
-Appen kan meddela om nya erbjudanden, motbud, godkända affärer, auktioner, leveranser och fakturering. Tillåt aviseringar i enhetens inställningar för att få dem snabbt.
+Appen kan meddela om nya konsumentreservationer, erbjudanden, motbud, godkända affärer, auktioner, leveranser och fakturering. Tillåt aviseringar i enhetens inställningar för att få dem snabbt.
 
 En avisering kan öppna det tillhörande erbjudandet eller auktionen. Om vyn inte uppdateras, tryck på **Uppdatera**.
 
@@ -268,3 +268,11 @@ Kontrollera lagrings- och delningsbehörigheter samt ledigt utrymme. Försök se
 - Bekräfta leveranser och betalningar utan dröjsmål.
 - Bevara officiella fångstanmälningar, fakturor och andra lagstadgade handlingar enligt gällande krav.
 - Dela inte ditt lösenord med andra.
+
+
+### Flera produkter från samma fiskare
+
+Publicera produkterna en i taget med **Publicera och lägg till nästa produkt**. Hämtningsplats, tider och betalningssätt behålls. Ange den nya produktens uppgifter, bild och mängd och kontrollera uppgifterna. Konsumenten kan välja **Visa säljarens alla produkter** och återgå med **Visa alla säljare**. **Mer från samma fiskare** visar andra produkter i reservationsvyn. Produkterna reserveras separat; kontrollera hämtningsuppgifterna för varje produkt.
+
+
+Företagspresentationen är valfri. Öppna **Egna uppgifter** som fiskare, fyll i **Företagspresentation (valfri)** med högst 2 000 tecken och spara uppgifterna. Texten visas offentligt i aktuella och nya konsumentannonser under **Visa företagspresentation**. Töm fältet och spara för att dölja presentationen.

@@ -22,3 +22,6 @@ android/app/google-services.json
 # Local recipient lists and one-off diagnostics may contain personal data.
 resend-kalastajat.csv
 supabase/diagnostics/
+
+# Generated presentation inspection files.
+kalaparlamentti-inspect/

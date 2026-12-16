@@ -23,6 +23,12 @@ describe("consumer marketplace", () => {
     expect(normalizeConsumerQuantityInput("12", 10)).toBe(10);
   });
 
+  it("shows the product name for independent consumer listings", () => {
+    expect(formatConsumerListingSellerTitle({ species: "Elintarvike", product_category: "food", product_name: "Muikun mäti" })).toBe("Muikun mäti");
+    expect(formatConsumerListingSellerTitle({ species: "Muu tuote", productName: "Kuivattu kala" })).toBe("Kuivattu kala");
+    expect(formatConsumerListingSellerTitle({ species: "Muikku", product_name: "Tuore muikku", allocated_kilos: 10 })).toBe("Muikku · 10 kg");
+  });
+
   it("detects the isolated B2C route", () => {
     expect(isConsumerMarketplaceRequested({ search: "?market=consumer" })).toBe(true);
     expect(isConsumerMarketplaceRequested({ search: "?batch=ABC" })).toBe(false);
@@ -167,5 +173,21 @@ describe("consumer marketplace", () => {
         { unitCount: 1, variant: { id: "half-kilo" } },
       ],
     });
+  });
+});
+
+describe("painotuotteen varaus", () => {
+  it("laskee 0,3 kg:n hinnan kilohinnasta sentilleen", async () => {
+    const { calculateConsumerReservationBasket, WEIGHT_VARIANT_LABEL } = await import("./consumerMarketplace.js");
+    const variant = { id: "weight", unitType: "piece", label: WEIGHT_VARIANT_LABEL, unitPrice: 1.599, availableUnits: 20 };
+    const basket = calculateConsumerReservationBasket({ variants: [variant], quantities: { weight: "0.3" } });
+    expect(basket.lines[0].unitCount).toBe(3);
+    expect(basket.grossTotal).toBe(4.80);
+  });
+
+  it("pyöristää puolen sentin samalla tavalla kuin tietokanta", async () => {
+    const { calculateConsumerReservationBasket, WEIGHT_VARIANT_LABEL } = await import("./consumerMarketplace.js");
+    const variant = { id: "weight", unitType: "piece", label: WEIGHT_VARIANT_LABEL, unitPrice: 0.301, availableUnits: 20 };
+    expect(calculateConsumerReservationBasket({ variants: [variant], quantities: { weight: "0,5" } }).grossTotal).toBe(1.51);
   });
 });

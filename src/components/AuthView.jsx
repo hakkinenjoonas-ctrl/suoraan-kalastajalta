@@ -1,3 +1,4 @@
+import BuyerFreeNotice from "./BuyerFreeNotice.jsx";
 import React from "react";
 import { styles } from "../lib/ui.js";
 import { useI18n } from "../lib/i18n.jsx";
@@ -92,6 +93,7 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
               ? t("auth.recoveryIntro")
               : t("auth.signInIntro")}
           </p>
+          {authMode !== "recovery" && (authMode === "signin" || requestedRole === "buyer") ? <BuyerFreeNotice /> : null}
         </div>
         <form
           style={{ ...styles.card, ...styles.sectionCard, ...styles.stack, ...authCardStyle, ...(isMobile ? { padding: 16, gap: 12 } : {}) }}

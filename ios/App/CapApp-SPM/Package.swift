@@ -19,8 +19,7 @@ let package = Package(
         .package(name: "CapacitorPreferences", path: "../../../node_modules/@capacitor/preferences"),
         .package(name: "CapacitorPushNotifications", path: "../../../node_modules/@capacitor/push-notifications"),
         .package(name: "CapacitorShare", path: "../../../node_modules/@capacitor/share"),
-        .package(name: "SuoraanKalastajaltaAppleStorekit", path: "../../../plugins/apple-storekit"),
-        .package(name: "SuoraanKalastajaltaProductLabelText", path: "../../../plugins/product-label-text")
+        .package(name: "SuoraanKalastajaltaAppleStorekit", path: "../../../plugins/apple-storekit")
     ],
     targets: [
         .target(
@@ -35,8 +34,7 @@ let package = Package(
                 .product(name: "CapacitorPreferences", package: "CapacitorPreferences"),
                 .product(name: "CapacitorPushNotifications", package: "CapacitorPushNotifications"),
                 .product(name: "CapacitorShare", package: "CapacitorShare"),
-                .product(name: "SuoraanKalastajaltaAppleStorekit", package: "SuoraanKalastajaltaAppleStorekit"),
-                .product(name: "SuoraanKalastajaltaProductLabelText", package: "SuoraanKalastajaltaProductLabelText")
+                .product(name: "SuoraanKalastajaltaAppleStorekit", package: "SuoraanKalastajaltaAppleStorekit")
             ]
         )
     ]

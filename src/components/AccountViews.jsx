@@ -85,7 +85,7 @@ export function AccountDeletionCard({ onDeleteAccount, busy }) {
         {displayCatchText("Poisto on pysyvä. Profiili ja käyttäjän omat tiedot poistetaan. Lakisääteisesti säilytettävät kauppatiedot voidaan säilyttää anonymisoituina.", locale)}
       </div>
       <div style={styles.muted}>
-        {displayCatchText("Käyttäjätilin poistaminen ei lopeta mahdollista App Store -tilausta. Tilaus lopetetaan erikseen Applen tilausten hallinnasta.", locale)}
+        {displayCatchText("Käyttäjätilin poistaminen ei lopeta mahdollista App Store- tai Google Play -tilausta. Tilaus lopetetaan erikseen kyseisen kaupan tilausten hallinnasta.", locale)}
       </div>
       <div style={{ ...styles.row, justifyContent: "flex-end" }}>
         <button

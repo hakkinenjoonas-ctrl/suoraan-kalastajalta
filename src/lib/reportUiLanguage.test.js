@@ -27,3 +27,12 @@ describe("catch report validation display", () => {
       .toBe("KAL123: specify the other gear used, number of gear (rysä) must be 1");
   });
 });
+
+describe("coastal declaration validation language",()=>{
+  it("translates marine fields and keeps the original batch identifier",()=>{
+    const issue="KAL42: ICES-osa-alue, meripyydyskoodi, aluksen pituusluokka";
+    expect(displayCatchReportIssue(issue,"sv")).toBe("KAL42: ICES-delområde saknas, redskapskod för havsområdet saknas, fartygets längdklass saknas");
+    expect(displayCatchReportIssue(issue,"en")).toBe("KAL42: ICES subdivision missing, marine gear code missing, vessel length class missing");
+    expect(displayCatchReportIssue(issue,"fi")).toBe(issue);
+  });
+});

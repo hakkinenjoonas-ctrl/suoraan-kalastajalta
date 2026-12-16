@@ -16,17 +16,17 @@ Select **Register**, enter your details and choose your role. If administrator a
 
 Complete your company and contact details, commercial fisher ID, vessel IDs and billing and bank details where required. The free version includes catch records, consumer sales and customer card printing. Consumer sales commission is 8% plus VAT on the sale value excluding VAT.
 
-Fisher Premium unlocks business sales, auctions, traceability IDs, fish label printing and the inland catch declaration. Consumer sales commission is 5% plus VAT and business sales commission is 3% plus VAT. Premium can be purchased in the mobile app; check the price and terms shown before purchase.
+Fisher Premium unlocks business sales, auctions, traceability IDs, fish label printing and the inland catch declaration. Consumer sales commission is 5% plus VAT and business sales commission is 3% plus VAT. When the Premium subscription is available, it can be purchased in the mobile app through the device’s app store; check the price and terms before purchase.
 
 ### Record and manage catches
 
 Open **Add catch**. Enter the date, area and landing place, select the vessel when required, and add each species and its quantity. Select the gear and complete its technical details. Choose how to use or sell the catch, check all details and save. You can correct a preliminary weight later. A batch already listed for sale must first be removed from sale before editing.
 
-When offline, catches can be saved to the phone's queue and labels printed. Wait until the catch has synchronised after the connection returns before selling it, starting an auction or publishing a consumer listing. Check that the entry has synchronised.
+When offline, catches can be saved to the phone's queue and labels printed. Wait until the catch has synchronised after the connection returns before selling it, starting an auction or publishing a consumer listing. Check that all queued entries have synchronised before uninstalling the app or changing phones.
 
 ### Consumer sales
 
-Choose a saved catch and **Sell directly to consumers**. Enter the quantity and sales units, pickup place and time, order deadline and payment methods. Check the available stock and publish the listing. Share its public link. Manage orders, print customer cards and mark orders collected or cancelled under **Consumer sales**. Enter the final weighed weight when required.
+Choose a saved catch and **Sell directly to consumers**. Alternatively, open **Consumer sales** and choose **New sales listing** to sell another product, such as fish roe. You can add a product photo and enter product information manually. Before publishing, check **Save the product as a template for future sales** to save the details and photo to your account when the listing is published. Next time, use **Choose a product template**. Enter the new quantity and dates and review the product information before publishing. Enter the quantity and sales units, pickup place and time, order deadline and payment methods. Check the available stock and publish the listing. Share its public link. Manage orders, print customer cards and mark orders collected or cancelled under **Consumer sales**. Enter the final weighed weight when required.
 
 ### Business offers and auctions
 
@@ -56,11 +56,11 @@ The inland catch declaration uses a completed calendar year. Other reports can u
 
 ## 7. Labels and QR codes
 
-Fish labels and traceability features require Fisher Premium. Consumer customer cards can also be printed with the free version. Check the details and label size before printing. Connect the Bluetooth printer as instructed by the printer manufacturer; you can also create a PDF and open it with the printer's app. Labels, invoices, emails and reports remain in their existing language.
+Fish labels and traceability features require Fisher Premium. Consumer customer cards can also be printed with the free version. Check the details and label size before printing. Connect the Bluetooth printer as instructed by the printer manufacturer; you can also create a PDF and open it with the printer's app. Labels can be created in Finnish, Swedish, English or Finnish and Swedish. Check the preview for accuracy and fit. Changing the app language does not necessarily change invoices, emails or generated reports.
 
 ## 8. Notifications
 
-Allow notifications in the device settings to receive updates about offers, auctions, transactions and deliveries. If information does not update, open the app and refresh.
+Allow notifications in the device settings to receive updates about consumer reservations, offers, auctions, transactions and deliveries. If information does not update, open the app and refresh.
 
 ## 9. Troubleshooting
 
@@ -69,3 +69,11 @@ If information is missing, check your connection and active role, refresh and, i
 ## 10. Good practices
 
 Check catch and transaction details before saving. Keep contact, delivery, billing and bank details up to date. Confirm receipt and payments promptly. Retain required documents according to applicable rules and do not share your password.
+
+
+### Multiple products from one fisher
+
+Publish products one at a time with **Publish and add the next product**. Pickup place, times and payment methods are retained. Enter the next product’s details, image and quantity and review the information. Consumers can choose **View all products from this seller** and return with **Show all sellers**. **More from this fisher** displays other products in the reservation view. Products are reserved separately; check each product’s pickup details.
+
+
+The company introduction is optional. As a fisher, open your account details, fill in **Company introduction (optional)** with up to 2,000 characters, and save your details. The text is public in current and new consumer listings under **View company introduction**. Clear the field and save to hide it.

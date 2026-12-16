@@ -1,3 +1,4 @@
+import { isTenthsKgVariant } from "../lib/consumerMarketplace.js";
 import React, { useCallback, useEffect, useState } from "react";
 import { displayCatchText, useI18n } from "../lib/i18n.jsx";
 import { Browser } from "@capacitor/browser";
@@ -177,6 +178,8 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     setEditingListing({
       id: listing.id,
       productName: listing.product_name || listing.species || "",
+      species: listing.species || "",
+      productCategory: listing.product_category || "catch",
       description: listing.description || "",
       pickupMunicipality: listing.municipality || "",
       pickupLocation: listing.pickup_location || "",
@@ -191,11 +194,11 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
           ...variant,
           label: variant.label || "",
           package_size_kg: decimalValue(variant.package_size_kg),
-          unit_price_including_vat: decimalValue(variant.unit_price_including_vat),
+          unit_price_including_vat: decimalValue(isTenthsKgVariant(variant) ? Number(variant.unit_price_including_vat) * 10 : variant.unit_price_including_vat),
           min_weight_kg: decimalValue(variant.min_weight_kg),
           max_weight_kg: decimalValue(variant.max_weight_kg),
           price_per_kg_including_vat: decimalValue(variant.price_per_kg_including_vat),
-          available_units: String(variant.available_units ?? 0),
+          available_units: String(isTenthsKgVariant(variant) ? Number(variant.available_units ?? 0) / 10 : variant.available_units ?? 0),
         })),
     });
   };
@@ -221,16 +224,19 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
       setBusyId("");
       return;
     }
+    if (editingListing.variants.some((variant) => isTenthsKgVariant(variant) && (numericValue(variant.available_units) < 0 || Math.abs(numericValue(variant.available_units) * 10 - Math.round(numericValue(variant.available_units) * 10)) > 1e-8 || Math.abs(numericValue(variant.unit_price_including_vat) * 100 - Math.round(numericValue(variant.unit_price_including_vat) * 100)) > 1e-8))) {
+      setErrorMessage("Anna määrä 0,1 kg:n ja kilohinta sentin tarkkuudella."); setBusyId(""); return;
+    }
     const variants = editingListing.variants.map((variant) => ({
       id: variant.id,
       sale_unit_type: variant.sale_unit_type,
       label: String(variant.label || "").trim(),
       package_size_kg: variant.sale_unit_type === "package" ? numericValue(variant.package_size_kg) : null,
-      unit_price_including_vat: variant.sale_unit_type === "package" || variant.sale_unit_type === "piece" ? numericValue(variant.unit_price_including_vat) : null,
+      unit_price_including_vat: variant.sale_unit_type === "package" || variant.sale_unit_type === "piece" ? numericValue(variant.unit_price_including_vat) / (isTenthsKgVariant(variant) ? 10 : 1) : null,
       min_weight_kg: variant.sale_unit_type === "whole_fish" ? numericValue(variant.min_weight_kg) : null,
       max_weight_kg: variant.sale_unit_type === "whole_fish" ? numericValue(variant.max_weight_kg) : null,
       price_per_kg_including_vat: variant.sale_unit_type === "whole_fish" ? numericValue(variant.price_per_kg_including_vat) : null,
-      available_units: Number(variant.available_units),
+      available_units: isTenthsKgVariant(variant) ? Math.round(numericValue(variant.available_units) * 10) : Number(variant.available_units),
     }));
     if (editingListing.paymentMethods.length < 1) {
       setErrorMessage("Valitse kuluttajaerälle vähintään yksi maksutapa.");
@@ -282,7 +288,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
 
   const renderOrderCard = (order, listingOrders) => {
     const unitCount = Number(order.unit_count || order.package_count || 0);
-    const unitLabel = order.variant_label || displayCatchText(order.sale_unit_type === "piece" ? "rapu" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus", locale);
+    const unitLabel = order.variant_label || displayCatchText(order.sale_unit_type === "piece" ? "kpl" : order.sale_unit_type === "whole_fish" ? "kokonainen kala" : "pakkaus", locale);
     const reservationOrders = listingOrders.filter((candidate) => (candidate.reservation_group_id || candidate.id) === (order.reservation_group_id || order.id));
     const isFirstReservationLine = reservationOrders[0]?.id === order.id;
     const reservation = groupConsumerOrdersForCustomerCards(withFinalPricesForCustomerCards(reservationOrders))[0];
@@ -294,7 +300,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
           <div>
             <div style={{ color: "#47705c", fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>{displayCatchText("Tilattu tuote", locale)}</div>
             <strong style={{ display: "block", marginTop: 3, fontSize: 18 }}>{order.product_name || order.species || "Kalaerä"}</strong>
-            <div style={{ marginTop: 4, fontSize: 17, fontWeight: 800 }}>{unitCount} × {unitLabel}</div>
+            <div style={{ marginTop: 4, fontSize: 17, fontWeight: 800 }}>{isTenthsKgVariant({ sale_unit_type: order.sale_unit_type, label: order.variant_label }) ? `${(unitCount / 10).toLocaleString("fi-FI")} kg` : `${unitCount} × ${unitLabel}`}</div>
           </div>
           <span style={{ borderRadius: 999, padding: "6px 10px", background: isCancelled ? "#fee2e2" : "#dcfce7", color: isCancelled ? "#b91c1c" : "#166534", fontSize: 13, fontWeight: 800 }}>{displayCatchText(statusLabel[order.status] || order.status, locale)}</span>
         </div>
@@ -318,7 +324,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Palvelukomissio:", locale)} {isCancelled ? (order.commission_status === "invoiced" || order.commission_status === "paid" ? (locale === "sv" ? "Avbokad – eventuell kreditering kontrolleras" : locale === "en" ? "Cancelled – credit to be reviewed" : "Peruttu – hyvitys tarkistetaan") : (locale === "sv" ? "Debiteras inte" : locale === "en" ? "Not charged" : "Ei veloiteta")) : <>{money(order.commission_amount)} · {order.commission_status === "unbilled" ? displayCatchText("laskuttamatta", locale) : order.commission_status}</>}</div>
         {order.reservation_group_id ? <div style={{ color: "#526b60", fontSize: 12 }}>{displayCatchText("Varaustunnus", locale)} {String(order.reservation_group_id).slice(0, 8).toUpperCase()}</div> : null}
         <div className="seller-card-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {isFirstReservationLine && reservation ? <button disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards([reservation], order)}>{displayCatchText("Tulosta asiakaskortti MUNBYN 4×3", locale)}</button> : null}
+          {isFirstReservationLine && reservation ? <button disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards([reservation], order)}>{displayCatchText("Tulosta asiakaskortti 4×3", locale)}</button> : null}
           {["reserved", "confirmed", "ready"].includes(order.status) ? <button disabled={busyId === order.id} onClick={() => updateStatus(order, "collected")}>{displayCatchText("Merkitse noudetuksi", locale)}</button> : null}
           {!['collected', 'cancelled'].includes(order.status) ? <button disabled={busyId === order.id} onClick={() => updateStatus(order, "cancelled")}>{displayCatchText("Peru varaus", locale)}</button> : null}
         </div>
@@ -335,7 +341,10 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     const minKilos = wholeFish.reduce((sum, variant) => sum + Number(variant.min_weight_kg || 0) * Number(variant.available_units || 0), 0);
     const maxKilos = wholeFish.reduce((sum, variant) => sum + Number(variant.max_weight_kg || 0) * Number(variant.available_units || 0), 0);
     const balanceLabel = wholeFish.length > 0 ? "Arvioitu saldo" : "Saldo";
-    const balanceValue = pieceVariants.length > 0
+    const weightVariants = pieceVariants.filter(isTenthsKgVariant);
+    const balanceValue = weightVariants.length > 0 && weightVariants.length === pieceVariants.length
+      ? `${(pieceCount / 10).toLocaleString("fi-FI")} kg`
+      : pieceVariants.length > 0
       ? `${pieceCount.toLocaleString("fi-FI")} ${listing.product_category && listing.product_category !== "catch" ? (locale === "sv" ? "st" : locale === "en" ? "pcs" : "kpl") : (locale === "sv" ? "kräftor" : locale === "en" ? "crayfish" : "rapua")}`
       : wholeFish.length > 0
         ? `${minKilos.toLocaleString("fi-FI")}–${maxKilos.toLocaleString("fi-FI")} kg`
@@ -346,7 +355,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     return (
       <div key={listing.id} className="seller-listing-card" style={{ borderRadius: 16, padding: 13, display: "grid", gap: 8 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span><strong>{formatConsumerListingSellerTitle(listing)}</strong> · <strong style={{ color: listingStatusColor[listing.status] || "#475569" }}>{displayCatchText(listingStatusLabel[listing.status] || listing.status, locale)}</strong></span>
+          <span><strong>{formatConsumerListingSellerTitle(listing)}</strong> · <strong style={{ color: ended ? "#b91c1c" : listingStatusColor[listing.status] || "#475569" }}>{displayCatchText(ended ? "Päättynyt" : listingStatusLabel[listing.status] || listing.status, locale)}</strong></span>
           {ended ? <span style={{ borderRadius: 999, padding: "4px 8px", background: "#e2e8f0", color: "#475569", fontSize: 12, fontWeight: 800 }}>{displayCatchText("Noutoaika päättynyt", locale)}</span> : null}
         </div>
         <div className="seller-listing-balance" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderRadius: 14, padding: "11px 14px" }}>
@@ -360,7 +369,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
           <button type="button" onClick={() => openExternal(link)}>{displayCatchText("Avaa julkinen linkki", locale)}</button>
           <button type="button" onClick={async () => { await navigator.clipboard.writeText(link); setMessage("Kalaerän julkinen linkki kopioitiin."); }}>{displayCatchText("Kopioi linkki", locale)}</button>
           <button type="button" disabled={busyId === listing.id} onClick={() => startEditingListing(listing)}>{displayCatchText("Muokkaa erää", locale)}</button>
-          {customerCards.length > 0 ? <button type="button" disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards(customerCards, listing)}>{displayCatchText("Tulosta kaikki MUNBYN 4×3", locale)} ({customerCards.length})</button> : null}
+          {customerCards.length > 0 ? <button type="button" disabled={busyId.startsWith("print-")} onClick={() => printCustomerCards(customerCards, listing)}>{displayCatchText("Tulosta kaikki asiakaskortit 4×3", locale)} ({customerCards.length})</button> : null}
           {listing.status === "published" ? <button type="button" disabled={busyId === listing.id} onClick={() => setListingSaleStatus(listing, "paused")}>{displayCatchText("Keskeytä myynti", locale)}</button> : null}
           {listing.status === "paused" ? <button type="button" disabled={busyId === listing.id} onClick={() => setListingSaleStatus(listing, "published")}>{displayCatchText("Jatka myyntiä", locale)}</button> : null}
         </div>
@@ -393,11 +402,11 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         <div><strong className="seller-panel-title">{displayCatchText("Kuluttajatilaukset", locale)}</strong><div className="seller-panel-subtitle">{locale === "sv" ? "Konsumentreservationerna är separata från företagskundernas erbjudanden. Totalt antal beställningar:" : locale === "en" ? "Consumer reservations are separate from offers to business buyers. Total orders:" : "B2C-varaukset ovat erillään yritysostajien tarjouksista. Tilauksia yhteensä"} {orders.length}.</div></div>
         <div className="seller-panel-actions">
           <button type="button" onClick={() => void load()} disabled={loading}>{locale === "sv" ? (loading ? "Uppdaterar…" : "Uppdatera beställningar") : locale === "en" ? (loading ? "Refreshing…" : "Refresh orders") : (loading ? "Päivitetään…" : "Päivitä tilaukset")}</button>
-          <button type="button" className="seller-primary-action" onClick={() => setCreatingProduct(true)}>Uusi myynti-ilmoitus</button>
+          <button type="button" className="seller-primary-action" disabled={loading} onClick={() => setCreatingProduct(true)}>{displayCatchText("Uusi myynti-ilmoitus", locale)}</button>
           <button type="button" onClick={() => openExternal(getConsumerListingUrl("", DEFAULT_PUBLIC_APP_URL))}>{displayCatchText("Avaa kuluttajamarkkinapaikka", locale)}</button>
         </div>
       </div>
-      {creatingProduct ? <ConsumerProductDialog profile={profile} onClose={() => setCreatingProduct(false)} onPublished={async () => { setCreatingProduct(false); setMessage("Tuotteen myynti-ilmoitus julkaistiin."); await load(); }} /> : null}
+      {creatingProduct ? <ConsumerProductDialog profile={profile} previousListing={listings.find((listing) => listing.seller_user_id === profile?.id && listing.status !== "draft")} onClose={() => setCreatingProduct(false)} onPublished={async ({ continueCreating } = {}) => { setCreatingProduct(Boolean(continueCreating)); setMessage("Tuotteen myynti-ilmoitus julkaistiin."); await load(); }} /> : null}
       {loading ? <div>{displayCatchText("Haetaan kuluttajaeriä ja tilauksia…", locale)}</div> : null}
       {listings.length > 0 ? (
         <div style={{ display: "grid", gap: 9 }}>
@@ -457,7 +466,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
             <strong>{displayCatchText("Myyntivaihtoehdot", locale)}</strong>
             {editingListing.variants.map((variant) => (
               <div key={variant.id} style={{ border: "1px solid #bbdec8", borderRadius: 14, padding: 12, display: "grid", gap: 10 }}>
-                <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText(variant.sale_unit_type === "piece" ? "Rapujen kokoluokka" : variant.sale_unit_type === "whole_fish" ? "Kokoluokan nimi" : "Pakkauksen nimi", locale)}</span><input required value={variant.label} onChange={(event) => updateEditingVariant(variant.id, "label", event.target.value)} /></label>
+                <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText(isTenthsKgVariant(variant) ? "Myyntiyksikkö" : variant.sale_unit_type === "piece" ? ((editingListing.productCategory === "catch" && /rapu/i.test(editingListing.species)) ? "Rapujen kokoluokka" : "Myyntiyksikkö") : variant.sale_unit_type === "whole_fish" ? "Kokoluokan nimi" : "Pakkauksen nimi", locale)}</span><input required readOnly={isTenthsKgVariant(variant)} value={variant.label} onChange={(event) => updateEditingVariant(variant.id, "label", event.target.value)} /></label>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10 }}>
                   {variant.sale_unit_type === "package" ? (
                     <>
@@ -465,7 +474,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
                       <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Hinta / pakkaus (€)", locale)}</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
                     </>
                   ) : variant.sale_unit_type === "piece" ? (
-                    <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Kappalehinta (€ / rapu)", locale)}</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
+                    <label style={{ display: "grid", gap: 5 }}><span>{(isTenthsKgVariant(variant) ? displayCatchText("Kilohinta (€ / kg)", locale) : editingListing.productCategory === "catch" && /rapu/i.test(editingListing.species) ? displayCatchText("Kappalehinta (€ / rapu)", locale) : locale === "sv" ? "Styckpris (€ / st)" : locale === "en" ? "Unit price (€ / item)" : "Kappalehinta (€ / kpl)")}</span><input required inputMode="decimal" value={variant.unit_price_including_vat} onChange={(event) => updateEditingVariant(variant.id, "unit_price_including_vat", event.target.value)} /></label>
                   ) : (
                     <>
                       <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Pienin paino kg", locale)}</span><input required inputMode="decimal" value={variant.min_weight_kg} onChange={(event) => updateEditingVariant(variant.id, "min_weight_kg", event.target.value)} /></label>
@@ -473,7 +482,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
                       <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Kilohinta (€ / kg)", locale)}</span><input required inputMode="decimal" value={variant.price_per_kg_including_vat} onChange={(event) => updateEditingVariant(variant.id, "price_per_kg_including_vat", event.target.value)} /></label>
                     </>
                   )}
-                  <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText("Jäljellä (kpl)", locale)}</span><input required type="number" min="0" step="1" value={variant.available_units} onChange={(event) => updateEditingVariant(variant.id, "available_units", event.target.value)} /></label>
+                  <label style={{ display: "grid", gap: 5 }}><span>{displayCatchText(isTenthsKgVariant(variant) ? "Jäljellä (kg)" : "Jäljellä (kpl)", locale)}</span><input required type="number" min="0" step={isTenthsKgVariant(variant) ? "0.1" : "1"} value={variant.available_units} onChange={(event) => updateEditingVariant(variant.id, "available_units", event.target.value)} /></label>
                 </div>
               </div>
             ))}

@@ -1,6 +1,9 @@
 import { FISH_VAT_RATE } from "./pricing.js";
 import { getSpeciesMetadata } from "./species.js";
 
+export const WEIGHT_VARIANT_LABEL = "0,1 kg (painotuote)";
+export const isTenthsKgVariant = (variant) => (variant?.unitType || variant?.sale_unit_type) === "piece" && String(variant?.label || variant?.variant_label || "").trim() === WEIGHT_VARIANT_LABEL;
+
 export const CONSUMER_MARKET_QUERY_VALUE = "consumer";
 export const CONSUMER_MARKET_PATH = "/kuluttaja";
 export const CONSUMER_COMMISSION_RATE = 0.08;
@@ -17,7 +20,9 @@ export function formatConsumerPaymentMethods(values) {
 }
 
 export function formatConsumerListingSellerTitle(listing = {}) {
-  const species = String(listing.species || listing.product_name || listing.productName || "Kalaerä").trim() || "Kalaerä";
+  const category = String(listing.product_category || listing.productCategory || "");
+  const isIndependentProduct = ["food", "other", "pet_food"].includes(category) || ["Elintarvike", "Muu tuote", "Lemmikkituote"].includes(String(listing.species || ""));
+  const species = String((isIndependentProduct ? listing.product_name || listing.productName : listing.species) || listing.species || listing.product_name || listing.productName || "Kalaerä").trim() || "Kalaerä";
   const allocatedPieces = Number(listing.allocated_pieces ?? listing.allocatedPieces);
   if (Number.isFinite(allocatedPieces) && allocatedPieces > 0) {
     return `${species} · ${allocatedPieces.toLocaleString("fi-FI")} kpl`;
@@ -109,6 +114,7 @@ export function normalizeConsumerListing(row = {}) {
     productName: String(row.product_name || row.productName || row.species || "Kalaerä"),
     description: String(row.description || ""),
     sellerName: String(row.seller_name || row.sellerName || "Paikallinen kalastaja"),
+    sellerIntroduction: String(row.seller_introduction || row.sellerIntroduction || "").trim(),
     sellerBusinessId: String(row.seller_business_id || row.sellerBusinessId || ""),
     sellerAddress: String(row.seller_address || row.sellerAddress || ""),
     sellerPostcode: String(row.seller_postcode || row.sellerPostcode || ""),
@@ -159,7 +165,9 @@ export function calculateConsumerReservationEstimate({ variant, unitCount, vatRa
     ? (Number(variant.minWeightKg || 0) + Number(variant.maxWeightKg || 0)) / 2
     : variant?.unitType === "piece" ? 0 : Number(variant?.packageSizeKg || 0);
   const estimatedWeightKg = estimatedUnitWeight * count;
-  const grossTotal = variant?.unitType === "whole_fish"
+  const grossTotal = isTenthsKgVariant(variant)
+    ? Math.round(Math.round(Number(variant.unitPrice || 0) * 1000) * count / 10) / 100
+    : variant?.unitType === "whole_fish"
     ? estimatedWeightKg * Number(variant.pricePerKg || 0)
     : count * Number(variant?.unitPrice || 0);
   const totals = calculateConsumerOrderTotals({ packagePrice: grossTotal, packageCount: 1, vatRate, commissionRate });
@@ -175,8 +183,8 @@ export function normalizeConsumerQuantityInput(value, availableUnits) {
 
 export function calculateConsumerReservationBasket({ variants = [], quantities = {}, vatRate = FISH_VAT_RATE, commissionRate = CONSUMER_COMMISSION_RATE }) {
   const lines = variants.flatMap((variant) => {
-    const numericCount = Number(quantities?.[variant.id] || 0);
-    const requestedCount = Number.isFinite(numericCount) ? Math.floor(numericCount) : 0;
+    const numericCount = Number(String(quantities?.[variant.id] || 0).replace(",", "."));
+    const requestedCount = Number.isFinite(numericCount) ? (isTenthsKgVariant(variant) ? Math.floor(numericCount * 10 + 1e-8) : Math.floor(numericCount)) : 0;
     const unitCount = Math.max(0, Math.min(requestedCount, Number(variant.availableUnits || 0)));
     if (unitCount < 1) return [];
     return [{
