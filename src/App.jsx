@@ -1,3 +1,7 @@
+import FisherPremiumCard from "./components/FisherPremiumCard.jsx";
+import { fisherPremiumStatus, isFisherPremiumProfile } from "./lib/fisherPremium.js";
+import { AccountMarketing, signupMarketingMetadata } from "./components/EmailMarketing.jsx";
+import { LEGAL_TERMS_VERSION } from "./lib/legalTerms.js";
 import { CompanyIntroductionField, MAX_COMPANY_INTRODUCTION_LENGTH } from "./components/CompanyIntroduction.jsx";
 import { requestedRegistrationRole } from "./lib/authEntry.js";
 import BuyerFreeNotice from "./components/BuyerFreeNotice.jsx";
@@ -187,7 +191,6 @@ import {
   APPLE_FISHER_PREMIUM_PRODUCT_ID,
   findAppleFisherPremiumPurchase,
   finishAppleStoreKitTransaction,
-  getAppleFisherPremiumManagementUrl,
   getAppleFisherPremiumProduct,
   isAppleStoreKitAvailable,
   isAppleStoreKitDebugBuild,
@@ -198,7 +201,6 @@ import {
   FISHER_PREMIUM_PRODUCT_ID,
   findFisherPremiumPurchase,
   getFisherPremiumProduct,
-  getFisherPremiumManagementUrl,
   isGooglePlayBillingAvailable,
   purchaseFisherPremium,
   restoreFisherPremiumPurchases,
@@ -321,8 +323,6 @@ function shouldFallbackBuyerOfferMutation(error) {
 }
 
 const PUSH_TOKEN_STORAGE_KEY = "sk:last_push_token";
-const LEGAL_TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
-const LEGAL_TERMS_VERSION = "2026-11-21";
 
 async function runWithConcurrency(items, concurrency, worker) {
   const normalizedConcurrency = Math.max(1, Number(concurrency || 1));
@@ -800,7 +800,7 @@ function extractVisibleAdditionalNotes(notes, { hideDeliveryDestinations = false
 
 function getBatchPublicUrl(batchId) {
   if (!batchId) return "";
-  return `${getPublicAppBaseUrl()}/?batch=${encodeURIComponent(batchId)}`;
+  return `https://suoraankalastajalta.fi/batch/${encodeURIComponent(batchId)}`;
 }
 
 function getBatchTraceValue(batchId) {
@@ -821,35 +821,6 @@ function isRoleAutomaticallyActive(role) {
   return role === "buyer" || role === "member" || role === "consumer";
 }
 
-function isFisherPremiumProfile(profileLike) {
-  if (!profileLike) return false;
-  if (profileLike.role !== "member") return true;
-  if (profileLike.fisher_premium_admin_enabled || profileLike.fisherPremiumAdminEnabled) return true;
-  const pilotExpiryTime = Date.parse(
-    profileLike.fisher_premium_pilot_expires_at || profileLike.fisherPremiumPilotExpiresAt || "",
-  );
-  if (Number.isFinite(pilotExpiryTime) && pilotExpiryTime > Date.now()) return true;
-  const subscriptionState = String(profileLike.google_play_subscription_status || "").trim();
-  const expiryTime = Date.parse(profileLike.google_play_subscription_expires_at || "");
-  if (
-    ["SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD", "SUBSCRIPTION_STATE_CANCELED"].includes(subscriptionState)
-    && Number.isFinite(expiryTime)
-    && expiryTime > Date.now()
-  ) return true;
-  const appleSubscriptionState = String(profileLike.apple_subscription_status || "").trim();
-  const appleExpiryTime = Date.parse(profileLike.apple_subscription_expires_at || "");
-  if (
-    ["ACTIVE", "IN_GRACE_PERIOD"].includes(appleSubscriptionState)
-    && Number.isFinite(appleExpiryTime)
-    && appleExpiryTime > Date.now()
-  ) return true;
-  // Compatibility while the entitlement migration is being rolled out.
-  if (!("fisher_premium_admin_enabled" in profileLike) && !subscriptionState) {
-    return Boolean(profileLike.fisher_premium_enabled || profileLike.fisherPremiumEnabled);
-  }
-  return false;
-}
-
 function buildFisherPremiumMessage(featureLabel, locale = "fi") {
   if (locale === "en") {
     const featureNames = {
@@ -860,7 +831,7 @@ function buildFisherPremiumMessage(featureLabel, locale = "fi") {
       "Etikettien tulostus": "Label printing",
     };
     const feature = featureNames[featureLabel];
-    if (feature) return `${feature} requires Fisher Premium. With the free version you can record, view and edit catches and sell to consumers. Consumer sales customer card printing is included in the free version, but fish label printing is not. The consumer sales commission is 5% plus VAT with Premium and 8% plus VAT with the free version. Business sales, auctions, traceability IDs, fish label printing and the official catch declaration require an active Premium subscription.`;
+    if (feature) return `${feature} requires Fisher Premium. With the free version you can record, view and edit catches and sell to consumers. Consumer sales customer card printing is included in the free version, but fish label printing is not. The consumer sales commission is 5% plus VAT with Premium and 8% plus VAT with the free version. Business sales, auctions, traceability IDs, fish label printing and the official inland catch declaration require an active Premium subscription.`;
   }
   if (locale === "sv") {
     const featureNames = {
@@ -872,10 +843,10 @@ function buildFisherPremiumMessage(featureLabel, locale = "fi") {
     };
     const feature = featureNames[featureLabel];
     if (feature) {
-      return `${feature} ingår i Fiskarens Premium. I gratisversionen kan du registrera, visa och redigera fångster samt sälja till konsumenter. Utskrift av kundkort för konsumentförsäljning ingår i gratisversionen, men inte utskrift av fisketiketter. Serviceprovisionen för konsumentförsäljning är 5 % + moms med Premium och 8 % + moms i gratisversionen. Företagsförsäljning, auktioner, spårbarhetskoder, utskrift av fisketiketter och officiell fångstanmälan kräver en aktiv Premium-prenumeration.`;
+      return `${feature} ingår i Fiskarens Premium. I gratisversionen kan du registrera, visa och redigera fångster samt sälja till konsumenter. Utskrift av kundkort för konsumentförsäljning ingår i gratisversionen, men inte utskrift av fisketiketter. Serviceprovisionen för konsumentförsäljning är 5 % + moms med Premium och 8 % + moms i gratisversionen. Företagsförsäljning, auktioner, spårbarhetskoder, utskrift av fisketiketter och officiell fångstanmälan för insjöfiske kräver en aktiv Premium-prenumeration.`;
     }
   }
-  return `${featureLabel} kuuluu Kalastajan Premiumiin. Ilmaisversiossa voit kirjata, selata ja muokata saaliita sekä myydä kuluttajille. Kuluttajamyynnin asiakaskortin tulostus kuuluu ilmaisversioon, mutta kalaetikettien tulostus ei. Kuluttajamyynnin palvelukomissio on Premiumissa 5 % + ALV ja ilmaisversiossa 8 % + ALV. Yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetikettien tulostus ja virallinen saalisilmoitus edellyttävät aktiivista Premium-tilausta.`;
+  return `${featureLabel} kuuluu Kalastajan Premiumiin. Ilmaisversiossa voit kirjata, selata ja muokata saaliita sekä myydä kuluttajille. Kuluttajamyynnin asiakaskortin tulostus kuuluu ilmaisversioon, mutta kalaetikettien tulostus ei. Kuluttajamyynnin palvelukomissio on Premiumissa 5 % + ALV ja ilmaisversiossa 8 % + ALV. Yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetikettien tulostus ja virallinen sisävesikalastuksen saalisilmoitus edellyttävät aktiivista Premium-tilausta.`;
 }
 
 const WATER_TYPE_FRESH = "makea";
@@ -5625,7 +5596,7 @@ export function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount
                   <input
                     style={styles.input}
                     type="text"
-                    placeholder="Esim. 10+ cm tai 10–12 cm"
+                    placeholder={displayCatchText("Esim. 10+ cm tai 10–12 cm", locale)}
                     value={crayfishSize}
                     onChange={(e) => setCrayfishSize(e.target.value)}
                   />
@@ -5652,7 +5623,7 @@ export function CatchLabelPrintModal({ entry, profile, labelCount, setLabelCount
                   style={styles.input}
                   type="text"
                   inputMode="decimal"
-                  placeholder="Esim. 10"
+                  placeholder={displayCatchText("Esim. 10", locale)}
                   value={weightKg}
                   onChange={(e) => {
                     const nextValue = e.target.value.replace(".", ",").replace(/[^0-9,]/g, "");
@@ -6713,7 +6684,7 @@ export function ReportsView({ entries, processedEntries, offers, profile, setAut
               value={reportSpotFilter}
               onChange={(e) => setReportSpotFilter(e.target.value)}
               options={reportSpotOptions}
-              placeholder="Esim. osakaskunnan nimi"
+              placeholder={displayCatchText("Esim. osakaskunnan nimi", locale)}
               listId="report-spot-options-free"
             />
           </div>
@@ -6979,14 +6950,14 @@ export function ReportsView({ entries, processedEntries, offers, profile, setAut
             {locale === "sv" ? `Anmälan innehåller alla insjöfiskets fångstuppgifter för ${officialCatchReportYear}.` : locale === "en" ? `The declaration contains all inland catch data for ${officialCatchReportYear}.` : <>Ilmoitus sisältää kaikki vuoden {officialCatchReportYear} sisävesikalastuksen saalistiedot.</>}
           </div>
           <div style={{ ...styles.noticeInfo, whiteSpace: "pre-line", marginTop: 12 }}>
-            {locale === "sv" ? <>Den officiella PDF-filen innehåller fiskarens grunduppgifter, fiskeområden, landningsplatser samt fiske- och fångstuppgifter enligt anvisningen.{"\n"}Vikterna avrundas till hela kilogram för fångstanmälan; appens kommersiella uppgifter ändras inte.{"\n"}Anmälan gäller föregående kalenderår. Datum- och platsfiltren påverkar inte den officiella anmälan.{"\n"}Du kan alltid ladda ned PDF-filen för granskning. Endast ett avslutat kalenderår kan anmälas till myndigheten.</> : locale === "en" ? <>The official PDF contains the fisher's details, fishing areas, landing places, fishing effort and catches in accordance with the form instructions.{"\n"}Weights are rounded to whole kilograms for the declaration; commercial data remains unchanged.{"\n"}The declaration is for the previous calendar year. Date and location filters do not affect it.{"\n"}You can download the PDF for review at any time. Only a completed calendar year can be submitted to the authority.</> : <>Virallinen PDF sisältää kalastajan perustiedot, kalastamisalueet, purkamispaikat sekä pyynti- ja saalistiedot täyttöohjeen mukaisesti.
+            {locale === "sv" ? <>Den officiella PDF-filen innehåller fiskarens grunduppgifter, fiskeområden, landningsplatser samt fiske- och fångstuppgifter enligt anvisningen.{"\n"}Vikterna avrundas till hela kilogram för fångstanmälan; appens kommersiella uppgifter ändras inte.{"\n"}Anmälan gäller föregående kalenderår. Datum- och platsfiltren påverkar inte den officiella fångstanmälan för insjöfiske.{"\n"}Du kan alltid ladda ned PDF-filen för granskning. Endast ett avslutat kalenderår kan anmälas till myndigheten.</> : locale === "en" ? <>The official PDF contains the fisher's details, fishing areas, landing places, fishing effort and catches in accordance with the form instructions.{"\n"}Weights are rounded to whole kilograms for the declaration; commercial data remains unchanged.{"\n"}The declaration is for the previous calendar year. Date and location filters do not affect it.{"\n"}You can download the PDF for review at any time. Only a completed calendar year can be submitted to the authority.</> : <>Virallinen PDF sisältää kalastajan perustiedot, kalastamisalueet, purkamispaikat sekä pyynti- ja saalistiedot täyttöohjeen mukaisesti.
             {"\n"}Kilot pyöristetään saalisilmoitusta varten täysiin kiloihin, mutta sovelluksen oma kaupallinen tieto säilyy ennallaan.
             {"\n"}Ilmoitus tehdään aina edelliseltä kalenterivuodelta. Päivä- ja pyyntipaikkarajaukset eivät vaikuta tähän viralliseen ilmoitukseen.
             {"\n"}Voit ladata PDF:n aina omaa tarkistusta varten. Viranomaiselle voi lähettää vain päättyneen kalenterivuoden saalisilmoituksen.</>}
           </div>
           {officialCatchIssues.length > 0 ? (
             <div style={{ ...styles.noticeError, whiteSpace: "pre-line", marginTop: 12 }}>
-              {locale === "sv" ? "Komplettera fångstuppgifterna nedan innan du skapar den officiella anmälan." : locale === "en" ? "Complete the required catch details below before creating the official declaration." : "Täydennä seuraavien kalaerien saalisilmoitukseen tarvittavat tiedot ennen virallisen saalisilmoituksen muodostamista."}
+              {locale === "sv" ? "Komplettera fångstuppgifterna nedan innan du skapar den officiella fångstanmälan för insjöfiske." : locale === "en" ? "Complete the required catch details below before creating the official inland catch declaration." : "Täydennä seuraavien kalaerien puuttuvat tiedot ennen virallisen sisävesikalastuksen saalisilmoituksen muodostamista."}
               {"\n"}{locale === "sv" ? `Uppgifter saknas för ${officialCatchIssues.length} fångstpartier.` : locale === "en" ? `Missing details were found in ${officialCatchIssues.length} batches.` : `Täydennettäviä erätietoja löytyi ${officialCatchIssues.length} kalaerältä.`}
               {"\n"}{officialCatchIssues.slice(0, 5).map((issue) => `- ${displayCatchReportIssue(issue, locale)}`).join("\n")}
               {officialCatchIssues.length > 5 ? (locale === "sv" ? `\n- ...och ${officialCatchIssues.length - 5} ytterligare brister` : locale === "en" ? `\n- ...and ${officialCatchIssues.length - 5} more issues` : `\n- ...ja ${officialCatchIssues.length - 5} muuta puutetta`) : ""}
@@ -6998,7 +6969,7 @@ export function ReportsView({ entries, processedEntries, offers, profile, setAut
                 onClick={() => downloadPaperCatchForm("all")}
                 disabled={officialCatchIssues.length > 0 || reportSendingKey === "official_catch_pdf_download_all"}
               >
-                {reportSendingKey === "official_catch_pdf_download_all" ? (locale === "sv" ? "Skapar officiell PDF..." : locale === "en" ? "Creating official PDF..." : "Muodostetaan virallista PDF:ää...") : (locale === "sv" ? "Ladda ned den officiella fångstanmälan som PDF" : locale === "en" ? "Download official catch declaration PDF" : "Lataa virallinen saalisilmoitus PDF:nä")}
+                {reportSendingKey === "official_catch_pdf_download_all" ? (locale === "sv" ? "Skapar officiell PDF..." : locale === "en" ? "Creating official PDF..." : "Muodostetaan virallista PDF:ää...") : (locale === "sv" ? "Ladda ned den officiella fångstanmälan för insjöfiske som PDF" : locale === "en" ? "Download official inland catch declaration PDF" : "Lataa virallinen sisävesikalastuksen saalisilmoitus PDF:nä")}
               </button>
               <button
                 style={{ ...styles.button, ...styles.primaryButton, ...styles.reportActionButton }}
@@ -7097,7 +7068,7 @@ export function ReportsView({ entries, processedEntries, offers, profile, setAut
               value={reportSpotFilter}
               onChange={(e) => setReportSpotFilter(e.target.value)}
               options={reportSpotOptions}
-              placeholder="Esim. osakaskunnan nimi"
+              placeholder={displayCatchText("Esim. osakaskunnan nimi", locale)}
               listId="report-spot-options-premium"
             />
           </div>
@@ -7109,7 +7080,7 @@ export function ReportsView({ entries, processedEntries, offers, profile, setAut
               type="email"
               value={reportEmail}
               onChange={(e) => setReportEmail(e.target.value)}
-              placeholder="esim. raportit@yritys.fi"
+              placeholder={displayCatchText("esim. raportit@yritys.fi", locale)}
             />
           </div>
           <div style={{ ...styles.row, marginTop: 10 }}>
@@ -9075,7 +9046,7 @@ export function SellerBillingView({
                 style={styles.input}
                 value={accountForm.bankBic}
                 onChange={(e) => setAccountForm((prev) => ({ ...prev, bankBic: e.target.value }))}
-                placeholder="Esim. NDEAFIHH"
+                placeholder={displayCatchText("Esim. NDEAFIHH", locale)}
                 autoComplete="off"
               />
             </div>
@@ -9412,7 +9383,7 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [entryScope, setEntryScope] = useState("own");
   const [authMode, setAuthMode] = useState("signin");
-  const [authForm, setAuthForm] = useState(() => ({ email: "", password: "", confirmPassword: "", displayName: "", requestedRole: requestedRegistrationRole(), acceptedTerms: false }));
+  const [authForm, setAuthForm] = useState(() => ({ email: "", password: "", confirmPassword: "", displayName: "", requestedRole: requestedRegistrationRole(), acceptedTerms: false, marketing: false }));
   const [authError, setAuthError] = useState("");
   const [authInfo, setAuthInfo] = useState("");
   const [authWarning, setAuthWarning] = useState("");
@@ -9421,6 +9392,7 @@ export default function App() {
   const visibleAuthError = formatVisibleAuthErrorMessage(authError);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const refreshAfterAuction = useCallback(() => setRefreshTick(previous => previous + 1), []);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [auctionsAvailable, setAuctionsAvailable] = useState(false);
   const [pendingEntriesScrollTarget, setPendingEntriesScrollTarget] = useState("");
@@ -10094,30 +10066,24 @@ export default function App() {
     () => getMatchingAllowedRole(availableRoleOptions, profile),
     [availableRoleOptions, getMatchingAllowedRole, profile],
   );
-  const hasFisherPremium = useMemo(
-    () => isFisherPremiumProfile(profile),
-    [profile],
+  const premiumStatus = fisherPremiumStatus(profile);
+  const hasFisherPremium = premiumStatus.active;
+  const nextPremiumExpiry = Math.min(
+    premiumStatus.pilotEnd ?? Infinity,
+    ...premiumStatus.subscriptions.map(subscription => subscription.end),
   );
-  const hasActiveGooglePlayFisherPremium = useMemo(() => {
-    const subscriptionState = String(profile?.google_play_subscription_status || "").trim();
-    const subscriptionExpiryTime = Date.parse(profile?.google_play_subscription_expires_at || "");
-    return profile?.google_play_subscription_product_id === FISHER_PREMIUM_PRODUCT_ID
-      && [
-        "SUBSCRIPTION_STATE_ACTIVE",
-        "SUBSCRIPTION_STATE_IN_GRACE_PERIOD",
-        "SUBSCRIPTION_STATE_CANCELED",
-      ].includes(subscriptionState)
-      && Number.isFinite(subscriptionExpiryTime)
-      && subscriptionExpiryTime > Date.now();
-  }, [profile]);
-  const hasActiveAppleFisherPremium = useMemo(() => {
-    const subscriptionState = String(profile?.apple_subscription_status || "").trim();
-    const subscriptionExpiryTime = Date.parse(profile?.apple_subscription_expires_at || "");
-    return profile?.apple_subscription_product_id === APPLE_FISHER_PREMIUM_PRODUCT_ID
-      && ["ACTIVE", "IN_GRACE_PERIOD"].includes(subscriptionState)
-      && Number.isFinite(subscriptionExpiryTime)
-      && subscriptionExpiryTime > Date.now();
-  }, [profile]);
+  // Re-evaluate the profile when a grant expires, including across New Year.
+  useEffect(() => {
+    if (!Number.isFinite(nextPremiumExpiry)) return;
+    let timer;
+    function scheduleRefresh() {
+      const remaining = nextPremiumExpiry - Date.now();
+      if (remaining <= 0) setRefreshTick(previous => previous + 1);
+      else timer = window.setTimeout(scheduleRefresh, Math.min(remaining, 2147483647));
+    }
+    scheduleRefresh();
+    return () => window.clearTimeout(timer);
+  }, [nextPremiumExpiry]);
   const hasBuyerRoleOption = useMemo(
     () => (availableRoleOptions || []).some((option) => option.role === "buyer"),
     [availableRoleOptions],
@@ -11078,7 +11044,7 @@ export default function App() {
     || (!listing.catch_entry_id && listing.batch_id && String(listing.batch_id) === String(entry?.batchId || ""))
   ));
   const copyConsumerListingLink = async (listing) => {
-    const link = getConsumerListingUrl(listing?.id, getPublicAppBaseUrl());
+    const link = getConsumerListingUrl(listing?.id);
     try {
       if (!navigator?.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(link);
@@ -11088,7 +11054,7 @@ export default function App() {
     }
   };
   const openConsumerListingLink = async (listing) => {
-    const link = getConsumerListingUrl(listing?.id, getPublicAppBaseUrl());
+    const link = getConsumerListingUrl(listing?.id);
     try {
       await Browser.open({ url: link });
     } catch {
@@ -13321,6 +13287,7 @@ export default function App() {
           data: {
             display_name: displayName,
             requested_role: requestedRole,
+            ...signupMarketingMetadata(authForm.marketing),
             legal_terms_version: LEGAL_TERMS_VERSION,
             legal_terms_accepted_at: new Date().toISOString(),
           },
@@ -13341,6 +13308,7 @@ export default function App() {
         setAuthError(error.message);
         return;
       }
+      setAuthForm(current => ({ ...current, marketing: false, acceptedTerms: false }));
       if (requestedRole === "processor") {
         setAuthInfo("Tunnus luotu. Jalostajarooli odottaa vielä ylläpitäjän hyväksyntää ennen kuin appi aukeaa.");
       } else {
@@ -15728,7 +15696,7 @@ export default function App() {
         targetBuyerId: offer?.buyer_id || "",
         targetBuyerEmail: offer?.buyer_email || "",
         title: "Kalaerä on ilmoitettu lähetetyksi",
-        body: `${offer?.seller_name || "Myyjä"} ilmoitti kaupan ${buildPushEventHeadline(offer)} lähetetyksi ${formatOfferDate(shipmentDate)}.`,
+        body: `${offer?.seller_name || "Myyjä"} ilmoitti kaupan ${buildPushEventHeadline(offer)} lähetetyksi ${formatInvoiceDeliveryDate(shipmentDate)}.`,
         eventType: "shipment_marked",
         route: "offers",
         offerId: offer?.id,
@@ -15884,7 +15852,7 @@ export default function App() {
       skipRefresh: true,
       applyLocalOfferUpdate: () => {
         setBuyerOffers((current) => current.map((item) => (
-          item.id === offer.id
+          item.id === offer.id && item.status === "sent"
             ? { ...item, status: "viewed" }
             : item
         )));
@@ -17731,7 +17699,7 @@ export default function App() {
           }
           consumerImageAttached = Boolean(pendingConsumerImagePath);
         }
-        const consumerListingUrl = getConsumerListingUrl(publishedConsumerListingId, getPublicAppBaseUrl());
+        const consumerListingUrl = getConsumerListingUrl(publishedConsumerListingId);
         const consumerNotificationResult = await invokeEdgeFunctionAuthenticated("notify-consumer-listing", {
           listingId: publishedConsumerListingId,
         }, session?.access_token);
@@ -18391,6 +18359,13 @@ export default function App() {
     }
   };
 
+  if (consumerListingId && isNativeCapacitorApp() && authMode !== "recovery") {
+    return <ConsumerApp initialListingId={consumerListingId} onLeaveListing={profile?.role === "consumer" ? undefined : () => {
+      window.history.replaceState({}, "", "/");
+      setConsumerListingId("");
+    }} />;
+  }
+
   if (publicBatchId) {
     return (
       <PublicApp
@@ -18426,6 +18401,7 @@ export default function App() {
   if (!profile.is_active && availableRoleOptions.length === 0) {
     return (
       <PendingApprovalView
+        user={session?.user}
         profile={profile}
         onLogout={handleLogout}
         onDeleteAccount={handleDeleteOwnAccount}
@@ -18515,7 +18491,7 @@ export default function App() {
       const statusOk = buyerOffersFilter === "all"
         ? true
         : buyerOffersFilter === "new"
-        ? offer.status === "sent"
+        ? offer.status === "sent" || (offer.status === "viewed" && buyerActiveOfferId === offer.id && buyerActionMode === "counter")
         : buyerOffersFilter === "decision"
         ? offer.status === "viewed"
         : buyerOffersFilter === "respond"
@@ -18978,6 +18954,7 @@ export default function App() {
                   <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleChangePassword} disabled={passwordSaving}>{displayCatchText(passwordSaving ? "Vaihdetaan..." : "Vaihda salasana", locale)}</button>
                 </div>
               </div>
+              <AccountMarketing user={session?.user} />
               <AccountDeletionCard onDeleteAccount={handleDeleteOwnAccount} busy={accountDeletionBusy} />
             </div>
           ) : null}
@@ -19091,7 +19068,7 @@ export default function App() {
           </div>
 
           {activeTab === "auctions" && auctionsAvailable ? (
-            <AuctionsView profile={profile} buyerRecord={linkedBuyerRecord} entries={[]} notificationTarget={pendingAuctionTarget} onNotificationTargetHandled={handleAuctionTargetHandled} onTradeCreated={() => setRefreshTick((previous) => previous + 1)} onCreateDeliveryNote={handleCreateAuctionDeliveryNote} onOpenAccountDetails={openAccountDetails} />
+            <AuctionsView profile={profile} buyerRecord={linkedBuyerRecord} entries={[]} notificationTarget={pendingAuctionTarget} onNotificationTargetHandled={handleAuctionTargetHandled} onTradeCreated={refreshAfterAuction} onCreateDeliveryNote={handleCreateAuctionDeliveryNote} onOpenAccountDetails={openAccountDetails} />
           ) : null}
 
           {activeTab === "reports" ? (
@@ -19831,7 +19808,7 @@ export default function App() {
                                       inputMode="decimal"
                                       value={buyerAction.mixed_counter_prices?.[row.key] || ""}
                                       onChange={(e) => updateBuyerMixedCounterNetPrice(row.key, e.target.value)}
-                                      placeholder="Esim. 5,80"
+                                      placeholder={displayCatchText("Esim. 5,80", locale)}
                                     />
                                     <label style={{ marginTop: 8 }}>{`${row.label} - ${displayCatchText("Vastatarjous", locale)} ${displayCatchText("sis. ALV", locale)} ${formatVatPercent()} % (${row.unit === "kpl" ? "€/kpl" : "€/kg"})`}</label>
                                     <input
@@ -19848,7 +19825,7 @@ export default function App() {
                                             : (calculateGrossPrice(parseLocaleNumber(buyerAction.mixed_counter_prices?.[row.key]) || 0) ?? 0).toLocaleString("fi-FI", { maximumFractionDigits: 4 })
                                       }
                                       onChange={(e) => updateBuyerMixedCounterGrossPrice(row.key, e.target.value)}
-                                      placeholder="Esim. 6,58"
+                                      placeholder={displayCatchText("Esim. 6,58", locale)}
                                     />
                                   </div>
                                 ))}
@@ -19868,7 +19845,7 @@ export default function App() {
                                 inputMode="decimal"
                                 value={buyerAction.counter_price_per_kg}
                                 onChange={(e) => updateBuyerCounterNetPrice(e.target.value)}
-                                placeholder="Esim. 5,80"
+                                placeholder={displayCatchText("Esim. 5,80", locale)}
                               />
                             </div>
                             <div style={styles.field}>
@@ -19884,7 +19861,7 @@ export default function App() {
                                     ? ""
                                     : (calculateGrossPrice(parseLocaleNumber(buyerAction.counter_price_per_kg) || 0) ?? 0).toLocaleString("fi-FI", { maximumFractionDigits: 4 })}
                                 onChange={(e) => updateBuyerCounterGrossPrice(e.target.value)}
-                                placeholder="Esim. 6,58"
+                                placeholder={displayCatchText("Esim. 6,58", locale)}
                               />
                             </div>
                           </>
@@ -20284,27 +20261,15 @@ export default function App() {
               </div>
               {profile.role === "member" ? (
                 <>
-                  <div style={{ ...styles.noticeInfo, ...(hasFisherPremium ? styles.noticeSuccess : styles.noticeWarning) }}>
-                    <strong>{displayCatchText(hasFisherPremium ? "Kalastajan Premium aktiivinen." : "Kalastajan Premium ei ole aktiivinen.", locale)}</strong>{" "}
-                    {displayCatchText(hasFisherPremium
-                      ? "Kuluttajamyynnin palvelukomissio on 5 % + ALV ja yritysmyynnin 3 % + ALV. Käytössäsi ovat myös yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetikettien tulostus ja virallinen saalisilmoitus."
-                      : "Ilmaisversiossa voit kirjata, selata ja muokata saaliita sekä myydä kuluttajille. Myös kuluttajamyynnin asiakaskortin tulostus kuuluu ilmaisversioon. Kuluttajamyynnin palvelukomissio on 8 % + ALV. Premium avaa yritysmyynnin, huutokaupat, jäljitettävyyden, kalaetiketit ja virallisen saalisilmoituksen.", locale)}
-                  </div>
-                  {!hasFisherPremium && (isGooglePlayBillingAvailable() || isAppleStoreKitAvailable()) ? (
-                    <div style={{ ...styles.row, flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        style={{ ...styles.button, ...styles.primaryButton }}
-                        disabled={premiumPurchaseBusy}
-                        onClick={handlePurchaseFisherPremium}
-                      >
-                        {displayCatchText(premiumPurchaseBusy ? "Käsitellään…" : "Osta Premium 12,99 €/kk (sis. ALV)", locale)}
-                      </button>
-                      <button type="button" style={styles.button} disabled={premiumPurchaseBusy} onClick={handleRestoreFisherPremium}>
-                        {displayCatchText("Palauta ostos", locale)}
-                      </button>
-                    </div>
-                  ) : null}
+                  <FisherPremiumCard
+                    status={premiumStatus}
+                    locale={locale}
+                    styles={styles}
+                    mobile={isGooglePlayBillingAvailable() || isAppleStoreKitAvailable()}
+                    busy={premiumPurchaseBusy}
+                    onBuy={handlePurchaseFisherPremium}
+                    onRestore={handleRestoreFisherPremium}
+                  />
                   {hasFisherPremium && showAppleStoreKitTestPurchase ? (
                     <div style={{ ...styles.stack, gap: 8 }}>
                       <div style={styles.muted}>
@@ -20319,29 +20284,6 @@ export default function App() {
                         {premiumPurchaseBusy ? "Käsitellään…" : "Testaa App Store -osto 12,99 €/kk"}
                       </button>
                     </div>
-                  ) : null}
-                  {hasActiveGooglePlayFisherPremium && isGooglePlayBillingAvailable() ? (
-                    <a
-                      href={getFisherPremiumManagementUrl()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ ...styles.button, display: "inline-flex", alignItems: "center", textDecoration: "none" }}
-                    >
-                      {displayCatchText("Hallinnoi Google Play -tilausta", locale)}
-                    </a>
-                  ) : null}
-                  {hasActiveAppleFisherPremium && isAppleStoreKitAvailable() ? (
-                    <a
-                      href={getAppleFisherPremiumManagementUrl()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ ...styles.button, display: "inline-flex", alignItems: "center", textDecoration: "none" }}
-                    >
-                      {displayCatchText("Hallinnoi App Store -tilausta", locale)}
-                    </a>
-                  ) : null}
-                  {!hasFisherPremium && !isGooglePlayBillingAvailable() && !isAppleStoreKitAvailable() ? (
-                    <div style={styles.muted}>{displayCatchText("Premium-tilauksen voi ostaa Suoraan Kalastajalta -Android- tai iPhone-sovelluksessa.", locale)}</div>
                   ) : null}
                 </>
               ) : null}
@@ -20382,7 +20324,7 @@ export default function App() {
                 <>
                   <div style={styles.field}>
                     <label>{displayCatchText("Laitosnumero", locale)}</label>
-                    <input style={styles.input} value={accountForm.eviraFacilityId} onChange={(e) => setAccountForm((prev) => ({ ...prev, eviraFacilityId: e.target.value }))} placeholder="Esim. F12345" />
+                    <input style={styles.input} value={accountForm.eviraFacilityId} onChange={(e) => setAccountForm((prev) => ({ ...prev, eviraFacilityId: e.target.value }))} placeholder={displayCatchText("Esim. F12345", locale)} />
                   </div>
                   <div style={styles.field}>
                     <label>{displayCatchText("Yrityksen nimi", locale)}</label>
@@ -20403,7 +20345,7 @@ export default function App() {
                   {accountForm.vatLiable ? (
                     <div style={styles.field}>
                       <label>{displayCatchText("ALV-numero", locale)}</label>
-                      <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder="Esim. FI12345678" />
+                      <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder={displayCatchText("Esim. FI12345678", locale)} />
                     </div>
                   ) : null}
                   <div style={styles.field}>
@@ -20466,11 +20408,11 @@ export default function App() {
                 <>
                   <div style={styles.field}>
                     <label>{displayCatchText("Kaupallisen kalastajan tunnus", locale)}</label>
-                    <input style={styles.input} value={accountForm.commercialFishingId} onChange={(e) => setAccountForm((prev) => ({ ...prev, commercialFishingId: e.target.value }))} placeholder="Esim. 12303" />
+                    <input style={styles.input} value={accountForm.commercialFishingId} onChange={(e) => setAccountForm((prev) => ({ ...prev, commercialFishingId: e.target.value }))} placeholder={displayCatchText("Esim. 12303", locale)} />
                   </div>
                   <div style={styles.field}>
                     <label>{displayCatchText("Laitostunnus (valinnainen)", locale)}</label>
-                    <input style={styles.input} value={accountForm.eviraFacilityId} onChange={(e) => setAccountForm((prev) => ({ ...prev, eviraFacilityId: e.target.value }))} placeholder="Esim. F12345" />
+                    <input style={styles.input} value={accountForm.eviraFacilityId} onChange={(e) => setAccountForm((prev) => ({ ...prev, eviraFacilityId: e.target.value }))} placeholder={displayCatchText("Esim. F12345", locale)} />
                   </div>
                   <div style={{ ...styles.field, ...styles.fieldFull }}>
                     <label>{displayCatchText("Kaupallisen kalastusaluksen tunnukset", locale)}</label>
@@ -20495,7 +20437,7 @@ export default function App() {
                   {accountForm.vatLiable ? (
                     <div style={styles.field}>
                       <label>{displayCatchText("ALV-numero", locale)}</label>
-                      <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder="Esim. FI12345678" />
+                      <input style={styles.input} value={accountForm.vatNumber} onChange={(e) => setAccountForm((prev) => ({ ...prev, vatNumber: e.target.value.toUpperCase() }))} placeholder={displayCatchText("Esim. FI12345678", locale)} />
                     </div>
                   ) : null}
                   <div style={styles.field}>
@@ -20587,6 +20529,7 @@ export default function App() {
                 <button style={{ ...styles.button, ...styles.primaryButton }} onClick={handleChangePassword} disabled={passwordSaving}>{displayCatchText(passwordSaving ? "Vaihdetaan..." : "Vaihda salasana", locale)}</button>
               </div>
             </div>
+            <AccountMarketing user={session?.user} />
             <AccountDeletionCard onDeleteAccount={handleDeleteOwnAccount} busy={accountDeletionBusy} />
           </div>
         ) : null}
@@ -21103,7 +21046,7 @@ export default function App() {
                               step="0.1"
                               value={row.percentage}
                               onChange={(e) => updateProcessedRecipeRow(row.id, { percentage: e.target.value })}
-                              placeholder="Esim. 60"
+                              placeholder={displayCatchText("Esim. 60", locale)}
                             />
                           </div>
                           <div style={{ ...styles.field, alignSelf: "end" }}>
@@ -21192,8 +21135,8 @@ export default function App() {
                   </div>
                 </div>
                 <div style={styles.field}><label>{displayCatchText("Määrä kg", locale)}</label><input style={styles.input} type="number" value={processedForm.kilos} onChange={(e) => setProcessedForm({ ...processedForm, kilos: e.target.value })} placeholder="0" /></div>
-                <div style={styles.field}><label>{displayCatchText("Pakkauskoko g", locale)}</label><input style={styles.input} type="number" value={processedForm.packageSizeG} onChange={(e) => setProcessedForm({ ...processedForm, packageSizeG: e.target.value })} placeholder="Esim. 500" /></div>
-                <div style={styles.field}><label>{displayCatchText("Pakkausten määrä", locale)}</label><input style={styles.input} type="number" value={processedForm.packageCount} onChange={(e) => setProcessedForm({ ...processedForm, packageCount: e.target.value })} placeholder="Esim. 40" /></div>
+                <div style={styles.field}><label>{displayCatchText("Pakkauskoko g", locale)}</label><input style={styles.input} type="number" value={processedForm.packageSizeG} onChange={(e) => setProcessedForm({ ...processedForm, packageSizeG: e.target.value })} placeholder={displayCatchText("Esim. 500", locale)} /></div>
+                <div style={styles.field}><label>{displayCatchText("Pakkausten määrä", locale)}</label><input style={styles.input} type="number" value={processedForm.packageCount} onChange={(e) => setProcessedForm({ ...processedForm, packageCount: e.target.value })} placeholder={displayCatchText("Esim. 40", locale)} /></div>
                 <div style={{ ...styles.field, ...styles.fieldFull }}>
                   <label style={styles.checkboxCard}>
                     <input
@@ -21410,7 +21353,7 @@ export default function App() {
                     <div style={styles.field}>
                       <label>{displayCatchText(processedForm.deliveryMethod === "Nouto" ? "Nouto-osoite" : "Toimitusalue", locale)}</label>
                       {processedForm.deliveryMethod === "Nouto" ? (
-                        <input style={styles.input} value={resolveOfferDeliveryArea(processedForm.deliveryMethod, processedForm.deliveryArea, processedForm.deliveryDestinations, savedPickupAddress)} onChange={(e) => setProcessedForm({ ...processedForm, deliveryArea: e.target.value })} placeholder="Esim. Jalostamontie 4, Lappeenranta" />
+                        <input style={styles.input} value={resolveOfferDeliveryArea(processedForm.deliveryMethod, processedForm.deliveryArea, processedForm.deliveryDestinations, savedPickupAddress)} onChange={(e) => setProcessedForm({ ...processedForm, deliveryArea: e.target.value })} placeholder={displayCatchText("Esim. Jalostamontie 4, Lappeenranta", locale)} />
                       ) : (
                         <MultiCityInput
                           value={processedForm.deliveryDestinations}
@@ -21432,7 +21375,7 @@ export default function App() {
                         inputMode="decimal"
                         value={processedForm.deliveryCost}
                         onChange={(e) => setProcessedForm({ ...processedForm, deliveryCost: e.target.value })}
-                        placeholder="Esim. 65,00"
+                        placeholder={displayCatchText("Esim. 65,00", locale)}
                       />
                     </div>
                   </>
@@ -22848,7 +22791,7 @@ export default function App() {
                               {getEntryConsumerListings(entry).map((listing, listingIndex) => (
                                 <div key={listing.id} style={{ display: "grid", gap: 6, paddingTop: listingIndex > 0 ? 9 : 0, borderTop: listingIndex > 0 ? "1px solid #99f6e4" : "none" }}>
                                   <div style={styles.small}>{displayCatchText(listing.status === "published" ? "Myynnissä" : listing.status === "sold_out" ? "Loppuunmyyty" : listing.status, locale)}{Number(listing.allocated_pieces || 0) > 0 ? ` · ${displayCatchText("varattu listaukseen", locale)} ${Number(listing.allocated_pieces).toLocaleString("fi-FI")} ${displayCatchText("kpl", locale)}` : Number(listing.allocated_kilos || 0) > 0 ? ` · ${displayCatchText("varattu listaukseen", locale)} ${Number(listing.allocated_kilos).toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg` : ""}</div>
-                                  <div style={{ ...styles.small, overflowWrap: "anywhere" }}>{getConsumerListingUrl(listing.id, getPublicAppBaseUrl())}</div>
+                                  <div style={{ ...styles.small, overflowWrap: "anywhere" }}>{getConsumerListingUrl(listing.id)}</div>
                                   <div style={styles.row}>
                                     <button type="button" style={{ ...styles.button, fontWeight: 800 }} onClick={() => openConsumerListingLink(listing)}>{displayCatchText("Avaa myynti-ilmoitus", locale)}</button>
                                     <button type="button" style={styles.button} onClick={() => copyConsumerListingLink(listing)}>{displayCatchText("Kopioi linkki", locale)}</button>
@@ -23042,7 +22985,7 @@ export default function App() {
         ) : null}
 
         {activeTab === "auctions" && auctionsAvailable && ["member", "owner"].includes(profile.role) ? (
-          <AuctionsView profile={profile} buyerRecord={linkedBuyerRecord} entries={entries} notificationTarget={pendingAuctionTarget} onNotificationTargetHandled={handleAuctionTargetHandled} onTradeCreated={() => setRefreshTick((previous) => previous + 1)} onCreateDeliveryNote={handleCreateAuctionDeliveryNote} onOpenAccountDetails={openAccountDetails} createRequestKey={auctionCreateRequestKey} />
+          <AuctionsView profile={profile} buyerRecord={linkedBuyerRecord} entries={entries} notificationTarget={pendingAuctionTarget} onNotificationTargetHandled={handleAuctionTargetHandled} onTradeCreated={refreshAfterAuction} onCreateDeliveryNote={handleCreateAuctionDeliveryNote} onOpenAccountDetails={openAccountDetails} createRequestKey={auctionCreateRequestKey} />
         ) : null}
 
         {activeTab === "reports" ? <ReportsView entries={entries} processedEntries={processedEntries} offers={offers} profile={profile} setAuthError={setAuthError} setAuthInfo={setAuthInfo} /> : null}
@@ -23198,8 +23141,8 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
           <div style={grid2}>
             <div style={{ ...styles.card, ...styles.sectionCard, ...styles.stack }}>
               <div style={styles.noticeInfo}>Lisää tähän uuden käyttäjän sähköposti ja rooli. Ostaja ja kalastaja pääsevät käyttämään appia heti rekisteröitymisen jälkeen, kun taas erikoisroolit voidaan edelleen hyväksyä erikseen.</div>
-              <div style={styles.field}><label>Nimi</label><input style={styles.input} value={newAllowedForm.displayName} onChange={(e) => setNewAllowedForm((prev) => ({ ...prev, displayName: e.target.value }))} placeholder="Esim. Antti Kalastaja" /></div>
-              <div style={styles.field}><label>Sähköposti</label><input style={styles.input} type="email" value={newAllowedForm.email} onChange={(e) => setNewAllowedForm((prev) => ({ ...prev, email: e.target.value }))} placeholder="esim. antti@yritys.fi" /></div>
+              <div style={styles.field}><label>Nimi</label><input style={styles.input} value={newAllowedForm.displayName} onChange={(e) => setNewAllowedForm((prev) => ({ ...prev, displayName: e.target.value }))} placeholder={displayCatchText("Esim. Antti Kalastaja", locale)} /></div>
+              <div style={styles.field}><label>Sähköposti</label><input style={styles.input} type="email" value={newAllowedForm.email} onChange={(e) => setNewAllowedForm((prev) => ({ ...prev, email: e.target.value }))} placeholder={displayCatchText("esim. antti@yritys.fi", locale)} /></div>
               <div style={styles.field}><label>Rooli</label><select style={styles.input} value={newAllowedForm.role} onChange={(e) => setNewAllowedForm((prev) => ({ ...prev, role: e.target.value }))}><option value="member">Kalastaja</option><option value="processor">Jalostaja</option><option value="buyer">Ostaja</option><option value="owner">Omistaja</option></select></div>
               {newAllowedForm.role === "buyer" ? (
                 <div style={styles.field}>
@@ -23389,7 +23332,6 @@ Jokaiselle ostajalle lähetetään oma sähköposti, joten ostajat eivät näe t
             accessToken={session?.access_token}
             defaultPickupLocation={lastConsumerPickup.location || savedPickupAddress}
             defaultPickupMunicipality={lastConsumerPickup.municipality || profile.city || ""}
-            publicAppBaseUrl={getPublicAppBaseUrl()}
             onClose={() => setSavedCatchConsumerSaleEntry(null)}
             onPublished={({ listingUrl, notificationError, recipients, imageWarning, pickupLocation, pickupMunicipality }) => {
               setLastConsumerPickup(saveConsumerPickupDefaults(profile, {

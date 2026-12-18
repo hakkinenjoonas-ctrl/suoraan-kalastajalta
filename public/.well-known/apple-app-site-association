@@ -1,0 +1,19 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "XGFS6YWV86.fi.suoraankalastajalta.app"
+        ],
+        "components": [
+          {
+            "/": "/kuluttaja/era/*"
+          },
+          {
+            "/": "/batch/*"
+          }
+        ]
+      }
+    ]
+  }
+}

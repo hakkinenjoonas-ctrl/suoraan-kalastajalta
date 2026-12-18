@@ -295,6 +295,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
   const [profileCompletionRequired, setProfileCompletionRequired] = useState(false);
   const [auctionFilter, setAuctionFilter] = useState("all");
   const [focusedAuctionId, setFocusedAuctionId] = useState("");
@@ -390,7 +391,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
       // Android voi käynnistyessään olla hetken ilman toimivaa DNS-yhteyttä.
       // Säilytetään edellinen näkymä ja annetaan 15 sekunnin päivityksen yrittää
       // uudelleen sen sijaan, että käyttäjälle näytetään tekninen Supabase-virhe.
-      setError(isTransientNetworkError(loadError) ? "" : loadError.message);
+      setRefreshError(isTransientNetworkError(loadError) ? "" : loadError.message);
     } else {
       const visibleAuctions = Array.isArray(data) ? data : [];
       let tradeOfferLoadError = "";
@@ -419,7 +420,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
       } else {
         setTradeOffersById({});
       }
-      setError(tradeOfferLoadError);
+      setRefreshError(tradeOfferLoadError);
     }
     setLoading(false);
   }, []);
@@ -633,7 +634,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
         </div>
         <p style={{ margin: 0, color: "#475569" }}>{locale === "sv" ? `Ett bud som godkänns under de sista ${AUCTION_EXTENSION_MINUTES} minuterna flyttar sluttiden till ${AUCTION_EXTENSION_MINUTES} minuter efter det senaste budet.` : locale === "en" ? `A bid accepted during the final ${AUCTION_EXTENSION_MINUTES} minutes extends the end time to ${AUCTION_EXTENSION_MINUTES} minutes after that bid.` : `Viimeisten ${AUCTION_EXTENSION_MINUTES} minuutin aikana hyväksytty huuto siirtää päättymisen aina ${AUCTION_EXTENSION_MINUTES} minuutin päähän viimeisestä huudosta.`}</p>
       </div>
-      {error ? (
+      {error || refreshError ? (
         <div
           role="alert"
           aria-live="assertive"
@@ -657,7 +658,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
             gap: 10,
           }}
         >
-          <div style={{ fontWeight: 800 }}>{displayCatchText(error, locale)}</div>
+          <div style={{ fontWeight: 800 }}>{displayCatchText(error || refreshError, locale)}</div>
           {profileCompletionRequired && onOpenAccountDetails ? (
             <button type="button" style={{ ...primaryButton, background: "#b91c1c", borderColor: "#b91c1c" }} onClick={onOpenAccountDetails}>
               {displayCatchText("Täydennä omat tiedot", locale)}
@@ -666,7 +667,7 @@ export default function AuctionsView({ profile, buyerRecord = null, entries = []
           <button
             type="button"
             aria-label={displayCatchText("Sulje virheilmoitus", locale)}
-            onClick={() => setError("")}
+            onClick={() => { setError(""); setRefreshError(""); }}
             style={{
               position: "absolute",
               top: 8,

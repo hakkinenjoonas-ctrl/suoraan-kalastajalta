@@ -1,9 +1,9 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider, displayCatchText } from "../lib/i18n.jsx";
+import { I18nProvider, displayCatchText, displayCatchTemplate } from "../lib/i18n.jsx";
 import ConsumerProductDialog from "./ConsumerProductDialog.jsx";
-import ConsumerMarketplaceView, { pickupPlace, pickupWindow } from "./ConsumerMarketplaceView.jsx";
+import ConsumerMarketplaceView, { pickupPlace, pickupWindow, localizedPaymentMethods, orderQuantityLabel } from "./ConsumerMarketplaceView.jsx";
 import ShipmentDateForm from "./ShipmentDateForm.jsx";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -64,5 +64,21 @@ describe("sales language coverage", () => {
       expect(displayCatchText(value, "fi")).toBe(value);
       for (const locale of ["sv", "en"]) expect(displayCatchText(value, locale)).not.toBe(value);
     }
+  });
+});
+
+describe("consumer reservations and processor forms", () => {
+  it.each([
+    ["fi", "Käteinen, Korttimaksu", "0,3 kg", "klo", "Varausvahvistus", "Ainesosat", "Vahvistus lähetettiin sähköpostiin"],
+    ["sv", "Kontant, Kortbetalning", "0,3 kg", "kl.", "Reservationsbekräftelse", "Ingredienser", "Bekräftelsen skickades till"],
+    ["en", "Cash, Card payment", "0.3 kg", "at", "Reservation confirmation", "Ingredients", "Confirmation was sent to"],
+  ])("localizes confirmation details in %s", (locale, payment, weight, time, confirmation, ingredients, email) => {
+    expect(localizedPaymentMethods(["Käteinen", "Korttimaksu"], locale)).toBe(payment);
+    expect(orderQuantityLabel({ sale_unit_type: "piece", variant_label: "0,1 kg (painotuote)", unit_count: 3 }, locale)).toBe(weight);
+    expect(orderQuantityLabel({ sale_unit_type: "piece", variant_label: "100 g", unit_count: 2 }, locale)).toBe("2 × 100 g");
+    expect(pickupWindow("2026-12-20T13:00:00Z", "2026-12-20T13:30:00Z", locale, true)).toContain(" " + time + " ");
+    expect(displayCatchText("Varausvahvistus", locale)).toBe(confirmation);
+    expect(displayCatchText("Ainesosat", locale)).toBe(ingredients);
+    expect(displayCatchTemplate(locale, "Vahvistus lähetettiin sähköpostiin {0}.", "test@example.org")).toBe(email + " test@example.org.");
   });
 });

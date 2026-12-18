@@ -250,7 +250,7 @@ Kontrollera obligatoriska fält, mängd, pris och leveransuppgifter. Kontrollera
 
 ### Försäljningsfunktionerna är inte tillgängliga
 
-Kontrollera profiluppgifterna och att rollen är godkänd. I gratisversionen kräver företagsförsäljning, auktioner, spårbarhet, fisketiketter och officiell fångstanmälan Fiskarens Premium. Kontakta vid behov administratören.
+Kontrollera profiluppgifterna och att rollen är godkänd. I gratisversionen kräver företagsförsäljning, auktioner, spårbarhet, fisketiketter och officiell fångstanmälan för insjöfiske Fiskarens Premium. Kontakta vid behov administratören.
 
 ### Aviseringar kommer inte
 

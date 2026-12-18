@@ -1,3 +1,5 @@
+import { CONSUMER_MARKET_PATH } from "../../supabase/functions/_shared/consumerLinks.js";
+export { CONSUMER_MARKET_PATH };
 import { FISH_VAT_RATE } from "./pricing.js";
 import { getSpeciesMetadata } from "./species.js";
 
@@ -5,7 +7,7 @@ export const WEIGHT_VARIANT_LABEL = "0,1 kg (painotuote)";
 export const isTenthsKgVariant = (variant) => (variant?.unitType || variant?.sale_unit_type) === "piece" && String(variant?.label || variant?.variant_label || "").trim() === WEIGHT_VARIANT_LABEL;
 
 export const CONSUMER_MARKET_QUERY_VALUE = "consumer";
-export const CONSUMER_MARKET_PATH = "/kuluttaja";
+export { getConsumerListingPath, getConsumerListingUrl } from "../../supabase/functions/_shared/consumerLinks.js";
 export const CONSUMER_COMMISSION_RATE = 0.08;
 export const CONSUMER_PAYMENT_METHOD_OPTIONS = ["MobilePay", "Korttimaksu", "Käteinen", "Tilisiirto", "Lasku"];
 
@@ -39,16 +41,6 @@ export function getRequestedConsumerListingId(locationLike = typeof window !== "
   if (pathMatch) return decodeURIComponent(pathMatch[1]).trim();
   const params = new URLSearchParams(locationLike.search || "");
   return String(params.get("listing") || "").trim();
-}
-
-export function getConsumerListingPath(listingId = "") {
-  const id = String(listingId || "").trim();
-  return id ? `${CONSUMER_MARKET_PATH}/era/${encodeURIComponent(id)}` : CONSUMER_MARKET_PATH;
-}
-
-export function getConsumerListingUrl(listingId, baseUrl) {
-  const fallbackBase = typeof window !== "undefined" ? window.location.origin : "";
-  return `${String(baseUrl || fallbackBase).replace(/\/$/, "")}${getConsumerListingPath(listingId)}`;
 }
 
 export function getConsumerAppDeepLink(listingId) {

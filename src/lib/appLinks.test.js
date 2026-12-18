@@ -26,6 +26,18 @@ function setWindow(url) {
 }
 
 describe("app links", () => {
+  it("switches between a shared listing and a QR batch without leaving a stale view", () => {
+    const origin = "https://suoraankalastajalta.fi";
+    setWindow(origin);
+    const handlers = { setPublicBatchId: vi.fn(), setConsumerListingId: vi.fn() };
+    applyIncomingAppUrl(origin + "/kuluttaja/era/listing-1", handlers);
+    expect(handlers.setPublicBatchId).toHaveBeenLastCalledWith("");
+    expect(handlers.setConsumerListingId).toHaveBeenLastCalledWith("listing-1");
+    applyIncomingAppUrl(origin + "/batch/batch-2", handlers);
+    expect(handlers.setConsumerListingId).toHaveBeenLastCalledWith("");
+    expect(handlers.setPublicBatchId).toHaveBeenLastCalledWith("batch-2");
+  });
+
   it("reads public batches from both path and legacy query links", () => {
     setWindow("https://example.test/batch/ABC%20123");
     expect(getRequestedPublicBatchId()).toBe("ABC 123");

@@ -1,3 +1,5 @@
+import { getConsumerCancellationUrl } from "../_shared/consumerLinks.js";
+import { reservationTerms } from "../_shared/reservationTerms.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.8";
 
 const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
@@ -47,12 +49,8 @@ Deno.serve(async (request) => {
       }
       const cancellationToken = randomToken();
       const cancellationTokenHash = await sha256(cancellationToken);
-      const termsVersion = safe(body.consumerTermsVersion) || "2026-11-22";
-      const receivedTermsAcceptedAt = safe(body.consumerTermsAcceptedAt);
-      const parsedTermsAcceptedAt = Date.parse(receivedTermsAcceptedAt);
-      const termsAcceptedAt = Number.isFinite(parsedTermsAcceptedAt)
-        ? new Date(parsedTermsAcceptedAt).toISOString()
-        : new Date().toISOString();
+      const terms = reservationTerms(body);
+      if (!terms) return json(400, { error: "Ehtojen hyväksyntätiedot puuttuvat tai ovat virheelliset. Päivitä sovellus ja hyväksy ehdot uudelleen." });
       const { data: reservationResult, error } = await admin.rpc(action === "reserve_seller_basket" ? "reserve_consumer_seller_basket_with_terms" : "reserve_consumer_listing_multiple_with_terms", {
         p_listing_id: safe(body.listingId),
         p_items: requestedItems,
@@ -61,8 +59,8 @@ Deno.serve(async (request) => {
         p_email: email,
         p_phone: phone,
         p_note: safe(body.note),
-        p_consumer_terms_version: termsVersion,
-        p_consumer_terms_accepted_at: termsAcceptedAt,
+        p_consumer_terms_version: terms.version,
+        p_consumer_terms_accepted_at: terms.acceptedAt,
       });
       if (error) return json(400, { error: error.message });
       const orders = Array.isArray(reservationResult?.orders) ? reservationResult.orders : [];
@@ -138,8 +136,7 @@ Deno.serve(async (request) => {
           const sellerEmail = safe(sellerProfile?.contact_email || sellerProfile?.email);
           const sellerDetailsText = `${sellerName}${sellerProfile?.business_id ? ` (Y-tunnus ${safe(sellerProfile.business_id)})` : ""}${sellerEmail ? `, ${sellerEmail}` : ""}${sellerProfile?.phone ? `, ${safe(sellerProfile.phone)}` : ""}`;
           const termsUrl = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
-          const publicAppUrl = safe(Deno.env.get("PUBLIC_APP_URL")) || "https://suoraan-kalastajalta.vercel.app";
-          const cancellationUrl = tokenError ? "" : `${publicAppUrl.replace(/\/$/, "")}/kuluttaja?cancelReservation=${encodeURIComponent(safe(reservationResult?.reservationGroupId))}&cancelToken=${encodeURIComponent(cancellationToken)}`;
+          const cancellationUrl = tokenError ? "" : getConsumerCancellationUrl(safe(reservationResult?.reservationGroupId), cancellationToken);
           try {
             const emailResponse = await fetch("https://api.resend.com/emails", {
               method: "POST",

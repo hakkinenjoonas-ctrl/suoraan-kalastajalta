@@ -9,6 +9,7 @@ supabase/*
 supabase/functions/*
 !supabase/functions/_shared
 supabase/functions/_shared/*
+!supabase/functions/_shared/consumerLinks.js
 !supabase/functions/_shared/offerExpiry.js
 !supabase/functions/_shared/mixedCounterOffer.js
 dist

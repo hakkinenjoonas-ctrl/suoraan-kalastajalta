@@ -302,3 +302,16 @@ yhä näistä paikallisista koonneista.
 - Varsinainen edge-käsittelijä testattu paikallisesti korvatuilla tietokanta- ja lähetysrajapinnoilla: yksi sähköposti sisältää molempien tuotteiden nimet, määrät, rivihinnat, yhteissumman ja molemmat noutopaikat sekä HTML- että tekstiversiossa. Otsikossa molemmat tuotteet. Ei oikeaa sähköpostilähetystä.
 - Verkkoversio julkaistu Verceliin. Julkinen JavaScript-koonti vastaa tarkistettua dist-koontia. Tuotannon uusi varauspalvelu tunnistaa yhteistilaustoiminnon ja hylkää puuttuvan varaajan nimen oikein.
 - Android/iOS-kauppaversiota ei tässä tehtävässä julkaistu. Puhelimen nykyinen 1.0.37 käyttää vielä aiempaa käyttöliittymää; vanhan yhden tuotteen API:n tuki säilyy.
+
+### 17.12.2026: tekninen julkaisuauditointi
+
+- 334 testiä läpäisty; web build, Android bundleRelease/lintRelease ja allekirjoitettu iOS Release-arkisto onnistuivat. 29 web-tiedostoa molemmissa natiivipaketeissa vastaa dist-koontia.
+- Tuotannon RLS- ja RPC-oikeudet luettu. Löydetty vierasvarauksen peruutuksen NULL-valtuutusvirhe sekä sisäisten varausfunktioiden liian laajat kutsuoikeudet. Korjaus migraatiossa `2026121701_secure_consumer_cancellation.sql` ja 12 uutta paikallista SQL-regressiotestiä. Ei julkaistu tuotantoon; automaattinen hyväksyntätarkistus esti tuotannon rollback-kokeilun.
+- Riippuvuusauditointi nosti päivitystarpeita, mukaan lukien Capacitor 8.3.0. Sovellus ei tämän tarkistuksen perusteella vielä valmis yleiseen julkaisuun. Tarkemmat tulokset ja rajaukset: `JULKAISUTARKISTUS_2026-12-17.md`.
+
+### 17.12.2026: käyttöoikeus- ja riippuvuuskorjaukset tuotantoon
+
+- Käyttäjän hyväksymä migraatio `2026121701` otettu käyttöön. Tuotannosta varmennettu NULL-valtuutuksen hylkäys ja sisäisten RPC-kutsujen rajaus service_role-roolille. Julkinen anonyymi RPC-kutsu estyi 42501-virheellä.
+- Capacitor 8.7.1, SheetJS 0.20.3, Vite 8.4.4 ja päivitetyt aliriippuvuudet: npm audit 0 löydöstä. 334 testiä sekä Excel/PDF-tarkistukset läpäisty.
+- Verkkoversio julkaistu. Android bundleRelease/lintRelease ja allekirjoitettu iOS-koonti läpäisty päivitetyillä riippuvuuksilla. Kauppalähetyksiä ei tehty; asennetut 1.0.37-puhelinversiot tarvitsevat erillisen päivityksen.
+- Live-rollback-varauskoetta ei tehty auto-review-eston takia. Paikalliset SQL-testit ja tuotannon read-only-/estotarkistukset tehty. Tarkempi raportti: JULKAISUTARKISTUS_2026-12-17.md.

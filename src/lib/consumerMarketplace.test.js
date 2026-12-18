@@ -1,3 +1,4 @@
+import { getConsumerCancellationUrl } from "../../supabase/functions/_shared/consumerLinks.js";
 import { describe, expect, it } from "vitest";
 import {
   formatConsumerPaymentMethods,
@@ -7,6 +8,7 @@ import {
   calculateConsumerReservationEstimate,
   filterConsumerListings,
   getConsumerListingPath,
+  getConsumerListingUrl,
   getRequestedConsumerListingId,
   isConsumerDemoRequested,
   isConsumerListingPickupEnded,
@@ -27,6 +29,23 @@ describe("consumer marketplace", () => {
     expect(formatConsumerListingSellerTitle({ species: "Elintarvike", product_category: "food", product_name: "Muikun mäti" })).toBe("Muikun mäti");
     expect(formatConsumerListingSellerTitle({ species: "Muu tuote", productName: "Kuivattu kala" })).toBe("Kuivattu kala");
     expect(formatConsumerListingSellerTitle({ species: "Muikku", product_name: "Tuore muikku", allocated_kilos: 10 })).toBe("Muikku · 10 kg");
+  });
+
+  it("shares the branded marketplace and preserves the exact listing ID", () => {
+    expect(getConsumerListingUrl()).toBe("https://suoraankalastajalta.fi/kuluttaja");
+    const id = "mäti 1/#2";
+    const url = new URL(getConsumerListingUrl(id));
+    expect(url.origin).toBe("https://suoraankalastajalta.fi");
+    expect(isConsumerMarketplaceRequested(url)).toBe(true);
+    expect(getRequestedConsumerListingId(url)).toBe(id);
+    expect(getRequestedConsumerListingId(new URL("https://suoraan-kalastajalta.vercel.app/kuluttaja/era/old"))).toBe("old");
+  });
+
+  it("keeps the cancellation credentials intact on the public domain", () => {
+    const url = new URL(getConsumerCancellationUrl("group-1", "abc&+?="));
+    expect(url.origin + url.pathname).toBe(getConsumerListingUrl());
+    expect(url.searchParams.get("cancelReservation")).toBe("group-1");
+    expect(url.searchParams.get("cancelToken")).toBe("abc&+?=");
   });
 
   it("detects the isolated B2C route", () => {

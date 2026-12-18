@@ -12,7 +12,6 @@ describe("SavedCatchConsumerSaleDialog", () => {
         accessToken="test-token"
         defaultPickupLocation="Satamatie 1"
         defaultPickupMunicipality="Taipalsaari"
-        publicAppBaseUrl="https://example.test"
         onClose={() => {}}
         onPublished={() => {}}
       />,
@@ -34,7 +33,6 @@ describe("SavedCatchConsumerSaleDialog", () => {
         accessToken="token"
         defaultPickupLocation="Satama"
         defaultPickupMunicipality="Lappeenranta"
-        publicAppBaseUrl="https://example.test"
         onClose={() => {}}
         onPublished={() => {}}
       />,
@@ -52,7 +50,6 @@ describe("SavedCatchConsumerSaleDialog", () => {
         accessToken="test-token"
         defaultPickupLocation="Satamatie 1"
         defaultPickupMunicipality="Taipalsaari"
-        publicAppBaseUrl="https://example.test"
         onClose={() => {}}
         onPublished={() => {}}
       />,

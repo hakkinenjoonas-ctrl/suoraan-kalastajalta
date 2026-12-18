@@ -9,7 +9,6 @@ import { supabase } from "../lib/supabase.js";
 import { invokeConsumerOrderAction } from "../services/edgeFunctions.js";
 import { CONSUMER_PAYMENT_METHOD_OPTIONS, formatConsumerListingSellerTitle, formatConsumerPaymentMethods, getConsumerListingUrl, isConsumerListingPickupEnded, normalizeConsumerPaymentMethods } from "../lib/consumerMarketplace.js";
 import { buildConsumerCustomerCardsPdf, groupConsumerOrdersForCustomerCards } from "../lib/consumerCustomerCards.js";
-import { DEFAULT_PUBLIC_APP_URL } from "../lib/supabase.js";
 import ConsumerProductDialog from "./ConsumerProductDialog.jsx";
 import "./consumer-seller-panel.css";
 
@@ -17,7 +16,7 @@ const money = (value) => `${Number(value || 0).toLocaleString("fi-FI", { minimum
 const statusLabel = { reserved: "Varattu", confirmed: "Varattu", ready: "Varattu", collected: "Noudettu", cancelled: "Peruttu", expired: "Vanhentunut" };
 const listingStatusLabel = { published: "Myynnissä", paused: "Keskeytetty", sold_out: "Loppuunmyyty", archived: "Arkistoitu", draft: "Luonnos" };
 const listingStatusColor = { published: "#15803d", sold_out: "#b91c1c" };
-const pickupTime = (start, end) => start ? `${new Date(start).toLocaleString("fi-FI", { dateStyle: "short", timeStyle: "short" })}${end ? `–${new Date(end).toLocaleTimeString("fi-FI", { hour: "2-digit", minute: "2-digit" })}` : ""}` : "Noutoaika puuttuu";
+const pickupTime = (start, end, locale) => start ? `${new Date(start).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" })}${end ? `–${new Date(end).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}` : ""}` : "Noutoaika puuttuu";
 const localDateTimeValue = (value) => {
   if (!value) return "";
   const date = new Date(value);
@@ -315,7 +314,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         {order.sale_unit_type === "whole_fish" && !["collected", "cancelled", "expired"].includes(order.status) ? (
           <label style={{ display: "grid", gap: 5, maxWidth: 260 }}>
             <span>{displayCatchText("Punnittu lopullinen paino (kg)", locale)}</span>
-            <input inputMode="decimal" value={finalWeights[order.id] || ""} onChange={(event) => setFinalWeights((current) => ({ ...current, [order.id]: event.target.value }))} placeholder="Esim. 2,65" />
+            <input inputMode="decimal" value={finalWeights[order.id] || ""} onChange={(event) => setFinalWeights((current) => ({ ...current, [order.id]: event.target.value }))} placeholder={displayCatchText("Esim. 2,65", locale)} />
           </label>
         ) : null}
         {finalPrice?.isTyped ? <div style={{ color: "#166534", fontWeight: 750 }}>{displayCatchText("Lopullinen hinta asiakaskortille:", locale)} {money(finalPrice.totalIncludingVat)} ({finalPrice.finalWeightKg.toLocaleString("fi-FI", { maximumFractionDigits: 3 })} kg × {money(finalPrice.pricePerKg)}/kg)</div> : null}
@@ -333,7 +332,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
   };
 
   const renderListingCard = (listing, { ended = false } = {}) => {
-    const link = getConsumerListingUrl(listing.id, DEFAULT_PUBLIC_APP_URL);
+    const link = getConsumerListingUrl(listing.id);
     const packageKilos = (listing.variants || []).filter((variant) => variant.sale_unit_type === "package").reduce((sum, variant) => sum + Number(variant.package_size_kg || 0) * Number(variant.available_units || 0), 0);
     const wholeFish = (listing.variants || []).filter((variant) => variant.sale_unit_type === "whole_fish");
     const pieceVariants = (listing.variants || []).filter((variant) => variant.sale_unit_type === "piece");
@@ -362,8 +361,8 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
           <span style={{ fontSize: 12, fontWeight: 900, letterSpacing: ".08em", textTransform: "uppercase" }}>{displayCatchText(balanceLabel, locale)}</span>
           <strong style={{ fontSize: 21, lineHeight: 1.15 }}>{balanceValue}</strong>
         </div>
-        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Nouto", locale)} {displayCatchText(pickupTime(listing.pickup_start, listing.pickup_end), locale)} · {listing.pickup_location}</div>
-        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Tilaukset viimeistään", locale)} {listing.order_deadline ? new Date(listing.order_deadline).toLocaleString("fi-FI", { dateStyle: "short", timeStyle: "short" }) : "–"}</div>
+        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Nouto", locale)} {displayCatchText(pickupTime(listing.pickup_start, listing.pickup_end, locale), locale)} · {listing.pickup_location}</div>
+        <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Tilaukset viimeistään", locale)} {listing.order_deadline ? new Date(listing.order_deadline).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "–"}</div>
         <div style={{ color: "#315b4a", fontSize: 13 }}><strong>{displayCatchText("Maksutavat:", locale)}</strong> {formatConsumerPaymentMethods(listing.payment_methods).split(", ").map((method) => displayCatchText(method, locale)).join(", ")}</div>
         <div className="seller-card-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" onClick={() => openExternal(link)}>{displayCatchText("Avaa julkinen linkki", locale)}</button>
@@ -403,7 +402,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         <div className="seller-panel-actions">
           <button type="button" onClick={() => void load()} disabled={loading}>{locale === "sv" ? (loading ? "Uppdaterar…" : "Uppdatera beställningar") : locale === "en" ? (loading ? "Refreshing…" : "Refresh orders") : (loading ? "Päivitetään…" : "Päivitä tilaukset")}</button>
           <button type="button" className="seller-primary-action" disabled={loading} onClick={() => setCreatingProduct(true)}>{displayCatchText("Uusi myynti-ilmoitus", locale)}</button>
-          <button type="button" onClick={() => openExternal(getConsumerListingUrl("", DEFAULT_PUBLIC_APP_URL))}>{displayCatchText("Avaa kuluttajamarkkinapaikka", locale)}</button>
+          <button type="button" onClick={() => openExternal(getConsumerListingUrl())}>{displayCatchText("Avaa kuluttajamarkkinapaikka", locale)}</button>
         </div>
       </div>
       {creatingProduct ? <ConsumerProductDialog profile={profile} previousListing={listings.find((listing) => listing.seller_user_id === profile?.id && listing.status !== "draft")} onClose={() => setCreatingProduct(false)} onPublished={async ({ continueCreating } = {}) => { setCreatingProduct(Boolean(continueCreating)); setMessage("Tuotteen myynti-ilmoitus julkaistiin."); await load(); }} /> : null}

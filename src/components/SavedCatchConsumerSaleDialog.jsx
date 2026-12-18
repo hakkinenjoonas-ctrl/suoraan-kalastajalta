@@ -69,7 +69,7 @@ function initialDraft(entry, defaultPickupLocation, defaultPickupMunicipality) {
   };
 }
 
-export default function SavedCatchConsumerSaleDialog({ entry, profile, accessToken, defaultPickupLocation, defaultPickupMunicipality, publicAppBaseUrl, onClose, onPublished }) {
+export default function SavedCatchConsumerSaleDialog({ entry, profile, accessToken, defaultPickupLocation, defaultPickupMunicipality, onClose, onPublished }) {
   const { locale } = useI18n();
   const [draft, setDraft] = useState(() => initialDraft(entry, defaultPickupLocation, defaultPickupMunicipality));
   const [imageFile, setImageFile] = useState(null);
@@ -250,7 +250,7 @@ export default function SavedCatchConsumerSaleDialog({ entry, profile, accessTok
       const notificationResult = await invokeEdgeFunctionAuthenticated("notify-consumer-listing", { listingId }, accessToken);
       onPublished({
         listingId,
-        listingUrl: getConsumerListingUrl(listingId, publicAppBaseUrl),
+        listingUrl: getConsumerListingUrl(listingId),
         notificationError: notificationResult.error,
         recipients: Number(notificationResult.data?.recipients || 0),
         imageWarning,

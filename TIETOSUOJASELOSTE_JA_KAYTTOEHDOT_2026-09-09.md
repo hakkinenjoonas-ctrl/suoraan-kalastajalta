@@ -1,6 +1,6 @@
 # Suoraan Kalastajalta – tietosuojaseloste ja käyttöehdot
 
-Tämä teksti on 21.11.2026 julkaistava korvaava sisältö nykyiselle tietosuoja- ja käyttöehtosivulle.
+> Arkistoversio 21.11.2026. Ylläpidettävä teksti on tiedostossa [LegalPages.jsx](src/public/LegalPages.jsx).
 
 # TIETOSUOJASELOSTE
 

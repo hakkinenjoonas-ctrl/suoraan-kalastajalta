@@ -61,11 +61,15 @@ export function applyIncomingAppUrl(urlString, handlers = {}) {
   const linkedBatchId = batchPathMatch ? decodeURIComponent(String(batchPathMatch[1] || "")).trim() : String(nextParams.get("batch") || "").trim();
 
   if (linkedConsumerListingId) {
+    handlers.setPublicBatchId?.("");
     handlers.setConsumerListingId?.(linkedConsumerListingId);
   } else if (linkedOfferId) {
+    handlers.setPublicBatchId?.("");
+    handlers.setConsumerListingId?.("");
     handlers.setBuyerActiveOfferId?.(linkedOfferId);
     handlers.setActiveTab?.("offers");
   } else if (linkedBatchId) {
+    handlers.setConsumerListingId?.("");
     handlers.setPublicBatchId?.(linkedBatchId);
   }
 }

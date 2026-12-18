@@ -1,3 +1,4 @@
+import { AccountMarketing } from "./EmailMarketing.jsx";
 import React from "react";
 import { displayCatchText, useI18n } from "../lib/i18n.jsx";
 import {
@@ -38,7 +39,7 @@ export function RoleSelectionView({ roleOptions, buyers, onSelectRole }) {
   );
 }
 
-export function PendingApprovalView({ profile, onLogout, onDeleteAccount, accountDeletionBusy, showDeleteAccount }) {
+export function PendingApprovalView({ user, profile, onLogout, onDeleteAccount, accountDeletionBusy, showDeleteAccount }) {
   const { locale, t } = useI18n();
   return (
     <div style={styles.app}>
@@ -51,6 +52,7 @@ export function PendingApprovalView({ profile, onLogout, onDeleteAccount, accoun
           <div style={styles.noticeInfo}>
             {displayCatchText("Valittu rooli", locale)}: <strong>{["member", "owner", "buyer", "processor"].includes(profile?.role || "member") ? t(`roles.${profile?.role || "member"}`) : roleLabel(profile.role)}</strong>
           </div>
+          <AccountMarketing user={user} />
           <div style={{ ...styles.row, justifyContent: "flex-end" }}>
             <button style={styles.button} onClick={onLogout}>{displayCatchText("Kirjaudu ulos", locale)}</button>
           </div>

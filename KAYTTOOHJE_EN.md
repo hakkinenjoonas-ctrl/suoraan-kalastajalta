@@ -16,7 +16,7 @@ Select **Register**, enter your details and choose your role. If administrator a
 
 Complete your company and contact details, commercial fisher ID, vessel IDs and billing and bank details where required. The free version includes catch records, consumer sales and customer card printing. Consumer sales commission is 8% plus VAT on the sale value excluding VAT.
 
-Fisher Premium unlocks business sales, auctions, traceability IDs, fish label printing and the inland catch declaration. Consumer sales commission is 5% plus VAT and business sales commission is 3% plus VAT. When the Premium subscription is available, it can be purchased in the mobile app through the device’s app store; check the price and terms before purchase.
+Fisher Premium unlocks business sales, auctions, traceability IDs, fish label printing and the official inland catch declaration. Consumer sales commission is 5% plus VAT and business sales commission is 3% plus VAT. When the Premium subscription is available, it can be purchased in the mobile app through the device’s app store; check the price and terms before purchase.
 
 ### Record and manage catches
 

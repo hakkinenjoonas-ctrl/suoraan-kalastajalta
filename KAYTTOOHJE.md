@@ -108,7 +108,7 @@ Kun teet myyntiin tarkoitetun erän, täytä hinta, aikaisin toimituspäivä, pa
 
 Kiinteähintaiseen yritystarjoukseen voi lisätä tuotteen kuvan tiedostoista tai ottaa uuden kuvan kameralla. Kuva näkyy ostajalle tarjouskortilla myös silloin, kun kauppa on hyväksytty. Huutokauppaan voi lisätä kuvan samalla tavoin.
 
-Yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetiketit ja virallinen saalisilmoitus edellyttävät Kalastajan Premiumia. Kuluttajamyynti ja kuluttajamyynnin asiakaskortti ovat käytettävissä myös ilmaisversiossa.
+Yritysmyynti, huutokaupat, jäljitettävyystunnukset, kalaetiketit ja virallinen sisävesikalastuksen saalisilmoitus edellyttävät Kalastajan Premiumia. Kuluttajamyynti ja kuluttajamyynnin asiakaskortti ovat käytettävissä myös ilmaisversiossa.
 
 ### Tallennettujen saaliiden käsittely
 
@@ -366,7 +366,7 @@ Ilmoituksen avaaminen voi viedä suoraan siihen liittyvään tarjoukseen tai huu
 
 ### Myyntitoiminnot eivät ole käytettävissä
 
-Tarkista, että profiilin tiedot ovat valmiit ja että aktiivinen käyttäjärooli on hyväksytty. Jos olet ilmaisversiossa, yritysmyynti, huutokaupat, jäljitettävyystoiminnot, kalaetiketit ja virallinen saalisilmoitus edellyttävät Kalastajan Premiumia. Ota tarvittaessa yhteyttä ylläpitäjään.
+Tarkista, että profiilin tiedot ovat valmiit ja että aktiivinen käyttäjärooli on hyväksytty. Jos olet ilmaisversiossa, yritysmyynti, huutokaupat, jäljitettävyystoiminnot, kalaetiketit ja virallinen sisävesikalastuksen saalisilmoitus edellyttävät Kalastajan Premiumia. Ota tarvittaessa yhteyttä ylläpitäjään.
 
 ### Ilmoituksia ei tule
 

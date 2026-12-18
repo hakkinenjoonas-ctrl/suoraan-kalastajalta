@@ -1,3 +1,4 @@
+import { getConsumerListingUrl } from "../_shared/consumerLinks.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.8";
 
 const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
@@ -58,9 +59,8 @@ Deno.serve(async (request) => {
     if (profileError) throw profileError;
     const consumerIds = new Set((consumerProfiles || []).map((profile) => safe(profile.id)));
 
-    const publicBaseUrl = safe(Deno.env.get("PUBLIC_APP_URL")) || "https://suoraan-kalastajalta.vercel.app";
-    const listingUrl = `${publicBaseUrl.replace(/\/$/, "")}/kuluttaja/era/${encodeURIComponent(listing.id)}`;
-    const notificationSettingsUrl = `${publicBaseUrl.replace(/\/$/, "")}/kuluttaja#kalaerailmoitukset`;
+    const listingUrl = getConsumerListingUrl(listing.id);
+    const notificationSettingsUrl = getConsumerListingUrl() + "#kalaerailmoitukset";
     // Kalalajien partitiivit vaihtelevat (esim. ahven → ahventa, kuha → kuhaa),
     // joten lajinnimeen ei voi lisätä päätettä mekaanisesti. Muoto pidetään
     // kaikille lajeille oikeana ilman taivutuskirjastoa.

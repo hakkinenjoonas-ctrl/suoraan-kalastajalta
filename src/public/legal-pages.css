@@ -56,3 +56,7 @@
   .legal-footer { justify-content: flex-start; }
   .legal-footer span { margin-left: 0; width: 100%; }
 }
+
+.legal-card { overflow-wrap: anywhere; }
+.legal-card nav { line-height: 2; }
+.legal-card [id] { scroll-margin-top: 20px; }

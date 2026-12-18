@@ -1,9 +1,10 @@
+import { SignupMarketing } from "./EmailMarketing.jsx";
+import { LEGAL_TERMS_URL } from "../lib/legalTerms.js";
 import BuyerFreeNotice from "./BuyerFreeNotice.jsx";
 import React from "react";
 import { styles } from "../lib/ui.js";
 import { useI18n } from "../lib/i18n.jsx";
 
-const LEGAL_TERMS_URL = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
 
 function isNativeIosApp() {
   if (typeof window === "undefined") return false;
@@ -110,7 +111,7 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
         >
           {authMode !== "recovery" ? (
             <div style={{ ...styles.tabs6, gridTemplateColumns: "1fr 1fr", marginBottom: 0, ...(isMobile ? { padding: 5, gap: 4, borderRadius: 16 } : {}) }}>
-              <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signin" ? styles.activeTab : {}) }} onClick={() => setAuthMode("signin")}>{t("auth.signIn")}</button>
+              <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signin" ? styles.activeTab : {}) }} onClick={() => { setAuthForm(current => ({ ...current, marketing: false })); setAuthMode("signin"); }}>{t("auth.signIn")}</button>
               <button type="button" style={{ ...styles.tab, ...(isMobile ? { padding: "11px 8px", borderRadius: 12 } : {}), ...(authMode === "signup" ? styles.activeTab : {}) }} onClick={() => setAuthMode("signup")}>{t("auth.signUp")}</button>
             </div>
           ) : (
@@ -133,7 +134,7 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
 
           <div style={styles.field}>
             <label>{t("auth.email")}</label>
-            <input style={authInputStyle} type="email" value={authForm.email} onChange={(e) => setAuthForm((prev) => ({ ...prev, email: e.target.value }))} placeholder={authMode === "signup" ? signupEmailPlaceholder : t("auth.emailExample")} disabled={authMode === "recovery"} />
+            <input style={authInputStyle} type="email" value={authForm.email} onChange={(e) => setAuthForm((prev) => ({ ...prev, email: e.target.value, marketing: false }))} placeholder={authMode === "signup" ? signupEmailPlaceholder : t("auth.emailExample")} disabled={authMode === "recovery"} />
           </div>
 
           <div style={styles.field}>
@@ -159,6 +160,7 @@ export default function AuthView({ authMode, setAuthMode, authForm, setAuthForm,
                   <a href={LEGAL_TERMS_URL} target="_blank" rel="noreferrer">{t("auth.terms")}</a>{" "}{t("auth.acceptTermsSuffix")}
                 </span>
               </label>
+              <SignupMarketing form={authForm} setForm={setAuthForm} disabled={authSubmitting} />
             </>
           ) : null}
 
