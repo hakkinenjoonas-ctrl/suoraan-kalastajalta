@@ -1,3 +1,4 @@
+import { beginCheckout } from "../lib/consumerCheckout.js";
 import { SignupMarketing, signupMarketingMetadata } from "../components/EmailMarketing.jsx";
 import { LEGAL_TERMS_URL, LEGAL_TERMS_VERSION } from "../lib/legalTerms.js";
 import React, { useCallback, useEffect, useState } from "react";
@@ -279,19 +280,34 @@ export default function ConsumerApp({ initialListingId = "", onLeaveListing }) {
     }
     setBusy(true);
     setError("");
-    const result = await invokeConsumerOrderAction(session?.access_token || "", {
+    const payload = {
       action: "reserve_seller_basket",
       listingId: listing.id,
       items: lines.map((line) => ({ listingId: line.listing?.id || listing.id, variantId: line.variant.id, unitCount: line.unitCount })),
       name: normalizedCustomerName,
       email: normalizedEmail,
-      phone,
-      note,
+      phone: String(phone).trim(),
+      note: String(note || "").trim(),
       consumerTermsVersion,
       consumerTermsAcceptedAt,
-    });
+    };
+    let attempt;
+    try {
+      attempt = await beginCheckout(payload);
+    } catch {
+      setBusy(false);
+      return { error: locale === "sv" ? "Öppna länken i en uppdaterad webbläsare." :
+        locale === "en" ? "Open the link in an up-to-date browser." : "Avaa linkki ajantasaisessa selaimessa." };
+    }
+    const result = await invokeConsumerOrderAction(session?.access_token || "", { ...payload, requestId: attempt.requestId });
     if (result.error || !result.data?.reservationGroupId || !result.data?.orders?.length) {
       setBusy(false);
+      if (result.error?.status === 409 && result.data?.inactiveReservation) {
+        attempt.complete();
+        return { error: locale === "sv" ? "Den tidigare reservationen är inte längre giltig. Du kan göra en ny reservation." :
+          locale === "en" ? "The previous reservation is no longer active. You can make a new reservation." :
+          "Aiempi varaus ei ole enää voimassa. Voit tehdä uuden varauksen." };
+      }
       if (result.error?.status >= 400 && result.error.status < 500) {
         return { error: result.error.message || "Varaus epäonnistui." };
       }
@@ -301,6 +317,7 @@ export default function ConsumerApp({ initialListingId = "", onLeaveListing }) {
           ? "We couldn't confirm your reservation. Check your email or contact the fisher before trying again."
           : "Varauksen onnistumista ei voitu varmistaa. Tarkista sähköpostisi tai kysy kalastajalta ennen kuin yrität uudelleen." };
     }
+    attempt.complete();
     const savedOrders = Array.isArray(result.data?.orders) ? result.data.orders : [];
     const savedOrder = savedOrders[0] || result.data?.order || {};
     setReservationConfirmation({
@@ -324,6 +341,7 @@ export default function ConsumerApp({ initialListingId = "", onLeaveListing }) {
       paymentMethods: listing.paymentMethods,
       email: savedOrder.consumer_email || normalizedEmail,
       hasConsumerAccount: accountRole === "consumer",
+      replayed: result.data.replayed === true,
       confirmationEmailSent: result.data?.confirmationEmailSent === true,
     });
     setMessage(accountRole === "consumer"
@@ -474,7 +492,11 @@ export default function ConsumerApp({ initialListingId = "", onLeaveListing }) {
               </>}
               {reservationConfirmation.id ? <span><strong>{displayCatchText("Varaustunnus:", locale)}</strong> {reservationConfirmation.id.slice(0, 8).toUpperCase()}</span> : null}
             </div>
-            <div className="consumer-notice consumer-success">{reservationConfirmation.confirmationEmailSent ? displayCatchTemplate(locale, "Vahvistus lähetettiin sähköpostiin {0}.", reservationConfirmation.email) : displayCatchText(reservationConfirmation.hasConsumerAccount ? "Varaus näkyy nyt Omat varaukset -kohdassa." : "Tallenna varaustunnus. Kalastaja on saanut varauksesi tiedot.", locale)}</div>
+            <div className="consumer-notice consumer-success">{reservationConfirmation.replayed
+              ? (locale === "sv" ? "Din tidigare reservation hittades. Ingen ny reservation gjordes." :
+                locale === "en" ? "We found your original reservation. No new reservation was made." :
+                "Aiempi varauksesi löytyi. Uutta varausta ei tehty.")
+              : reservationConfirmation.confirmationEmailSent ? displayCatchTemplate(locale, "Vahvistus lähetettiin sähköpostiin {0}.", reservationConfirmation.email) : displayCatchText(reservationConfirmation.hasConsumerAccount ? "Varaus näkyy nyt Omat varaukset -kohdassa." : "Tallenna varaustunnus. Kalastaja on saanut varauksesi tiedot.", locale)}</div>
             {!reservationConfirmation.hasConsumerAccount ? (
               <button
                 type="button"

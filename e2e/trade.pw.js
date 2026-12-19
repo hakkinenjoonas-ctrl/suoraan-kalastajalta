@@ -1,3 +1,4 @@
+import { offersShareSameLot } from '../src/lib/offerLogic.js';
 import { auctionDb } from './auctionDb.js';
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -153,6 +154,7 @@ async function login(browser, baseURL, i, state) {
       return reply({ ok: true, report });
     }
     if (name === 'send-push-notification') {
+      if (body.eventType === 'offer_accepted') state.notices = (state.notices || 0) + 1;
       if (body.eventType === 'shipment_marked') state.shipment = body;
       return reply({ ok: true });
     }
@@ -175,7 +177,23 @@ async function login(browser, baseURL, i, state) {
       if (match) rows = rows.filter((o) => match.includes(o.id));
       const status = url.searchParams.get('status');
       if (status) rows = rows.filter((o) => status.includes(o.status));
-      if (req.method() === 'PATCH') for (const row of rows) Object.assign(row, body);
+      if (req.method() === 'PATCH') {
+        for (const row of rows) {
+          Object.assign(row, body);
+          if (body.status === 'accepted') {
+            // Mirror the database trigger before the HTTP response is delivered.
+            for (const other of state.offers) {
+              if (other !== row && offersShareSameLot(row, other)
+                && ['sent', 'viewed', 'countered', 'reserved'].includes(other.status)) other.status = 'sold';
+            }
+            if (state.dropAcceptance) {
+              state.dropAcceptance = false;
+              return route.abort('failed');
+            }
+          }
+        }
+        if (body.status === 'accepted' && !rows.length) state.staleAcceptance = true;
+      }
     }
     return reply(single ? (rows[0] ?? null) : rows);
   });
@@ -282,6 +300,31 @@ test('competing reservations', async ({ browser, baseURL }) => {
   await expect(button(other, /^Ostetut/)).toContainText('(0)');
   expect(state.errors).toEqual([]);
 });
+for (const dropAcceptance of [false, true]) {
+  test('stale seller window after acceptance, lost response ' + dropAcceptance, async ({ browser, baseURL }) => {
+    const state = { offers: initialOffers(), errors: [], dropAcceptance };
+    const [seller, other] = await Promise.all([0, 0].map(async () => {
+      const page = await login(browser, baseURL, 0, state);
+      await open(page);
+      return page;
+    }));
+    for (const offer of state.offers) Object.assign(offer, { status: 'reserved', reserved_kilos: 10 });
+    await Promise.all([responses(seller), responses(other)]);
+    const buttons = (page) => page.getByRole('button', { name: 'Hyväksy varaus' });
+    await expect(buttons(other)).toHaveCount(2);
+    await buttons(seller).first().click();
+    await expect.poll(() => state.offers.map(o => o.status).sort()).toEqual(['accepted', 'sold']);
+    await expect(buttons(seller)).toHaveCount(0);
+    const winner = state.offers.find(o => o.status === 'accepted').id;
+    await buttons(other).last().click();
+    await expect.poll(() => state.staleAcceptance).toBe(true);
+    await expect(buttons(other)).toHaveCount(0);
+    expect(state.offers.filter(o => o.status === 'accepted').map(o => o.id)).toEqual([winner]);
+    expect(state.notices || 0).toBeLessThanOrEqual(1);
+    expect(state.errors).toEqual([]);
+  });
+}
+
 test('counter and invoice', async ({ browser, baseURL }) => {
   const state = { offers: initialOffers(), errors: [] };
   state.invoices = [];

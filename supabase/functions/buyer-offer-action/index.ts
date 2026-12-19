@@ -132,6 +132,9 @@ Deno.serve(async (req) => {
       return jsonResponse(403, { error: "You cannot update this offer" });
     }
 
+    if (["reserve", "counter", "viewed"].includes(action) && !["sent", "viewed"].includes(offer.status)) {
+      return jsonResponse(409, { error: "Tarjouksen tila on muuttunut." });
+    }
     const updatePayload = buildBuyerOfferActionUpdate(action, offer, body);
     // Run the mutation as the authenticated caller. The buyer_offers update
     // guard relies on auth.uid() to distinguish the buyer from unrelated
@@ -141,8 +144,13 @@ Deno.serve(async (req) => {
       .from("buyer_offers")
       .update(updatePayload)
       .eq("id", offerId)
+      .in("status", ["reserve", "counter", "viewed"].includes(action) ? ["sent", "viewed"] : [offer.status])
       .select("*")
-      .single();
+      .maybeSingle();
+
+    if (updateError?.code === "PT409" || (!updateError && !updatedOffer)) {
+      return jsonResponse(409, { error: "Tarjouksen tila on muuttunut." });
+    }
 
     if (updateError) {
       return jsonResponse(500, { error: updateError.message });

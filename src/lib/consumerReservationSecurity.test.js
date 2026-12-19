@@ -128,11 +128,49 @@ describe('consumer basket, VAT and Premium commission SQL', () => {
     await db.exec(sql('2026112201_record_consumer_reservation_terms.sql'));
     const basket = sql('2026121401_consumer_seller_basket.sql');
     await db.exec(basket.slice(0, basket.indexOf('create or replace function public.internal_cancel')));
+    await db.exec(sql('2026121901_consumer_checkout_retry.sql'));
   });
-  const reserve = (count = 1, terms = '2026-12-18') => db.query(
-    "select reserve_consumer_seller_basket_with_terms($1,$2,null,'Testi','test@example.invalid','0400000000','',$3,now()) as result",
-    [id(1), JSON.stringify([1, 2].map(n => ({ listingId: id(n), variantId: id(n + 10), unitCount: n === 1 ? 1 : count }))), terms]);
+  const reserve = (count = 1, terms = '2026-12-18', key = crypto.randomUUID(), token = 'b') => db.query(
+    "select reserve_consumer_checkout_once($1,$2,null,'Testi','test@example.invalid','0400000000','',$3,now(),$4,repeat($5,64)) as result",
+    [id(1), JSON.stringify([1, 2].map(n => ({ listingId: id(n), variantId: id(n + 10), unitCount: n === 1 ? 1 : count }))), terms,key,token]);
   const stock = async () => (await db.query('select available_units from consumer_listing_variants order by id')).rows.map(row => row.available_units);
+
+  it('only lets the checkout service claim a request', async () => {
+    const signature = 'reserve_consumer_checkout_once(uuid,jsonb,uuid,text,text,text,text,text,timestamptz,uuid,text)';
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      const { rows } = await db.query("select has_function_privilege($1::name,$2::text,'EXECUTE') as allowed", [role, signature]);
+      expect(rows[0].allowed).toBe(role === 'service_role');
+    }
+  });
+  it.each([id(60), null])('does not duplicate a lost response (request ID %s)', async key => {
+    const first = (await reserve(1, undefined, key)).rows[0].result;
+    expect(await stock()).toEqual([1, 1]);
+    const retry = (await reserve(1, undefined, key, 'c')).rows[0].result;
+    expect(await stock()).toEqual([1, 1]);
+    expect(retry).toMatchObject({ replayed: true, reservationGroupId: first.reservationGroupId });
+    expect(retry.orders).toHaveLength(2);
+    for (const row of retry.orders) expect(Object.keys(row).sort()).toEqual(['total_including_vat', 'variant_id']);
+    await db.query('select internal_cancel_consumer_reservation($1,$2,null)', [first.reservationGroupId, 'b'.repeat(64)]);
+    expect(await stock()).toEqual([2, 2]);
+    await expect(reserve(1, undefined, key)).rejects.toThrow('ei ole enää voimassa');
+  });
+  it('allows an intentional identical purchase with a fresh ID', async () => {
+    const first = (await reserve()).rows[0].result;
+    const second = (await reserve()).rows[0].result;
+    expect(first.reservationGroupId).not.toBe(second.reservationGroupId);
+    expect(await stock()).toEqual([0, 0]);
+  });
+  it('rejects a changed basket under an existing request ID', async () => {
+    await reserve(1, undefined, id(61));
+    await expect(reserve(2, undefined, id(61))).rejects.toThrow('muuttuneet');
+  });
+  it('rolls back a failed attempt including its key', async () => {
+    await db.exec('savepoint checkout');
+    await expect(reserve(3, undefined, id(62))).rejects.toThrow('riittävästi');
+    await db.exec('rollback to checkout; update consumer_listing_variants set available_units=3');
+    expect((await reserve(3, undefined, id(62))).rows[0].result.orders).toHaveLength(2);
+    expect(await stock()).toEqual([2, 0]);
+  });
 
   it.each([
     ["apple_subscription_status='ACTIVE', apple_subscription_expires_at=now()+interval '1 day'", 5],
@@ -153,6 +191,23 @@ describe('consumer basket, VAT and Premium commission SQL', () => {
     expect(updated.rows.map(r => r.amount)).toEqual([commission, commission]);
     await db.query('select internal_cancel_consumer_reservation($1,$2,null)', [reservationGroupId, 'b'.repeat(64)]);
     expect(await stock()).toEqual([2, 2]);
+  });
+  it('keeps pilot orders at 5% and charges 8% for new orders from Finnish midnight', async () => {
+    // Replace only the Premium predicate's clock. Stock and pickup deadlines use the fixture clock.
+    const source = sql('2026081501_add_apple_fisher_premium.sql');
+    const predicate = source.slice(source.indexOf('create or replace function public.has_fisher_premium'));
+    await db.exec(predicate.replaceAll('now()', "current_setting('fixture.at')::timestamptz"));
+    await db.exec(`update profiles set fisher_premium_pilot_expires_at='2027-01-01 00:00:00+02';
+      set local fixture.at='2026-12-31 21:59:59.999+00'`);
+    const prior = (await reserve()).rows[0].result;
+    expect(prior.orders.map(o => o.commission_amount)).toEqual([5, 5]);
+    await db.exec("set local fixture.at='2026-12-31 22:00:00+00'");
+    const next = (await reserve()).rows[0].result;
+    expect(next.orders.map(o => o.commission_amount)).toEqual([8, 8]);
+    const saved = await db.query("update consumer_orders set updated_at=now() where reservation_group_id=$1 returning commission_amount::int as fee,status", [prior.reservationGroupId]);
+    expect(saved.rows).toEqual(Array(2).fill({ fee: 5, status: 'reserved' }));
+    expect(await stock()).toEqual([0, 0]);
+    expect((await db.query("select * from profiles where apple_subscription_status is not null or google_play_subscription_status is not null")).rows).toEqual([]);
   });
   it('rejects different sellers', async () => {
     await db.query('update consumer_listings set seller_user_id=$1 where id=$2', [id(91), id(2)]);

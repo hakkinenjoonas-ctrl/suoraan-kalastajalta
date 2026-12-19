@@ -41,9 +41,9 @@ Deno.serve(async (request) => {
       }
       if (!admin) return json(500, { error: "Varauspalvelun määritys puuttuu" });
 
-      const requestedItems = action !== "reserve"
-        ? (Array.isArray(body.items) ? body.items : []).map((item: Record<string, unknown>) => ({ ...(action === "reserve_seller_basket" ? { listingId: safe(item?.listingId) } : {}), variantId: safe(item?.variantId), unitCount: Number(item?.unitCount || 0) }))
-        : [{ variantId: safe(body.variantId), unitCount: Number(body.unitCount || 0) }];
+      const requestedItems: Array<{ listingId: string; variantId: string; unitCount: number }> = action !== "reserve"
+        ? (Array.isArray(body.items) ? body.items : []).map((item: Record<string, unknown>) => ({ listingId: safe(action === "reserve_seller_basket" ? item?.listingId : body.listingId), variantId: safe(item?.variantId), unitCount: Number(item?.unitCount || 0) }))
+        : [{ listingId: safe(body.listingId), variantId: safe(body.variantId), unitCount: Number(body.unitCount || 0) }];
       if (requestedItems.length < 1 || requestedItems.some((item) => !item.variantId || !Number.isInteger(item.unitCount) || item.unitCount < 1)) {
         return json(400, { error: "Valitse vähintään yksi pakkauskoko ja määrä" });
       }
@@ -51,7 +51,12 @@ Deno.serve(async (request) => {
       const cancellationTokenHash = await sha256(cancellationToken);
       const terms = reservationTerms(body);
       if (!terms) return json(400, { error: "Ehtojen hyväksyntätiedot puuttuvat tai ovat virheelliset. Päivitä sovellus ja hyväksy ehdot uudelleen." });
-      const { data: reservationResult, error } = await admin.rpc(action === "reserve_seller_basket" ? "reserve_consumer_seller_basket_with_terms" : "reserve_consumer_listing_multiple_with_terms", {
+      if (body.requestId != null && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(safe(body.requestId))) {
+        return json(400, { error: "Virheellinen varauspyynnön tunniste" });
+      }
+      const { data: reservationResult, error } = await admin.rpc("reserve_consumer_checkout_once", {
+        p_request_id: body.requestId ?? null,
+        p_token_hash: cancellationTokenHash,
         p_listing_id: safe(body.listingId),
         p_items: requestedItems,
         p_consumer_user_id: isActiveConsumer ? authData.user?.id : null,
@@ -62,15 +67,15 @@ Deno.serve(async (request) => {
         p_consumer_terms_version: terms.version,
         p_consumer_terms_accepted_at: terms.acceptedAt,
       });
+      if (error?.code === "P4001") return json(409, { error: error.message, inactiveReservation: true });
       if (error) return json(400, { error: error.message });
       const orders = Array.isArray(reservationResult?.orders) ? reservationResult.orders : [];
       const data = orders[0] || null;
       if (!data) return json(500, { error: "Varauksen tallennus epäonnistui" });
-      const { error: tokenError } = await admin
-        .from("consumer_orders")
-        .update({ cancellation_token_hash: cancellationTokenHash })
-        .eq("reservation_group_id", reservationResult?.reservationGroupId);
-      if (tokenError) console.error("consumer-order-action:cancellation-token-save-failed", tokenError.message);
+      // Only the transaction that created the reservation sends notifications.
+      if (reservationResult.replayed) {
+        return json(200, { order: data, orders, reservationGroupId: reservationResult.reservationGroupId, replayed: true });
+      }
       const { data: basketListings } = await admin.from("consumer_listings").select("id, product_name, pickup_location, municipality, pickup_start, pickup_end, payment_methods").in("id", [...new Set(orders.map((order: Record<string, unknown>) => safe(order.listing_id)))]);
       const listingById = new Map((basketListings || []).map((item) => [item.id, item]));
       const basketPickupText = (basketListings || []).map((item) => `${safe(item.product_name)}: ${safe(item.pickup_location || item.municipality)} · ${item.pickup_start ? new Date(item.pickup_start).toLocaleString("fi-FI", { timeZone: "Europe/Helsinki" }) : ""}–${item.pickup_end ? new Date(item.pickup_end).toLocaleString("fi-FI", { timeZone: "Europe/Helsinki" }) : ""} · ${Array.isArray(item.payment_methods) ? item.payment_methods.join(", ") : ""}`).join("\n");
@@ -136,7 +141,7 @@ Deno.serve(async (request) => {
           const sellerEmail = safe(sellerProfile?.contact_email || sellerProfile?.email);
           const sellerDetailsText = `${sellerName}${sellerProfile?.business_id ? ` (Y-tunnus ${safe(sellerProfile.business_id)})` : ""}${sellerEmail ? `, ${sellerEmail}` : ""}${sellerProfile?.phone ? `, ${safe(sellerProfile.phone)}` : ""}`;
           const termsUrl = "https://www.suoraankalastajalta.fi/tietosuojaseloste-ja-k%C3%A4ytt%C3%B6ehdot";
-          const cancellationUrl = tokenError ? "" : getConsumerCancellationUrl(safe(reservationResult?.reservationGroupId), cancellationToken);
+          const cancellationUrl = getConsumerCancellationUrl(safe(reservationResult?.reservationGroupId), cancellationToken);
           try {
             const emailResponse = await fetch("https://api.resend.com/emails", {
               method: "POST",
@@ -308,6 +313,6 @@ Deno.serve(async (request) => {
 
     return json(400, { error: "Tuntematon toiminto" });
   } catch (error) {
-    return json(500, { error: String(error?.message || error || "Toiminto epäonnistui") });
+    return json(500, { error: error instanceof Error ? error.message : "Toiminto epäonnistui" });
   }
 });

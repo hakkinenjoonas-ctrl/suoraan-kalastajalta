@@ -482,7 +482,7 @@ export function BuyerResponsesSection({
                     </div>
                   </div>
                 ) : null}
-                {canManageBuyerOffer(offer) && !isBuyerOfferAccepted(offer.status) && !isBuyerOfferRejected(offer.status) ? (
+                {canManageBuyerOffer(offer) && (isReserved || isCountered) ? (
                   <div style={{ ...styles.row, marginTop: 12 }}>
                     <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onUpdateBuyerOfferStatus(offer, "accepted")}>
                       {displayCatchText(getBuyerOfferAcceptanceActionLabel(offer.status), locale)}
@@ -775,7 +775,7 @@ export function OfferedEntriesDetailsSection({
 
                           {!revealIdentity && canManageBuyerOffer(offer) ? (
                             <div style={styles.row}>
-                              {!isBuyerOfferAccepted(offer.status) ? <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onUpdateBuyerOfferStatus(offer, "accepted")}>{displayCatchText(getBuyerOfferAcceptanceActionLabel(offer.status), locale)}</button> : null}
+                              {hasBuyerOfferStatus(offer.status, BUYER_OFFER_ACTION_REQUIRED_STATUSES) ? <button style={{ ...styles.button, ...styles.primaryButton }} onClick={() => onUpdateBuyerOfferStatus(offer, "accepted")}>{displayCatchText(getBuyerOfferAcceptanceActionLabel(offer.status), locale)}</button> : null}
                               {!isBuyerOfferRejected(offer.status) ? <button style={styles.button} onClick={() => onUpdateBuyerOfferStatus(offer, "rejected")}>{displayCatchText("Hylkää", locale)}</button> : null}
                             </div>
                           ) : null}

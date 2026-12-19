@@ -35,6 +35,7 @@ const blobToBase64 = (blob) => new Promise((resolve, reject) => {
 
 export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
   const { locale } = useI18n();
+  const [views, setViews] = useState({});
   const [orders, setOrders] = useState([]);
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +51,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
   const load = useCallback(async () => {
     if (!profile?.id) return;
     setLoading(true);
-    const [ordersResult, listingsResult] = await Promise.all([
+    const [ordersResult, listingsResult, stats] = await Promise.all([
       supabase
         .from("consumer_orders")
         .select("id, reservation_group_id, listing_id, variant_id, status, consumer_name, consumer_email, consumer_phone, consumer_note, sale_unit_type, variant_label, unit_count, package_count, estimated_weight_kg, final_weight_kg, total_including_vat, commission_amount, commission_status, created_at, consumer_listings(product_name, species, pickup_location, batch_id)")
@@ -61,7 +62,9 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         .select("*, variants:consumer_listing_variants(id, sale_unit_type, label, package_size_kg, unit_price_including_vat, min_weight_kg, max_weight_kg, price_per_kg_including_vat, available_units, initial_units, sort_order)")
         .eq("seller_user_id", profile.id)
         .order("created_at", { ascending: false }),
+      supabase.rpc("my_consumer_listing_views"),
     ]);
+    setViews(Object.fromEntries((stats.data || []).map(row => [row.listing_id, row])));
     setUnavailable(Boolean(ordersResult.error || listingsResult.error));
     setOrders(ordersResult.error ? [] : (ordersResult.data || []).map((order) => ({ ...order, ...(order.consumer_listings || {}) })));
     setListings(listingsResult.error ? [] : (listingsResult.data || []));
@@ -353,8 +356,9 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
     const customerCards = groupConsumerOrdersForCustomerCards(withFinalPricesForCustomerCards(printableOrders));
     return (
       <div key={listing.id} className="seller-listing-card" style={{ borderRadius: 16, padding: 13, display: "grid", gap: 8 }}>
+        <h3 className="seller-listing-title">{formatConsumerListingSellerTitle(listing)}</h3>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span><strong>{formatConsumerListingSellerTitle(listing)}</strong> · <strong style={{ color: ended ? "#b91c1c" : listingStatusColor[listing.status] || "#475569" }}>{displayCatchText(ended ? "Päättynyt" : listingStatusLabel[listing.status] || listing.status, locale)}</strong></span>
+          <strong style={{ color: ended ? "#b91c1c" : listingStatusColor[listing.status] || "#475569" }}>{displayCatchText(ended ? "Päättynyt" : listingStatusLabel[listing.status] || listing.status, locale)}</strong>
           {ended ? <span style={{ borderRadius: 999, padding: "4px 8px", background: "#e2e8f0", color: "#475569", fontSize: 12, fontWeight: 800 }}>{displayCatchText("Noutoaika päättynyt", locale)}</span> : null}
         </div>
         <div className="seller-listing-balance" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderRadius: 14, padding: "11px 14px" }}>
@@ -364,6 +368,7 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
         <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Nouto", locale)} {displayCatchText(pickupTime(listing.pickup_start, listing.pickup_end, locale), locale)} · {listing.pickup_location}</div>
         <div style={{ color: "#526b60", fontSize: 13 }}>{displayCatchText("Tilaukset viimeistään", locale)} {listing.order_deadline ? new Date(listing.order_deadline).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "–"}</div>
         <div style={{ color: "#315b4a", fontSize: 13 }}><strong>{displayCatchText("Maksutavat:", locale)}</strong> {formatConsumerPaymentMethods(listing.payment_methods).split(", ").map((method) => displayCatchText(method, locale)).join(", ")}</div>
+        <ListingStats stats={views[listing.id]} orders={printableOrders} locale={locale} />
         <div className="seller-card-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" onClick={() => openExternal(link)}>{displayCatchText("Avaa julkinen linkki", locale)}</button>
           <button type="button" onClick={async () => { await navigator.clipboard.writeText(link); setMessage("Kalaerän julkinen linkki kopioitiin."); }}>{displayCatchText("Kopioi linkki", locale)}</button>
@@ -497,5 +502,27 @@ export default function ConsumerSellerPanel({ profile, refreshToken = 0 }) {
       {message ? <div style={{ color: "#166534" }}>{displayCatchText(message, locale)}</div> : null}
       {!editingListing && errorMessage ? <div style={{ color: "#b91c1c" }}>{displayCatchText(errorMessage, locale)}</div> : null}
     </div>
+  );
+}
+
+export function ListingStats({ stats, orders, locale }) {
+  if (!stats) return null;
+  const count = new Set(orders.map(order => order.reservation_group_id || order.id)).size;
+  const [views, purchases, today, week, note] = {
+    fi: ["katselu", "tilaus", "Tänään", "Viimeiset 7 päivää", "Sama henkilö voi avata ilmoituksen useasti. Perutut ja vanhentuneet tilaukset on jätetty pois."],
+    sv: ["visning", "beställning", "I dag", "Senaste 7 dagarna", "Samma person kan öppna annonsen flera gånger. Avbokade och utgångna beställningar räknas inte."],
+    en: ["view", "order", "Today", "Last 7 days", "Repeat views count. Cancelled and expired orders are excluded."],
+  }[locale];
+  const plural = locale === "sv" ? "ar" : "s";
+  const viewLabel = stats.total === 1 ? views : locale === "fi" ? "katselua" : views + plural;
+  const orderLabel = count === 1 ? purchases : locale === "fi" ? "tilausta" : purchases + plural;
+  return (
+    <details style={{ color: "#315b4a", fontSize: 13, lineHeight: 1.6 }}>
+      <summary style={{ cursor: "pointer", fontWeight: 700 }}>
+        {stats.total} {viewLabel} · {count} {orderLabel}
+      </summary>
+      <div>{today} {stats.today} · {week} {stats.week}</div>
+      <div>{note}</div>
+    </details>
   );
 }

@@ -15,7 +15,7 @@ async function setup(page, baseURL, count = 0) {
   const listings = [product('roe', 'Muikun mäti', 14), product('salmon', 'Kylmäsavulohi', 14.9),
     product('other', 'Vieraan tuote', 5, '2222222-2')];
   for (let i = 0; i < count; i++) listings.push(product('extra' + i, 'Tuote ' + i, 10, 'seller' + i));
-  const state = { actions: [], errors: [], fail: false };
+  const state = { actions: [], views: [], errors: [], fail: false };
   await page.exposeFunction('recordUnhandled', message => state.errors.push(message));
   await page.addInitScript(() => {
     window.addEventListener('unhandledrejection', event => window.recordUnhandled(event.reason?.stack || String(event.reason)));
@@ -40,6 +40,10 @@ async function setup(page, baseURL, count = 0) {
     const reply = json => route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
     if (url.pathname.endsWith('/public-consumer-marketplace')) return reply({ listings });
     if (url.pathname.endsWith('/public-consumer-sold-listings')) return reply({ listings: [] });
+    if (url.pathname.endsWith('/rpc/record_consumer_listing_view')) {
+      state.views.push(req.postDataJSON().p_listing_id);
+      return reply(null);
+    }
     if (url.pathname.endsWith('/consumer-order-action')) {
       const body = req.postDataJSON();
       state.actions.push(body);
@@ -47,7 +51,7 @@ async function setup(page, baseURL, count = 0) {
       if (state.fail === 'stock') return route.fulfill({ status: 400, headers: { 'access-control-allow-origin': '*' }, json: { error: 'Valittua määrää ei ole riittävästi jäljellä' } });
       if (state.fail === 'network') return route.abort('internetdisconnected');
       if (body.action === 'consumer_cancel_reservation') return reply({ ok: true });
-      return reply({ ok: true, reservationGroupId: 'test-group', confirmationEmailSent: !state.noMail,
+      return reply({ ok: true, reservationGroupId: 'test-group', confirmationEmailSent: !state.noMail, replayed: state.actions.slice(0, -1).some(a => a.requestId === body.requestId),
         orders: body.items.map(item => ({ variant_id: item.variantId,
           total_including_vat: listings.find(x => x.id === item.listingId).variants[0].unit_price_including_vat * item.unitCount })) });
     }
@@ -97,6 +101,54 @@ for (const [locale, title] of Object.entries({ fi: 'Varaus meni perille', sv: 'R
   });
 }
 
+test.describe('Facebook-style link with delayed confirmation', () => {
+  test.use({ locale: 'en', userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 [FBAN/FBIOS;FBAV/500]' });
+  test('records one opening and submits only once while waiting', async ({ page, baseURL }) => {
+    const state = await setup(page, baseURL);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/consumer-order-action*', async route => {
+      if (route.request().method() === 'POST') await gate;
+      await route.fallback();
+    });
+    const dialog = await basket(page);
+    await expect.poll(() => state.views).toEqual(['roe']);
+    await dialog.getByRole('checkbox').check();
+    const submit = dialog.locator('.consumer-reserve-button');
+    try {
+      await submit.click();
+      await expect(submit).toBeDisabled();
+      await expect(dialog.locator('.consumer-total')).toContainText('28,90');
+    } finally { release(); }
+    await expect(dialog.getByRole('heading', { name: 'Reservation received' })).toBeVisible();
+    await expect(dialog.locator('.consumer-summary')).toContainText('28,90');
+    expect(state.actions).toHaveLength(1);
+    expect(state.views).toEqual(['roe']);
+    expect(state.errors).toEqual([]);
+  });
+});
+
+test('lost response survives reload, confirmed checkout releases the request ID', async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL);
+  const send = async () => {
+    const dialog = await basket(page);
+    await dialog.getByRole('checkbox').check();
+    await dialog.locator('.consumer-reserve-button').click();
+    return dialog;
+  };
+  state.fail = 'network';
+  await expect((await send()).getByRole('alert')).toBeVisible();
+  const first = state.actions[0].requestId;
+  expect(first).toMatch(/^[a-f0-9-]{36}$/);
+  state.fail = false;
+  await expect((await send()).locator('.consumer-summary').filter({ hasText: 'TEST-GRO' })).toBeVisible();
+  expect(state.actions[1].requestId).toBe(first);
+  await expect(page.getByText(/No new reservation|Uutta varausta|Ingen ny reservation/)).toBeVisible();
+  await expect((await send()).locator('.consumer-summary').filter({ hasText: 'TEST-GRO' })).toBeVisible();
+  expect(state.actions[2].requestId).not.toBe(first);
+  expect(state.actions).toHaveLength(3);
+});
+
 test('connection failure keeps basket and shows error inside dialog', async ({ page, baseURL }) => {
   const state = await setup(page, baseURL);
   const dialog = await basket(page);
@@ -106,6 +158,10 @@ test('connection failure keeps basket and shows error inside dialog', async ({ p
   await expect(dialog.getByRole('alert')).toBeVisible();
   await expect(dialog.locator('.consumer-total')).toContainText('28,90');
   expect(state.actions).toHaveLength(1);
+  state.fail = false;
+  await dialog.locator('.consumer-reserve-button').click();
+  await expect(dialog.locator('.consumer-summary').filter({ hasText: 'TEST-GRO' })).toBeVisible();
+  expect(state.actions[1].requestId).toBe(state.actions[0].requestId);
   expect(state.errors).toEqual([]);
 });
 

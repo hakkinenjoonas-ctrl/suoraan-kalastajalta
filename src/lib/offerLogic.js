@@ -203,8 +203,8 @@ export function offersShareSameLot(left, right) {
 
   const leftBatchId = normalizeOfferMatchValue(left.batch_id);
   const rightBatchId = normalizeOfferMatchValue(right.batch_id);
-  if (leftBatchId && rightBatchId && leftBatchId === rightBatchId) {
-    return true;
+  if (leftBatchId || rightBatchId) {
+    return leftBatchId === rightBatchId;
   }
 
   return (

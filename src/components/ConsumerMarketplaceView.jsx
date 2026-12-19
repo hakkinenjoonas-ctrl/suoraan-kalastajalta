@@ -1,3 +1,5 @@
+import { observeListingView } from "../lib/consumerViews.js";
+import { supabase } from "../lib/supabase.js";
 import { AccountMarketing } from "./EmailMarketing.jsx";
 import { LEGAL_TERMS_URL, LEGAL_TERMS_VERSION } from "../lib/legalTerms.js";
 import CompanyIntroduction from "./CompanyIntroduction.jsx";
@@ -140,6 +142,17 @@ export default function ConsumerMarketplaceView({
   const [municipality, setMunicipality] = useState("");
   const [soldOpen, setSoldOpen] = useState(false);
   const [selected, setSelected] = useState(null);
+  const viewedId = selected?.id;
+  useEffect(() => {
+    if (!viewedId) return;
+    return observeListingView(async () => {
+      try {
+        await supabase.rpc("record_consumer_listing_view", { p_listing_id: viewedId });
+      } catch {
+        // Analytics must never interrupt a reservation.
+      }
+    });
+  }, [viewedId]);
   const listingDialogRef = useRef(null);
   useEffect(() => { listingDialogRef.current?.scrollTo({ top: 0 }); }, [selected?.id]);
   const [expandedImage, setExpandedImage] = useState(null);

@@ -52,7 +52,6 @@ import {
   isBuyerOfferRejected,
   isBuyerOfferReserved,
   isBuyerOfferSold,
-  offersShareSameLot,
   shouldRevealBuyerIdentityForStatus,
 } from "./lib/offerLogic.js";
 import {
@@ -9443,14 +9442,16 @@ export default function App() {
     });
     return nextPayload;
   }, [buyerOffersCompatFields]);
-  const updateBuyerOfferWithCompatFallback = useCallback(async (offerId, payload) => {
-    let result = await supabase.from("buyer_offers").update(payload).eq("id", offerId);
-    if (!result.error || !isBuyerOffersCompatColumnError(result.error)) return result;
-    console.warn("buyer_offers update fallback: missing compat columns in schema cache", result.error.message);
-    return supabase
-      .from("buyer_offers")
-      .update(stripBuyerOffersCompatFields(payload))
-      .eq("id", offerId);
+  const updateBuyerOfferWithCompatFallback = useCallback(async (offer, payload, expected = [offer.status]) => {
+    // Compare and write in the same statement, including the compatibility retry.
+    const write = (fields) => supabase.from("buyer_offers").update(fields)
+      .eq("id", offer.id).in("status", expected).select("id").maybeSingle();
+    let result = await write(payload);
+    if (result.error && isBuyerOffersCompatColumnError(result.error)) {
+      result = await write(stripBuyerOffersCompatFields(payload));
+    }
+    if (!result.error && !result.data) return { error: { code: "PT409" } };
+    return result;
   }, [isBuyerOffersCompatColumnError, stripBuyerOffersCompatFields]);
   const [form, setForm] = useState(() => {
     const defaults = initialCatchDefaults;
@@ -15716,8 +15717,18 @@ export default function App() {
     return { ok: true };
   };
 
-  const buyerUpdateOfferFallback = async (offerId, patch) => {
-    const { error } = await updateBuyerOfferWithCompatFallback(offerId, patch);
+  const refreshChangedOffer = async () => {
+    await refreshBuyerOffers();
+    setRefreshTick((prev) => prev + 1);
+    setAuthError(locale === "sv" ? "Erbjudandets status har ändrats. Kontrollera den aktuella statusen."
+      : locale === "en" ? "The offer has changed. Check its current status."
+      : "Tarjouksen tila on muuttunut. Tarkista erän nykyinen tila.");
+  };
+
+  const buyerUpdateOfferFallback = async (offer, patch) => {
+    const expected = ["viewed", "reserved", "countered"].includes(patch.status)
+      ? BUYER_OFFER_OPEN_RESPONSE_STATUSES : [offer.status];
+    const { error } = await updateBuyerOfferWithCompatFallback(offer, patch, expected);
     if (error) return { ok: false, error };
     return { ok: true };
   };
@@ -15750,6 +15761,10 @@ export default function App() {
       });
     }
 
+    if (result?.error?.status === 409) {
+      await refreshChangedOffer();
+      return false;
+    }
     if (result?.error) {
       console.warn("buyer-offer-action returned error, falling back to direct update", {
         action,
@@ -15777,10 +15792,14 @@ export default function App() {
 
     const fallbackResult = action === "update_fulfillment"
       ? await updateFulfillmentStatusFallback(offer, payload.fulfillmentStatus)
-      : await buyerUpdateOfferFallback(offer.id, fallbackPatch);
+      : await buyerUpdateOfferFallback(offer, fallbackPatch);
 
     if (!fallbackResult.ok) {
       const error = fallbackResult.error;
+      if (error.code === "PT409") {
+        await refreshChangedOffer();
+        return false;
+      }
       if (isMissingRefreshTokenError(error)) {
         await invalidateSession();
         return false;
@@ -16689,91 +16708,21 @@ export default function App() {
       }
     }
 
-    const { error } = await updateBuyerOfferWithCompatFallback(offer.id, updatePayload);
-
+    // The database closes competing offers in this same transaction.
+    const { error } = await updateBuyerOfferWithCompatFallback(offer, updatePayload);
     if (error) {
       if (isMissingRefreshTokenError(error)) {
         await invalidateSession();
         return;
       }
+      if (["PT409", "23505", "40001", "40P01"].includes(error.code)) {
+        await refreshChangedOffer();
+        return;
+      }
+      // The write may have committed even if the response was lost.
+      await refreshBuyerOffers();
       setAuthError(error.message);
       return;
-    }
-
-    if (status === "accepted") {
-      const { data: openOffers, error: openOffersError } = await supabase
-        .from("buyer_offers")
-        .select("id, batch_id, seller_user_id, species_summary, total_kilos, area, spot, status")
-        .eq("seller_user_id", offer.seller_user_id)
-        .in("status", BUYER_OFFER_COMPETING_OPEN_STATUSES);
-
-      if (openOffersError) {
-        if (isMissingRefreshTokenError(openOffersError)) {
-          await invalidateSession();
-          return;
-        }
-        console.warn("Competing buyer offer lookup failed after accepted trade", {
-          offerId: offer?.id,
-          sellerUserId: offer?.seller_user_id,
-          batchId: offer?.batch_id,
-          message: openOffersError.message,
-        });
-        setAuthWarning(locale === "sv" ? `Affären godkändes, men övriga erbjudanden för samma parti kunde inte stängas: ${openOffersError.message}` : locale === "en" ? `The transaction was accepted, but other offers for this batch could not be closed: ${openOffersError.message}` : `Kauppa hyväksyttiin, mutta muiden saman erän tarjousten sulkeminen epäonnistui: ${openOffersError.message}`);
-      } else {
-        const competingOfferIds = (openOffers || [])
-          .filter((candidate) => candidate.id !== offer.id && offersShareSameLot(offer, candidate))
-          .map((candidate) => candidate.id);
-
-        if (competingOfferIds.length > 0) {
-          const { error: competingOffersError } = await supabase
-            .from("buyer_offers")
-            .update({ status: "sold" })
-            .in("id", competingOfferIds);
-
-          if (competingOffersError) {
-            if (isMissingRefreshTokenError(competingOffersError)) {
-              await invalidateSession();
-              return;
-            }
-            console.warn("Bulk competing buyer offer close failed after accepted trade", {
-              offerId: offer?.id,
-              competingOfferIds,
-              message: competingOffersError.message,
-            });
-
-            const closeResults = await Promise.all(
-              competingOfferIds.map(async (competingOfferId) => {
-                const { error: singleCloseError } = await supabase
-                  .from("buyer_offers")
-                  .update({ status: "sold" })
-                  .eq("id", competingOfferId);
-                return {
-                  id: competingOfferId,
-                  error: singleCloseError,
-                };
-              })
-            );
-
-            const failedClosures = closeResults.filter((result) => result.error);
-
-            if (failedClosures.length > 0) {
-              console.warn("Some competing buyer offers still failed to close after retry", {
-                offerId: offer?.id,
-                failures: failedClosures.map((result) => ({
-                  id: result.id,
-                  message: result.error?.message || "",
-                })),
-              });
-              const failureSummary = failedClosures
-                .map((result) => `${result.id}: ${result.error?.message || "tuntematon virhe"}`)
-                .join(" | ");
-              setAuthWarning(locale === "sv" ? `Affären godkändes, men ${failedClosures.length} erbjudanden för samma parti är fortfarande öppna. ${failureSummary}` : locale === "en" ? `The transaction was accepted, but ${failedClosures.length} offers for this batch remain open. ${failureSummary}` : `Kauppa hyväksyttiin, mutta ${failedClosures.length} saman erän tarjousta jäi avoimeksi. ${failureSummary}`);
-            } else {
-              setAuthWarning("Kauppa hyväksyttiin. Muiden saman erän tarjousten sulkeminen onnistui varayrityksellä.");
-            }
-          }
-        }
-      }
     }
 
     setAuthInfo(
